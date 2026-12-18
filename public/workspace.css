@@ -18,12 +18,15 @@
 .ws-ib { width: 22px; height: 22px; position: relative; }
 .ws-ib[aria-pressed="true"], .ws-ib.on { color: var(--text-primary); }
 .ws-ib.on::after { content: ""; position: absolute; left: 5px; right: 5px; bottom: 0; height: 2px; background: var(--accent-primary); }
-.ws-badge { position: absolute; top: -2px; right: -4px; min-width: 13px; height: 13px; padding: 0 3px; display: grid; place-items: center; font: 500 9px/1 var(--font-mono); background: var(--bg-surface); color: var(--text-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-small); }
+.ws-badge { position: absolute; top: -3px; right: -5px; min-width: 14px; height: 14px; padding: 0 3px; display: grid; place-items: center; font: 500 var(--fs-label)/1 var(--font-mono); background: var(--bg-surface); color: var(--text-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-small); }
 .ws-vsep { width: 1px; height: 14px; background: var(--border-default); margin: 0 var(--s1); flex: none; }
 .ws-hint { padding: var(--s3) var(--s4); color: var(--text-secondary); font-size: var(--fs-meta); line-height: 1.6; }
 .ws-hint .btn { margin-top: var(--s2); } .ws-hint.err { color: var(--status-error); }
 .ws-dir { color: var(--text-tertiary); font-size: var(--fs-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; direction: rtl; text-align: left; }
-.ws kbd { padding: 0 4px; font-size: 10px; }
+/* direction: rtl puts the ellipsis at the start of a long path; left-to-right marks around the text keep the path itself
+   in order (otherwise leading/trailing neutrals jump ends: ".github/workflows" would show as "github/workflows.") */
+.ws-dir::before, .ws-dir::after, .ws-afile em::before, .ws-afile em::after { content: "\200E"; }
+.ws kbd { padding: 0 4px; font-size: var(--fs-label); }
 .ws .led { width: 6px; height: 6px; border-radius: 1px; background: var(--c, var(--status-idle)); flex: none; display: inline-block; }
 
 /* ---------- top bar ---------- */
@@ -54,7 +57,7 @@
 .ws-sp::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; transform: translateX(-50%); background: var(--border-subtle); transition: background var(--dur-hover), width var(--dur-hover); }
 .ws-sp.h { width: auto; height: 4px; margin: -2px 0; cursor: row-resize; }
 .ws-sp.h::after { top: 50%; bottom: auto; left: 0; right: 0; width: auto; height: 1px; transform: translateY(-50%); }
-.ws-sp:hover::after, .ws-sp.drag::after, .ws-sp:focus-visible::after { background: var(--accent-primary); width: 2px; transition-delay: 80ms; }
+.ws-sp:hover::after, .ws-sp.drag::after, .ws-sp:focus-visible::after { background: var(--accent-primary); width: 2px; transition-delay: var(--dur-hover); }
 .ws-sp.h:hover::after, .ws-sp.h.drag::after, .ws-sp.h:focus-visible::after { width: auto; height: 2px; }
 .ws.dragging { user-select: none; } .ws.dragging.rs-col, .ws.dragging.rs-col * { cursor: col-resize !important; } .ws.dragging.rs-row, .ws.dragging.rs-row * { cursor: row-resize !important; }
 .ws.dragging iframe, .ws.dragging .ws-term { pointer-events: none; }
@@ -107,7 +110,7 @@
 .ws-x:hover { background: var(--bg-surface); color: var(--text-primary); }
 /* unsaved: a dot that turns into the close button on hover */
 .ws-tab.dirty .ws-x { opacity: 1; } .ws-tab.dirty .ws-x svg { display: none; }
-.ws-tab.dirty .ws-x::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-secondary); }
+.ws-tab.dirty .ws-x::before { content: ""; width: 7px; height: 7px; border-radius: 1px; background: var(--text-secondary); }
 .ws-tab.dirty.on .ws-x::before { background: var(--text-primary); }
 .ws-tab.dirty .ws-x:hover svg { display: block; } .ws-tab.dirty .ws-x:hover::before { display: none; }
 .ws-banners:empty { display: none; }
@@ -139,7 +142,7 @@ button.ws-wmr { cursor: pointer; } button.ws-wmr:hover, button.ws-wmr:focus-visi
 .ws-ptab { all: unset; cursor: pointer; display: flex; align-items: center; gap: 6px; padding: 0 var(--s3); font: 500 var(--fs-label)/1 var(--font-sans); letter-spacing: .1em; text-transform: uppercase; color: var(--text-tertiary); border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color var(--dur-hover); }
 .ws-ptab:hover { color: var(--text-secondary); } .ws-ptab.on { color: var(--text-primary); border-bottom-color: var(--accent-primary); }
 .ws-ptab:focus-visible { outline: 1px solid var(--accent-hover); outline-offset: -2px; }
-.ws-ptab b { font: 400 10px var(--font-mono); letter-spacing: 0; padding: 1px 4px; background: var(--bg-surface); border-radius: var(--radius-small); color: var(--text-secondary); }
+.ws-ptab b { font: 400 var(--fs-label) var(--font-mono); letter-spacing: 0; padding: 1px 4px; background: var(--bg-surface); border-radius: var(--radius-small); color: var(--text-secondary); }
 .ws-pacts { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
 .ws-pbody { flex: 1; min-height: 0; position: relative; }
 .ws-pane { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; }
@@ -160,7 +163,7 @@ button.ws-wmr { cursor: pointer; } button.ws-wmr:hover, button.ws-wmr:focus-visi
 .ws-sres { flex: 1; min-height: 0; overflow: auto; padding: var(--s1) 0 var(--s3); }
 .ws-sfh, .ws-shit { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: 100%; height: 22px; padding: 0 var(--s3); white-space: nowrap; }
 .ws-sfh { color: var(--text-primary); } .ws-sfh .ic { color: var(--text-tertiary); } .ws-sfh .ws-dir { flex: 1; direction: ltr; }
-.ws-sfh .cnt { font: 400 10px var(--font-mono); padding: 1px 5px; background: var(--bg-surface); border-radius: var(--radius-small); color: var(--text-secondary); }
+.ws-sfh .cnt { font: 400 var(--fs-label) var(--font-mono); padding: 1px 5px; background: var(--bg-surface); border-radius: var(--radius-small); color: var(--text-secondary); }
 .ws-shit { padding-left: 46px; font: 400 var(--fs-meta) var(--font-mono); color: var(--text-secondary); }
 .ws-sfh:hover, .ws-shit:hover { background: var(--bg-hover); } .ws-sfh:focus-visible, .ws-shit:focus-visible { background: var(--bg-selected); outline: 1px solid var(--accent-hover); outline-offset: -1px; }
 .ws-shit .ln { width: 36px; flex: none; text-align: right; color: var(--text-tertiary); }
@@ -196,7 +199,7 @@ button.ws-si { cursor: pointer; } button.ws-si:hover { background: var(--bg-hove
 .ws-si.ws-attn { color: var(--status-working); } .ws-si.on { color: var(--accent-text); } .ws-si .faint { color: var(--text-tertiary); }
 
 /* ---------- quick open ---------- */
-.ws-qo { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); width: min(620px, calc(100% - 40px)); z-index: 30; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-medium); box-shadow: 0 18px 48px -18px var(--bg-recessed); display: flex; flex-direction: column; max-height: 60%; animation: fadein var(--dur-menu) var(--ease); }
+.ws-qo { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); width: min(620px, calc(100% - 40px)); z-index: 30; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-medium); display: flex; flex-direction: column; max-height: 60%; animation: fadein var(--dur-menu) var(--ease); }
 .ws-qoin { display: flex; align-items: center; gap: var(--s2); padding: var(--s2); border-bottom: 1px solid var(--border-subtle); } .ws-qoin > .ic { color: var(--text-tertiary); margin-left: 4px; }
 .ws-qoin input { flex: 1; min-width: 0; border: 0; background: transparent; height: 26px; padding: 0; font-size: var(--fs-panel); }
 .ws-qoin .small { white-space: nowrap; display: flex; gap: 3px; align-items: center; }
@@ -207,7 +210,7 @@ button.ws-si { cursor: pointer; } button.ws-si:hover { background: var(--bg-hove
 .ws-qoi:hover { background: var(--bg-hover); } .ws-qoi.sel { background: var(--bg-selected); box-shadow: inset 2px 0 0 var(--accent-primary); }
 
 /* ---------- context menu (fixed, on <body>) ---------- */
-.ws-menu { position: fixed; z-index: 80; min-width: 200px; max-width: 320px; padding: var(--s1) 0; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-medium); box-shadow: 0 14px 36px -14px var(--bg-recessed); animation: fadein var(--dur-menu) var(--ease); }
+.ws-menu { position: fixed; z-index: 80; min-width: 200px; max-width: 320px; padding: var(--s1) 0; background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-medium); animation: fadein var(--dur-menu) var(--ease); }
 .ws-menu button { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: var(--s2); width: 100%; height: 26px; padding: 0 var(--s3); color: var(--text-primary); font-size: var(--fs-body); }
 .ws-menu button .ic, .ws-menu button > i { width: 14px; color: var(--text-tertiary); flex: none; }
 .ws-menu button span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

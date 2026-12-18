@@ -3,7 +3,7 @@
    are loaded lazily the first time the workspace opens. Server side: lib/ide.js (/api/ide/:pid/...). */
 (function () {
   'use strict';
-  const LS = { layout: 'db_ws_layout', last: 'db_ws_last', prefs: 'db_ws_prefs', tabs: pid => 'db_ws_tabs_' + pid, exp: pid => 'db_ws_exp_' + pid };
+  const LS = { layout: 'db_ws_layout', last: 'db_ws_last', prefs: 'db_ws_prefs', unsaved: 'db_ws_unsaved', tabs: pid => 'db_ws_tabs_' + pid, exp: pid => 'db_ws_exp_' + pid };
   const DEF_LAYOUT = { explorer: 260, agents: 260, bottom: 240, explorerOpen: true, agentsOpen: true, bottomOpen: true, split: 0.5, bottomTab: 'terminal', bottomMax: false };
   const DEF_PREFS = { minimap: true, autoSave: false, showIgnored: false };
   const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } };
@@ -19,7 +19,10 @@
   const stateOf = st => (typeof STATE !== 'undefined' && STATE[st]) || [st || 'Unknown', 'var(--status-idle)'];
 
   let W = null;                 // the mounted workspace
-  const stash = {};             // pid -> { path: unsaved text } kept across unmounts so nothing is lost
+  // pid -> { path: { text, mtime, keepMine } }: unsaved edits kept across unmounts, reloads and restarts so nothing is
+  // lost. `mtime` is the disk version the edits were made against: if the file changed since, the restored edits are
+  // flagged as conflicting instead of silently replacing what is on disk now.
+  const stash = lsGet(LS.unsaved, {});
   let pendingOpen = null;       // WS.openFile() called before the workspace was mounted
   let prefs = { ...DEF_PREFS, ...lsGet(LS.prefs, {}) };
   const savePrefs = () => lsSet(LS.prefs, prefs);
@@ -48,41 +51,62 @@
       await new Promise((res, rej) => window.require(['vs/editor/editor.main'], res, rej));
       try { await document.fonts.load('13px "IBM Plex Mono"'); } catch {}
       defineTheme(window.monaco);
+      quietTypeScript(window.monaco);
       return window.monaco;
     }).catch(e => { monacoP = null; throw e; });
   }
+  // Only the files open in the workspace exist as models, so the TypeScript worker can't see the rest of the project
+  // and would mark every relative import "Cannot find module". Keep syntax errors, drop the semantic (type) checks.
+  function quietTypeScript(monaco) {
+    const ts = monaco.typescript && monaco.typescript.typescriptDefaults ? monaco.typescript : monaco.languages.typescript;
+    if (!ts || !ts.typescriptDefaults) return;
+    for (const dflt of [ts.typescriptDefaults, ts.javascriptDefaults]) {
+      try { dflt.setDiagnosticsOptions({ ...dflt.getDiagnosticsOptions(), noSemanticValidation: true, noSyntaxValidation: false }); } catch {}
+    }
+  }
+  // Colours come from tokens.css (read at runtime); syntax and ANSI hues are the status hues, lifted toward
+  // --text-primary where they need more contrast on the dark editor background.
+  const hex = n => { const v = cssv(n, '').replace('#', ''); return /^[0-9a-f]{6}/i.test(v) ? v.slice(0, 6) : '888888'; };
+  // mix two colours (token names or RRGGBB) a fraction t of the way from a to b
+  const mix = (a, b, t) => { const A = a.startsWith('--') ? hex(a) : a, B = b.startsWith('--') ? hex(b) : b; let o = ''; for (let i = 0; i < 6; i += 2) { const x = parseInt(A.slice(i, i + 2), 16), y = parseInt(B.slice(i, i + 2), 16); o += Math.round(x + (y - x) * t).toString(16).padStart(2, '0'); } return o.toUpperCase(); };
+  function syntaxColors() {
+    const lift = (n, t) => mix(n, '--text-primary', t);
+    return { comment: hex('--text-tertiary'), keyword: hex('--status-blocked-text'), string: lift('--status-success', 0.3), escape: lift('--status-success', 0.5),
+      type: lift('--status-info', 0.25), number: hex('--status-working'), annotation: hex('--status-working'), delimiter: hex('--text-tertiary'), operator: hex('--text-secondary') };
+  }
   function defineTheme(monaco) {
-    const c = n => cssv(n, '#888888').replace('#', '');
-    const A = (n, a) => '#' + c(n).slice(0, 6) + a;
+    const c = n => hex(n);
+    const A = (n, a) => '#' + c(n) + a;
+    const S = syntaxColors();
     monaco.editor.defineTheme('dandori', {
       base: 'vs-dark', inherit: true,
       rules: [
         { token: '', foreground: c('--text-primary') },
-        { token: 'comment', foreground: '70776F', fontStyle: 'italic' }, { token: 'comment.doc', foreground: '70776F', fontStyle: 'italic' },
-        { token: 'keyword', foreground: 'C98B6B' }, { token: 'keyword.flow', foreground: 'C98B6B' }, { token: 'storage', foreground: 'C98B6B' },
-        { token: 'string', foreground: '9DB08A' }, { token: 'string.escape', foreground: 'B5C4A0' }, { token: 'string.key.json', foreground: '8FA9B8' }, { token: 'string.value.json', foreground: '9DB08A' },
-        { token: 'number', foreground: 'C9A86A' }, { token: 'constant', foreground: 'C9A86A' }, { token: 'regexp', foreground: 'C9A86A' },
-        { token: 'type', foreground: '8FA9B8' }, { token: 'type.identifier', foreground: '8FA9B8' }, { token: 'namespace', foreground: '8FA9B8' },
-        { token: 'tag', foreground: 'C98B6B' }, { token: 'metatag', foreground: 'C98B6B' }, { token: 'attribute.name', foreground: '8FA9B8' }, { token: 'attribute.value', foreground: '9DB08A' },
-        { token: 'delimiter', foreground: '8A9088' }, { token: 'operator', foreground: 'A9A79F' }, { token: 'annotation', foreground: 'B89A5A' }, { token: 'variable.predefined', foreground: 'C9A86A' },
-        { token: 'keyword.md', foreground: 'C98B6B' }, { token: 'markup.heading', foreground: 'C98B6B', fontStyle: 'bold' }, { token: 'emphasis', fontStyle: 'italic' }, { token: 'strong', fontStyle: 'bold' },
+        { token: 'comment', foreground: S.comment, fontStyle: 'italic' }, { token: 'comment.doc', foreground: S.comment, fontStyle: 'italic' },
+        { token: 'keyword', foreground: S.keyword }, { token: 'keyword.flow', foreground: S.keyword }, { token: 'storage', foreground: S.keyword },
+        { token: 'string', foreground: S.string }, { token: 'string.escape', foreground: S.escape }, { token: 'string.key.json', foreground: S.type }, { token: 'string.value.json', foreground: S.string },
+        { token: 'number', foreground: S.number }, { token: 'constant', foreground: S.number }, { token: 'regexp', foreground: S.number },
+        { token: 'type', foreground: S.type }, { token: 'type.identifier', foreground: S.type }, { token: 'namespace', foreground: S.type },
+        { token: 'tag', foreground: S.keyword }, { token: 'metatag', foreground: S.keyword }, { token: 'attribute.name', foreground: S.type }, { token: 'attribute.value', foreground: S.string },
+        { token: 'delimiter', foreground: S.delimiter }, { token: 'operator', foreground: S.operator }, { token: 'annotation', foreground: S.annotation }, { token: 'variable.predefined', foreground: S.number },
+        { token: 'keyword.md', foreground: S.keyword }, { token: 'markup.heading', foreground: S.keyword, fontStyle: 'bold' }, { token: 'emphasis', fontStyle: 'italic' }, { token: 'strong', fontStyle: 'bold' },
       ],
       colors: {
         'editor.background': A('--bg-primary', ''), 'editor.foreground': A('--text-primary', ''), 'editorGutter.background': A('--bg-recessed', ''),
-        'editorCursor.foreground': A('--text-primary', ''), 'editor.lineHighlightBackground': A('--bg-secondary', ''), 'editor.lineHighlightBorder': '#00000000',
+        'editorCursor.foreground': A('--text-primary', ''), 'editor.lineHighlightBackground': A('--bg-secondary', ''), 'editor.lineHighlightBorder': A('--bg-primary', '00'),
         'editor.selectionBackground': A('--accent-primary', '4D'), 'editor.inactiveSelectionBackground': A('--accent-primary', '26'), 'editor.selectionHighlightBackground': A('--accent-primary', '1F'),
-        'editor.wordHighlightBackground': '#FFFFFF0F', 'editor.wordHighlightStrongBackground': '#FFFFFF14', 'editor.findMatchBackground': A('--status-working', '66'), 'editor.findMatchHighlightBackground': A('--status-working', '2E'),
+        'editor.wordHighlightBackground': A('--text-primary', '0F'), 'editor.wordHighlightStrongBackground': A('--text-primary', '14'), 'editor.findMatchBackground': A('--status-working', '66'), 'editor.findMatchHighlightBackground': A('--status-working', '2E'),
         'editorLineNumber.foreground': A('--text-disabled', ''), 'editorLineNumber.activeForeground': A('--text-secondary', ''),
         'editorIndentGuide.background1': A('--border-subtle', ''), 'editorIndentGuide.activeBackground1': A('--border-strong', ''), 'editorWhitespace.foreground': A('--border-default', ''),
-        'editorBracketMatch.background': '#FFFFFF10', 'editorBracketMatch.border': A('--border-strong', ''), 'editorRuler.foreground': A('--border-subtle', ''),
+        'editorBracketMatch.background': A('--text-primary', '10'), 'editorBracketMatch.border': A('--border-strong', ''), 'editorRuler.foreground': A('--border-subtle', ''),
         'editorWidget.background': A('--bg-secondary', ''), 'editorWidget.border': A('--border-default', ''), 'editorHoverWidget.background': A('--bg-secondary', ''), 'editorHoverWidget.border': A('--border-default', ''),
         'editorSuggestWidget.background': A('--bg-secondary', ''), 'editorSuggestWidget.border': A('--border-default', ''), 'editorSuggestWidget.selectedBackground': A('--bg-selected', ''), 'editorSuggestWidget.highlightForeground': A('--accent-text', ''),
         'input.background': A('--bg-recessed', ''), 'input.border': A('--border-default', ''), 'focusBorder': A('--accent-primary', ''), 'inputOption.activeBorder': A('--accent-primary', ''), 'inputOption.activeBackground': A('--accent-primary', '33'),
         'list.hoverBackground': A('--bg-hover', ''), 'list.activeSelectionBackground': A('--bg-selected', ''), 'list.focusBackground': A('--bg-selected', ''), 'list.highlightForeground': A('--accent-text', ''), 'list.inactiveSelectionBackground': A('--bg-selected', ''),
-        'quickInput.background': A('--bg-secondary', ''), 'pickerGroup.foreground': A('--text-tertiary', ''), 'widget.shadow': '#00000080',
+        'quickInput.background': A('--bg-secondary', ''), 'pickerGroup.foreground': A('--text-tertiary', ''), 'widget.shadow': A('--bg-recessed', '00'),
         'menu.background': A('--bg-secondary', ''), 'menu.foreground': A('--text-primary', ''), 'menu.selectionBackground': A('--bg-hover', ''), 'menu.selectionForeground': A('--text-primary', ''), 'menu.border': A('--border-default', ''), 'menu.separatorBackground': A('--border-subtle', ''),
-        'scrollbarSlider.background': A('--border-default', 'AA'), 'scrollbarSlider.hoverBackground': A('--border-strong', 'AA'), 'scrollbarSlider.activeBackground': A('--border-strong', ''), 'scrollbar.shadow': '#00000000',
-        'minimap.background': A('--bg-primary', ''), 'minimapSlider.background': '#FFFFFF10', 'minimapSlider.hoverBackground': '#FFFFFF18', 'editorOverviewRuler.border': '#00000000',
+        'scrollbarSlider.background': A('--border-default', 'AA'), 'scrollbarSlider.hoverBackground': A('--border-strong', 'AA'), 'scrollbarSlider.activeBackground': A('--border-strong', ''), 'scrollbar.shadow': A('--bg-recessed', '00'),
+        'minimap.background': A('--bg-primary', ''), 'minimapSlider.background': A('--text-primary', '10'), 'minimapSlider.hoverBackground': A('--text-primary', '18'), 'editorOverviewRuler.border': A('--bg-primary', '00'),
         'diffEditor.insertedTextBackground': A('--status-success', '33'), 'diffEditor.removedTextBackground': A('--status-error', '33'), 'diffEditor.insertedLineBackground': A('--status-success', '14'), 'diffEditor.removedLineBackground': A('--status-error', '14'),
         'diffEditor.diagonalFill': A('--border-subtle', ''), 'editorError.foreground': A('--status-error', ''), 'editorWarning.foreground': A('--status-attention', ''), 'editorInfo.foreground': A('--status-info', ''),
         'editorStickyScroll.background': A('--bg-primary', ''), 'editorStickyScrollHover.background': A('--bg-hover', ''), 'peekViewEditor.background': A('--bg-recessed', ''), 'peekViewResult.background': A('--bg-secondary', ''),
@@ -90,10 +114,12 @@
     });
   }
   function termTheme() {
-    return { background: cssv('--bg-recessed', '#0B0C0B'), foreground: cssv('--text-primary', '#E2E0D8'), cursor: cssv('--text-primary', '#E2E0D8'), cursorAccent: cssv('--bg-recessed', '#0B0C0B'),
-      selectionBackground: cssv('--accent-primary', '#BD503B') + '59',
-      black: '#2A2E29', red: '#C45555', green: '#72967C', yellow: '#B89A5A', blue: '#748D9F', magenta: '#A07C95', cyan: '#6E9291', white: '#C8C6BE',
-      brightBlack: '#626962', brightRed: '#D46A6A', brightGreen: '#8CB096', brightYellow: '#D1A24A', brightBlue: '#8FA9B8', brightMagenta: '#B893AC', brightCyan: '#8AB0AF', brightWhite: '#E2E0D8' };
+    const t = n => '#' + hex(n), lift = (n, k) => '#' + mix(n, '--text-primary', k);
+    const magenta = mix('--status-error', '--status-info', 0.55); // no status hue of its own: between error red and info blue
+    return { background: t('--bg-recessed'), foreground: t('--text-primary'), cursor: t('--text-primary'), cursorAccent: t('--bg-recessed'),
+      selectionBackground: t('--accent-primary') + '59',
+      black: t('--border-default'), red: t('--status-error'), green: t('--status-success'), yellow: t('--status-working'), blue: t('--status-info'), magenta: '#' + magenta, cyan: t('--status-verified'), white: lift('--text-secondary', 0.5),
+      brightBlack: t('--status-idle'), brightRed: t('--status-error-text'), brightGreen: lift('--status-success', 0.2), brightYellow: t('--status-attention'), brightBlue: lift('--status-info', 0.25), brightMagenta: lift(magenta, 0.25), brightCyan: lift('--status-verified', 0.25), brightWhite: t('--text-primary') };
   }
 
   // ---------------- small UI helpers ----------------
@@ -131,20 +157,57 @@
     });
   }
 
+  // ---------------- unsaved edits: stash + persistence ----------------
+  // the unsaved documents of a workspace, in stash form
+  function dirtyDocs(w) {
+    const o = {};
+    for (const d of w.docs.values()) if (!d.deleted && isDirty(d)) o[d.path] = { text: d.model.getValue(), mtime: d.mtime, keepMine: !!d.keepMine };
+    return o;
+  }
+  // write the stash (plus the still-open unsaved documents of `live`, if given) to storage
+  function persistStash(live) {
+    for (const pid of Object.keys(stash)) if (!Object.keys(stash[pid]).length) delete stash[pid];
+    const all = { ...stash };
+    if (live) { const o = dirtyDocs(live); if (Object.keys(o).length) all[live.pid] = { ...(all[live.pid] || {}), ...o }; }
+    // localStorage is shared with the rest of the app: keep each buffer under 1 MB and the total under 3 MB (larger ones stay in memory)
+    let total = 0; for (const pid of Object.keys(all)) { const e = {}; for (const [p, v] of Object.entries(all[pid])) { const n = ((v && v.text) || '').length; if (n <= 1e6 && total + n <= 3e6) { e[p] = v; total += n; } } if (Object.keys(e).length) all[pid] = e; else delete all[pid]; }
+    try {
+      if (Object.keys(all).length) localStorage.setItem(LS.unsaved, JSON.stringify(all)); else localStorage.removeItem(LS.unsaved);
+    } catch (e) { console.warn('Dandori workspace: could not store unsaved edits', e); } // quota: they stay in memory
+  }
+  // A reload (Ctrl+R), quit or window close: write unsaved edits to storage so the next start restores them.
+  // In a browser also ask first. Electron cancels the unload without asking when a page objects, so there we only save.
+  const IS_ELECTRON = /\bElectron\//.test(navigator.userAgent);
+  function onUnload(e) {
+    if (!W) return;
+    persistStash(W);
+    if (e.type === 'beforeunload' && !IS_ELECTRON && [...W.docs.values()].some(d => !d.deleted && isDirty(d))) { e.preventDefault(); e.returnValue = ''; }
+  }
+  window.addEventListener('beforeunload', onUnload);
+  window.addEventListener('pagehide', onUnload);
+
   // ---------------- mount / unmount ----------------
   function mount(view, opts = {}) {
-    if (W) stop();
     registerPalette();
-    view.classList.add('ws-full');
     const st = typeof S !== 'undefined' ? S.state : null;
     if (st && st.app && st.app.ideMode === false) {
-      view.innerHTML = `<div class="ws-blank"><div class="empty"><b>IDE mode is off</b>Turn it on in <a href="#/settings">Settings</a> to use the workspace.</div></div>`; return;
+      if (W) stop();
+      view.classList.add('ws-full');
+      view.innerHTML = `<div class="ws-blank"><div class="empty"><b>IDE mode is off</b>Turn it on in <a href="#/settings">Settings</a> to use the workspace.</div></div>`; return null;
     }
     const projects = (st && st.projects || []).filter(p => p.root);
-    let pid = opts.projectId || (pendingOpen && pendingOpen.pid);
+    let pid = opts.projectId || (pendingOpen && pendingOpen.pid) || (W && W.view === view && W.pid);
     if (!pid) { const last = localStorage.getItem(LS.last); if (last && projects.some(p => p.id === last)) pid = last; }
-    if (!pid || (st && !projects.some(p => p.id === pid))) return picker(view, projects, pid);
+    // already showing this project in this element (e.g. #/workspace → #/workspace/<same id>): keep everything as is
+    if (W && W.view === view && W.pid === pid && view.contains(W.root)) {
+      if (pendingOpen && pendingOpen.pid === pid && W.root.classList.contains('ready')) { const po = pendingOpen; pendingOpen = null; openFile(po.path, { line: po.line }).catch(fail); }
+      return pid;
+    }
+    if (W) stop();
+    view.classList.add('ws-full');
+    if (!pid || (st && !projects.some(p => p.id === pid))) { picker(view, projects, pid); return null; }
     start(view, pid);
+    return pid; // the project actually shown, so the router can tell #/workspace and #/workspace/<pid> apart
   }
   function picker(view, projects, missing) {
     view.innerHTML = `<div class="ws-blank"><div class="ws-pick">
@@ -163,20 +226,22 @@
     localStorage.setItem(LS.last, pid);
     const layout = { ...DEF_LAYOUT, ...lsGet(LS.layout, {}) };
     W = { pid, view, layout, docs: new Map(), groups: [], ag: 0, out: [], timers: [], ro: [], disposers: [], info: null,
-      tree: { children: new Map(), expanded: new Set(lsGet(LS.exp(pid), [])), sel: null, mode: 'files', pending: null, renaming: null },
+      tree: { children: new Map(), expanded: new Set(lsGet(LS.exp(pid), [])), sel: null, mode: 'files', pending: null, renaming: null, error: null },
       git: { files: {}, branch: null, on: false }, presence: { touched: {}, claims: {} }, files: null, filesAt: 0,
       term: { ws: null, list: [], active: null, seq: 0, queue: [] }, search: { q: '', case: false, word: false, regex: false, results: null, busy: false, collapsed: new Set() },
       dismissed: new Set(), agentSig: '' };
     view.classList.add('ws-full');
     view.innerHTML = shell();
     W.root = view.querySelector('.ws');
+    const mine = W; // every async step below checks it is still this workspace (not just the same project id)
     applyLayout();
     bindShell();
     renderAgents(); renderStatus(); renderPanel(); renderTop();
     log('Workspace opened: ' + pid);
-    api('GET', `/api/ide/${pid}/info`).then(info => { if (!W || W.pid !== pid) return; W.info = info; W.git.branch = info.branch; W.git.on = info.git; renderTop(); renderStatus(); renderExplorerHead(); })
-      .catch(e => { if (W && W.pid === pid) { log(e.message, true); W.root.querySelector('.ws-tree').innerHTML = `<div class="ws-hint err">${esc(e.message)}</div>`; } });
-    loadDir('').then(() => Promise.all([...W.tree.expanded].map(d => loadDir(d).catch(() => W && W.tree.expanded.delete(d))))).then(renderTree).catch(() => {});
+    api('GET', `/api/ide/${pid}/info`).then(info => { if (W !== mine) return; W.info = info; W.git.branch = info.branch; W.git.on = info.git; renderTop(); renderStatus(); renderExplorerHead(); })
+      .catch(e => { if (W === mine) log(e.message, true); });
+    loadDir('').catch(() => {}).then(() => Promise.all([...mine.tree.expanded].map(d => loadDir(d).catch(e => { if (W === mine && isGone(e)) mine.tree.expanded.delete(d); }))))
+      .then(() => { if (W === mine) renderTree(); }).catch(() => {});
     refreshGit(); refreshPresence();
     W.timers.push(setInterval(checkDisk, 3000), setInterval(() => { if (document.visibilityState === 'visible') { refreshGit(); refreshPresence(); refreshTree(); } }, 5000),
       setInterval(() => { renderAgents(); }, 2500));
@@ -184,7 +249,7 @@
     // editor groups come up once Monaco is ready
     const g0 = newGroup();
     loadMonaco().then(() => {
-      if (!W || W.pid !== pid) return;
+      if (W !== mine) return;
       W.root.classList.add('ready');
       initGroup(g0);
       const saved = lsGet(LS.tabs(pid), null);
@@ -193,22 +258,30 @@
           for (let gi = 0; gi < Math.min(2, saved.groups.length); gi++) {
             const sg = saved.groups[gi]; if (!sg.tabs || !sg.tabs.length) continue;
             const g = gi === 0 ? g0 : splitEditor(true);
-            for (const p of sg.tabs) await openFile(p, { group: g, background: true, quiet: true }).catch(() => {});
+            for (const p of sg.tabs) { await openFile(p, { group: g, background: true, quiet: true }).catch(() => {}); if (W !== mine) return; }
             const act = g.tabs.find(t => t.key === sg.active) || g.tabs[0]; if (act) showTab(g, act.key);
           }
           W.ag = Math.min(saved.activeGroup || 0, W.groups.length - 1);
         }
-        if (pendingOpen && pendingOpen.pid === pid) { const po = pendingOpen; pendingOpen = null; await openFile(po.path, { line: po.line }); }
+        // unsaved edits of files that had no open tab (e.g. kept from a reload) come back as tabs too
+        const lost = [];
+        for (const p of Object.keys(stash[pid] || {})) { await openFile(p, { group: grp(), background: true, quiet: true }).catch(e => lost.push(p + ' (' + e.message + ')')); if (W !== mine) return; }
+        if (lost.length) { log(`Unsaved edits could not be reopened for: ${lost.join(', ')}. They are kept; restore or recreate the file to get them back.`, true); toast(`Unsaved edits for ${lost.length} file${lost.length > 1 ? 's' : ''} could not be reopened. See the Output panel.`, true); }
+        if (pendingOpen && pendingOpen.pid === pid) { const po = pendingOpen; pendingOpen = null; await openFile(po.path, { line: po.line }).catch(fail); }
+        if (W !== mine) return;
+        const g = grp(); if (g && !g.active && g.tabs.length) showTab(g, g.tabs[0].key);
         renderGroups();
       };
       restore();
     }).catch(e => { log(e.message, true); toast('The editor could not load: ' + e.message, true); });
-    if (layout.bottomOpen && layout.bottomTab === 'terminal') setTimeout(() => { if (W && W.pid === pid && !W.term.list.length) newTerminal(); }, 50);
+    if (layout.bottomOpen && layout.bottomTab === 'terminal') setTimeout(() => { if (W === mine && !W.term.list.length) newTerminal(); }, 50);
   }
   function stop() {
     const w = W; if (!w) return;
-    // keep unsaved edits in memory so leaving the page (or switching project) never loses work
-    for (const d of w.docs.values()) if (isDirty(d) && !d.deleted) (stash[w.pid] ||= {})[d.path] = d.model.getValue();
+    // keep unsaved edits (with the disk version they were made against) so leaving the page, switching project or
+    // reloading never loses work
+    const dirty = dirtyDocs(w); if (Object.keys(dirty).length) stash[w.pid] = { ...(stash[w.pid] || {}), ...dirty };
+    persistStash();
     persistTabs();
     w.timers.forEach(clearInterval); w.ro.forEach(r => r.disconnect()); w.disposers.forEach(f => { try { f(); } catch {} });
     window.removeEventListener('keydown', w.keyHandler, true);
@@ -403,25 +476,34 @@
       + ib('toggleExplorer', 'panel-left-close', 'Hide explorer (Ctrl+B)');
     W.root.querySelector('.ws-explorer .lbl').textContent = W.tree.mode === 'changes' ? 'Changes' : 'Explorer';
   }
+  // results land only in the workspace that asked (a project switch while the request runs drops them)
   async function loadDir(dir) {
-    const r = await api('GET', `/api/ide/${W.pid}/tree?path=${encodeURIComponent(dir)}${prefs.showIgnored ? '&all=1' : ''}`);
-    if (W) W.tree.children.set(dir, r.entries); return r.entries;
+    const mine = W; if (!mine) throw new Error('Workspace closed');
+    let r;
+    try { r = await api('GET', `/api/ide/${mine.pid}/tree?path=${encodeURIComponent(dir)}${prefs.showIgnored ? '&all=1' : ''}`); }
+    catch (e) { if (W === mine && dir === '') mine.tree.error = e.message; throw e; }
+    if (W !== mine) throw new Error('Workspace closed');
+    if (dir === '') mine.tree.error = null;
+    mine.tree.children.set(dir, r.entries); return r.entries;
   }
+  // only "this folder is gone" removes a folder from the tree; a network error, a restart or a refusal keeps it
+  const isGone = e => /^Folder not found|^That is a folder|ENOTDIR/.test(e && e.message || '');
   async function toggleDir(p, open) {
-    const T = W.tree; const isOpen = T.expanded.has(p);
+    const mine = W, T = W.tree; const isOpen = T.expanded.has(p);
     if (open === false || (open == null && isOpen)) { T.expanded.delete(p); persistExp(); renderTree(); return; }
     T.expanded.add(p); persistExp();
-    if (!T.children.has(p)) { try { await loadDir(p); } catch (e) { T.expanded.delete(p); fail(e); } }
-    renderTree();
+    if (!T.children.has(p)) { try { await loadDir(p); } catch (e) { if (W !== mine) return; T.expanded.delete(p); fail(e); } }
+    if (W === mine) renderTree();
   }
   const persistExp = () => W && lsSet(LS.exp(W.pid), [...W.tree.expanded].slice(0, 200));
   async function refreshTree(force) {
     if (!W || W.tree.pending || W.tree.renaming) return;
     const dirs = ['', ...[...W.tree.expanded].filter(d => !d.split('/').some((_, i, a) => !W.tree.expanded.has(a.slice(0, i).join('/')) && i > 0))].slice(0, 60);
+    const mine = W; const errBefore = W.tree.error;
     const before = JSON.stringify([...W.tree.children.entries()]);
-    await Promise.all(dirs.map(d => loadDir(d).catch(() => { if (W) { W.tree.children.delete(d); W.tree.expanded.delete(d); } })));
-    if (!W) return;
-    if (force || JSON.stringify([...W.tree.children.entries()]) !== before) { renderTree(); W.files = null; }
+    await Promise.all(dirs.map(d => loadDir(d).catch(e => { if (W === mine && d && isGone(e)) { mine.tree.children.delete(d); mine.tree.expanded.delete(d); } })));
+    if (W !== mine) return;
+    if (force || W.tree.error !== errBefore || JSON.stringify([...W.tree.children.entries()]) !== before) { renderTree(); W.files = null; }
   }
   function rowsFor() {
     const T = W.tree, out = [];
@@ -462,8 +544,10 @@
       return;
     }
     const rows = rowsFor();
-    if (!rows.length && T.children.has('')) { el.innerHTML = `<div class="ws-hint">This folder is empty.<br><button class="btn sm" data-w="newFile">${ic('file-plus', 13)} New file</button></div>`; return; }
-    el.innerHTML = rows.map(r => {
+    const err = T.error ? `<div class="ws-hint err">${esc(T.error)}</div>` : '';
+    if (!T.children.has('')) { el.innerHTML = err || `<div class="ws-hint faint">Loading…</div>`; return; }
+    if (!rows.length) { el.innerHTML = err + `<div class="ws-hint">This folder is empty.<br><button class="btn sm" data-w="newFile">${ic('file-plus', 13)} New file</button></div>`; return; }
+    el.innerHTML = err + rows.map(r => {
       const pad = `style="--d:${r.depth}"`;
       if (r.pending) return `<div class="ws-row edit" ${pad}><span class="ws-ri">${ic(r.dir ? 'folder' : 'file', 14)}</span><input class="ws-inline" data-inline="create" spellcheck="false" aria-label="${r.dir ? 'Folder' : 'File'} name" placeholder="${r.dir ? 'folder name' : 'file name (folders with /)'}"></div>`;
       if (r.loading) return `<div class="ws-row faint" ${pad}><span class="ws-ri"></span><span class="nm">Loading…</span></div>`;
@@ -519,7 +603,8 @@
   const copy = t => navigator.clipboard.writeText(t).then(() => toast('Copied'), () => toast('Could not copy', true));
   async function startCreate(dir, isDir) {
     toggle('explorer', true); W.tree.mode = 'files'; renderExplorerHead();
-    if (dir) { const parts = dir.split('/'); for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); W.tree.expanded.add(d); if (!W.tree.children.has(d)) await loadDir(d).catch(() => {}); } persistExp(); }
+    const mine = W;
+    if (dir) { const parts = dir.split('/'); for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); W.tree.expanded.add(d); if (!W.tree.children.has(d)) await loadDir(d).catch(() => {}); if (W !== mine) return; } persistExp(); }
     W.tree.pending = { parent: dir, dir: isDir }; renderTree();
   }
   async function finishCreate(name) {
@@ -528,8 +613,8 @@
     if (/(^|[\\/])\.\.([\\/]|$)/.test(name) || /^[\\/]|^[a-z]:/i.test(name)) { toast('Use a plain name inside this folder', true); return renderTree(); }
     const p = join(pend.parent, name.replace(/\\/g, '/').replace(/\/+$/, ''));
     try {
-      await api('POST', `/api/ide/${W.pid}/create`, { path: p, dir: pend.dir }); log(`Created ${p}`);
-      await refreshTree(true); W.tree.sel = p; renderTreeSel(); W.files = null;
+      const mine = W; await api('POST', `/api/ide/${W.pid}/create`, { path: p, dir: pend.dir }); log(`Created ${p}`);
+      if (W !== mine) return; await refreshTree(true); if (W !== mine) return; W.tree.sel = p; renderTreeSel(); W.files = null;
       if (!pend.dir) openFile(p).catch(fail);
     } catch (e) { fail(e); renderTree(); }
   }
@@ -541,17 +626,21 @@
     await movePath(p, join(dirOf(p), name));
   }
   async function movePath(from, to) {
+    const mine = W;
     try {
-      await api('POST', `/api/ide/${W.pid}/rename`, { from, to }); log(`Moved ${from} → ${to}`);
-      // carry open documents along
+      await api('POST', `/api/ide/${W.pid}/rename`, { from, to }); if (W !== mine) return; log(`Moved ${from} → ${to}`);
+      // carry open documents along: each gets a new model at the new path (models are keyed by a path URI, and the
+      // language follows the file name), so the old path is free for a new file right away
       const mapP = p => p === from || p.startsWith(from + '/') ? to + p.slice(from.length) : p;
-      for (const [k, d] of [...W.docs.entries()]) if (!k.startsWith('\0') && mapP(k) !== k) { W.docs.delete(k); d.path = mapP(k); W.docs.set(d.path, d); }
+      for (const [k, d] of [...W.docs.entries()]) if (!k.startsWith('\0') && mapP(k) !== k) { W.docs.delete(k); d.path = mapP(k); W.docs.set(d.path, d); rebindModel(d); }
+      const st = stash[W.pid]; if (st) { for (const k of Object.keys(st)) if (mapP(k) !== k) { st[mapP(k)] = st[k]; delete st[k]; } persistStash(); }
       for (const g of W.groups) for (const t of g.tabs) {
         if (t.path.startsWith('\0')) continue;
         const np = mapP(t.path); if (np === t.path) continue;
         const nk = (t.kind === 'diff' ? 'diff:' : '') + np; if (g.active === t.key) g.active = nk;
         if (g.views[t.key]) { g.views[nk] = g.views[t.key]; delete g.views[t.key]; }
         t.path = np; t.key = nk; if (t.label) t.label = np;
+        if (t.original) window.monaco.editor.setModelLanguage(t.original, langFor(np));
       }
       if (W.tree.expanded.has(from)) { W.tree.expanded.delete(from); W.tree.expanded.add(to); persistExp(); }
       W.tree.sel = to; W.tree.children.delete(from); await refreshTree(true); renderGroups(); persistTabs(); W.files = null;
@@ -570,17 +659,17 @@
 
   // ---------------- git + presence ----------------
   async function refreshGit() {
-    if (!W) return; const pid = W.pid;
+    if (!W) return; const mine = W, pid = W.pid;
     try {
-      const r = await api('GET', `/api/ide/${pid}/git/status`); if (!W || W.pid !== pid) return;
+      const r = await api('GET', `/api/ide/${pid}/git/status`); if (W !== mine) return;
       const sig = JSON.stringify(r);
       if (sig !== W.git.sig) { W.git = { files: r.files || {}, branch: r.branch, on: r.git, sig }; renderExplorerHead(); renderTree(); renderStatus(); renderTop(); }
     } catch (e) { /* not fatal */ }
   }
   async function refreshPresence() {
-    if (!W) return; const pid = W.pid;
+    if (!W) return; const mine = W, pid = W.pid;
     try {
-      const r = await api('GET', `/api/ide/${pid}/presence`); if (!W || W.pid !== pid) return;
+      const r = await api('GET', `/api/ide/${pid}/presence`); if (W !== mine) return;
       const sig = JSON.stringify(r); if (sig === W.presence.sig) return;
       W.presence = { ...r, sig }; renderTree(); renderGroups(); renderStatus(); W.agentSig = ''; renderAgents();
     } catch {}
@@ -631,8 +720,8 @@
     renderTabs(g); renderWatermark(g);
   }
   function addActions(ed, g) {
-    const monaco = window.monaco;
-    ed.addAction({ id: 'dandori.send', label: 'Send selection to agent…', keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.KeyA], contextMenuGroupId: '0_dandori', contextMenuOrder: 1, run: () => { W.ag = W.groups.indexOf(g); sendSelection(); } });
+    // no Monaco keybinding: Ctrl+Alt+A is handled in onKey by character, so AltGr+A (ą) still types
+    ed.addAction({ id: 'dandori.send', label: KEYS('Send selection to agent… (Ctrl+Alt+A)'), contextMenuGroupId: '0_dandori', contextMenuOrder: 1, run: () => { W.ag = W.groups.indexOf(g); sendSelection(); } });
     ed.addAction({ id: 'dandori.explain', label: 'Ask an agent to explain this', contextMenuGroupId: '0_dandori', contextMenuOrder: 2, run: () => { W.ag = W.groups.indexOf(g); sendSelection({ explain: true }); } });
     ed.addAction({ id: 'dandori.diff', label: 'Compare with HEAD', contextMenuGroupId: '0_dandori', contextMenuOrder: 3, run: () => { const d = activeDoc(); d && openDiff(d.path); } });
     ed.addAction({ id: 'dandori.minimap', label: 'Toggle minimap', run: () => toggleMinimap() });
@@ -661,37 +750,68 @@
   }
   const langName = id => { const l = window.monaco && window.monaco.languages.getLanguages().find(x => x.id === id); return l && l.aliases && l.aliases[0] || id; };
 
+  const modelUri = (pid, p) => window.monaco.Uri.file('/' + pid + '/' + p);
   async function getDoc(p) {
     let d = W.docs.get(p); if (d) return d;
-    const pid = W.pid;
+    const mine = W, pid = W.pid;
     const r = await api('GET', `/api/ide/${pid}/file?path=${encodeURIComponent(p)}`);
-    if (!W || W.pid !== pid) throw new Error('Workspace closed');
+    if (W !== mine) throw new Error('Workspace closed');
     if (r.tooLarge) throw new Error(`${base(p)} is too large to open here (${Math.round(r.size / 1048576)} MB).`);
     if (r.binary) throw new Error(`${base(p)} looks like a binary file, so it isn't opened in the editor.`);
     if (W.docs.has(p)) return W.docs.get(p); // opened meanwhile
     const monaco = window.monaco;
-    const model = monaco.editor.createModel(r.content, langFor(p), monaco.Uri.file('/' + pid + '/' + p));
+    const model = monaco.editor.createModel(r.content, langFor(p), modelUri(pid, p));
     model.setEOL(r.eol === 'crlf' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
     d = { path: p, model, savedAlt: model.getAlternativeVersionId(), mtime: r.mtime, bom: !!r.bom, diskChanged: false };
     W.docs.set(p, d);
     const st = stash[pid] && stash[pid][p];
-    if (st != null) { delete stash[pid][p]; if (st !== r.content) model.pushEditOperations([], [{ range: model.getFullModelRange(), text: st }], () => null); log(`Restored unsaved changes in ${p}`); }
-    let t = null;
-    model.onDidChangeContent(() => {
-      if (!W) return; scheduleTabs();
-      if (prefs.autoSave) { clearTimeout(t); t = setTimeout(() => { if (isDirty(d)) saveDoc(d, { quiet: true }); }, 1000); }
-    });
+    if (st != null) {
+      delete stash[pid][p]; persistStash();
+      const text = typeof st === 'string' ? st : st.text;
+      if (text !== r.content.replace(/\r?\n/g, model.getEOL())) {
+        model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
+        // The edits were made against the version on disk at the time. If the file changed since (an agent, git…),
+        // keep that old mtime so saving asks before overwriting, and show the "changed on disk" choice right away.
+        if (st.mtime != null && Math.abs(st.mtime - r.mtime) > 1) {
+          d.mtime = st.mtime; d.keepMine = !!st.keepMine; d.diskChanged = !st.keepMine;
+          log(`Restored unsaved changes in ${p}, but the file changed on disk since you made them`, true);
+        } else log(`Restored unsaved changes in ${p}`);
+      }
+    }
+    watchDoc(d);
     return d;
+  }
+  function watchDoc(d) {
+    let t = null; const m = d.model;
+    m.onDidChangeContent(() => {
+      if (!W || d.model !== m) return; scheduleTabs();
+      if (prefs.autoSave) { clearTimeout(t); t = setTimeout(() => { if (d.model === m && isDirty(d)) saveDoc(d, { quiet: true }); }, 1000); }
+    });
+  }
+  // after a rename/move: a new model at the new path (URI and language), same text and unsaved state, shown in place
+  function rebindModel(d) {
+    const monaco = window.monaco; const old = d.model; if (!monaco || !old || old.isDisposed()) return;
+    const dirty = isDirty(d);
+    const clash = monaco.editor.getModel(modelUri(W.pid, d.path)); if (clash && clash !== old) clash.dispose();
+    const m = monaco.editor.createModel(old.getValue(), langFor(d.path), modelUri(W.pid, d.path));
+    m.setEOL(old.getEOL() === '\r\n' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
+    for (const g of W.groups) {
+      if (g.editor && g.editor.getModel() === old) { const vs = g.editor.saveViewState(); g.editor.setModel(m); if (vs) g.editor.restoreViewState(vs); }
+      const dm = g.diff && g.diff.getModel(); if (dm && dm.modified === old) g.diff.setModel({ original: dm.original, modified: m });
+    }
+    d.model = m; d.savedAlt = dirty ? -1 : m.getAlternativeVersionId();
+    watchDoc(d); old.dispose();
   }
   let tabsRaf = 0; function scheduleTabs() { if (tabsRaf) return; tabsRaf = requestAnimationFrame(() => { tabsRaf = 0; if (W) { W.groups.forEach(renderTabs); renderStatus(); } }); }
 
   async function openFile(p, o = {}) {
-    if (!W) return;
+    if (!W) return; const mine = W;
     if (!window.monaco) await loadMonaco();
+    if (W !== mine) return;
     let g = o.group || (o.side ? (W.groups[1] || splitEditor(true)) : grp());
     if (!g.editor) initGroup(g);
-    const d = await getDoc(p).catch(e => { if (!o.quiet) throw e; });
-    if (!d) return;
+    const d = await getDoc(p).catch(e => { if (!o.quiet && W === mine) throw e; });
+    if (!d || W !== mine || !W.groups.includes(g)) return;
     if (!g.tabs.some(t => t.key === p)) {
       const ai = g.tabs.findIndex(t => t.key === g.active);
       g.tabs.splice(ai >= 0 ? ai + 1 : g.tabs.length, 0, { key: p, path: p, kind: 'file' });
@@ -706,14 +826,17 @@
     return d;
   }
   async function openDiff(p, o = {}) {
-    if (!W) return; if (!window.monaco) await loadMonaco();
+    if (!W) return; const mine = W; if (!window.monaco) await loadMonaco();
+    if (W !== mine) return;
     const g = grp(); if (!g.editor) initGroup(g);
     const key = 'diff:' + p; const monaco = window.monaco;
     let head;
-    try { head = await api('GET', `/api/ide/${W.pid}/git/head?path=${encodeURIComponent(p)}`); } catch (e) { return fail(e); }
+    try { head = await api('GET', `/api/ide/${W.pid}/git/head?path=${encodeURIComponent(p)}`); } catch (e) { return W === mine && fail(e); }
+    if (W !== mine || !W.groups.includes(g)) return;
     if (head.binary) return toast('Binary file: no text diff', true);
     let d = null;
     try { d = await getDoc(p); } catch (e) {
+      if (W !== mine) return;
       if (!/not found/i.test(e.message)) return fail(e);
       // deleted on disk: compare HEAD with an empty, read-only document
       d = W.docs.get('\0deleted:' + p);
@@ -748,13 +871,13 @@
   }
   async function closeTab(g, key, force) {
     const t = g.tabs.find(x => x.key === key); if (!t) return;
-    const d = W.docs.get(t.path);
+    const mine = W; const d = W.docs.get(t.path);
     const usedElsewhere = W.groups.some(gg => gg.tabs.some(x => x !== t && x.path === t.path));
     if (!force && d && !usedElsewhere && isDirty(d) && !d.deleted) {
       const c = await choose(`Save changes to ${base(t.path)}?`, 'Your changes will be lost if you don\'t save them.', [{ label: 'Don\'t save', value: 'discard', cls: 'ghost danger' }, { label: 'Cancel', value: 'cancel' }, { label: 'Save', value: 'save', cls: 'pri' }]);
       if (c === 'cancel') return; if (c === 'save' && !await saveDoc(d)) return;
     }
-    if (!W) return;
+    if (W !== mine || !g.tabs.includes(t)) return;
     const i = g.tabs.indexOf(t); g.tabs.splice(i, 1); delete g.views[key];
     if (t.original) { if (g.diff && g.active === key) g.diff.setModel(null); t.original.dispose(); }
     if (g.active === key) {
@@ -788,7 +911,8 @@
   async function reveal(p) {
     toggle('explorer', true); W.tree.mode = 'files'; renderExplorerHead();
     const parts = dirOf(p).split('/').filter(Boolean);
-    for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); W.tree.expanded.add(d); if (!W.tree.children.has(d)) await loadDir(d).catch(() => {}); }
+    const mine = W;
+    for (let i = 1; i <= parts.length; i++) { const d = parts.slice(0, i).join('/'); W.tree.expanded.add(d); if (!W.tree.children.has(d)) await loadDir(d).catch(() => {}); if (W !== mine) return; }
     persistExp(); W.tree.sel = p; renderTree();
     const row = W.root.querySelector(`.ws-tree .ws-row[data-path="${CSS.escape(p)}"]`); row && row.scrollIntoView({ block: 'center' });
   }
@@ -802,8 +926,13 @@
   }
   function joinGroups() {
     if (W.groups.length < 2) return; const [a, b] = W.groups;
-    for (const t of b.tabs) if (t.kind === 'file' && !a.tabs.some(x => x.key === t.key)) a.tabs.push({ ...t });
-    for (const t of b.tabs) if (t.original) t.original.dispose();
+    // detach the second group's diff editor first: its HEAD models are moved or disposed below
+    if (b.diff) b.diff.setModel(null);
+    // every tab moves over, Compare-with-HEAD tabs too (their right side is the live, editable document)
+    for (const t of b.tabs) {
+      if (!a.tabs.some(x => x.key === t.key)) a.tabs.push({ ...t });
+      else if (t.original) t.original.dispose(); // the same comparison is already open on the left
+    }
     b.tabs = []; removeGroup(b); renderGroups(); persistTabs();
   }
   function removeGroup(g) {
@@ -841,6 +970,7 @@
     const p = t.label || t.path; const d = W.docs.get(t.path); let h = '';
     if (d && d.diskChanged && isDirty(d)) h += `<div class="ws-banner warn">${ic('triangle-alert', 14)}<span class="ws-bmsg"><b>${esc(base(p))}</b> changed on disk while you had unsaved edits.</span><span class="acts">
       <button class="btn sm ghost" data-w="diffDisk" data-path="${esc(p)}" title="Compare your version with HEAD">Compare</button><button class="btn sm" data-w="keepMine" data-path="${esc(p)}">Keep mine</button><button class="btn sm pri" data-w="reloadDisk" data-path="${esc(p)}">Reload from disk</button></span></div>`;
+    if (d && d.unreadable) h += `<div class="ws-banner warn">${ic('triangle-alert', 14)}<span class="ws-bmsg"><b>${esc(base(p))}</b> changed on disk and is now ${esc(d.unreadable.why)}. This tab still shows the last text version.</span></div>`;
     const who = [];
     for (const a of W.presence.touched[p] || []) if (a.state === 'working' || a.rank === 0) who.push({ sid: a.sid, name: a.name, state: a.state, why: a.state === 'working' ? 'is working on this file' : 'edited this file last' });
     const c = W.presence.claims[p]; if (c && c.live && !who.some(w => w.sid === c.sid)) who.push({ sid: c.sid, name: c.name, state: 'working', why: 'has claimed this file' + (c.note ? ` (${c.note})` : '') });
@@ -858,18 +988,21 @@
 
   // ---------------- saving / disk changes ----------------
   async function saveDoc(d, o = {}) {
-    if (!d || d.deleted) return false;
-    const pid = W.pid; const alt = d.model.getAlternativeVersionId();
+    if (!d || d.deleted || !W) return false;
+    const mine = W, pid = W.pid; const alt = d.model.getAlternativeVersionId();
     try {
       const r = await api('PUT', `/api/ide/${pid}/file`, { path: d.path, content: d.model.getValue(), eol: d.model.getEOL() === '\r\n' ? 'crlf' : 'lf', bom: d.bom, expectMtime: o.force ? undefined : d.mtime });
-      if (!W || W.pid !== pid) return true;
-      d.savedAlt = alt; d.mtime = r.mtime; d.diskChanged = false; d.keepMine = false;
+      if (W !== mine) return true;
+      d.savedAlt = alt; d.mtime = r.mtime; d.diskChanged = false; d.keepMine = false; d.unreadable = null;
       if (!o.quiet) log(`Saved ${d.path}`); scheduleTabs(); renderGroups(); setTimeout(refreshGit, 300);
+      try { persistStash(W); } catch {} // a saved file must not come back as 'unsaved' after a crash
       return true;
     } catch (e) {
+      if (W !== mine) return false;
       if (/^CHANGED_ON_DISK/.test(e.message)) {
         const c = await choose(`${base(d.path)} changed on disk`, `Someone (probably an agent) changed <b>${esc(d.path)}</b> after you opened it. Overwrite it with your version, or reload the file from disk and lose your edits?`,
           [{ label: 'Reload from disk', value: 'reload', cls: 'ghost danger' }, { label: 'Cancel', value: 'cancel' }, { label: 'Overwrite', value: 'overwrite', cls: 'pri' }]);
+        if (W !== mine) return false;
         if (c === 'overwrite') return saveDoc(d, { ...o, force: true });
         if (c === 'reload') { await reloadDoc(d, true); return false; }
         return false;
@@ -878,10 +1011,19 @@
     }
   }
   async function reloadDoc(d, force) {
-    const pid = W.pid;
+    if (!W) return; const mine = W, pid = W.pid;
     try {
       const r = await api('GET', `/api/ide/${pid}/file?path=${encodeURIComponent(d.path)}`);
-      if (!W || W.pid !== pid || r.content == null) return;
+      if (W !== mine || d.model.isDisposed()) return;
+      if (r.content == null) {
+        // now binary or too large: remember which disk version that was, so the 3 s poll doesn't fetch it again and
+        // again; d.mtime stays as it was, so saving this tab over it still asks first
+        const why = r.tooLarge ? 'too large to open' : 'a binary file';
+        if (!d.unreadable || d.unreadable.why !== why) log(`${d.path} changed on disk and is now ${why}; the tab keeps the last text version`, true);
+        d.unreadable = { mtime: r.mtime, why }; renderGroups();
+        if (force) toast(`${base(d.path)} is now ${why}, so it can't be reloaded`, true);
+        return;
+      }
       if (!force && isDirty(d)) return;
       const m = d.model;
       if (m.getValue() !== r.content.replace(/\r?\n/g, m.getEOL())) {
@@ -890,23 +1032,24 @@
         m.pushEditOperations([], [{ range: m.getFullModelRange(), text: r.content }], () => null);
         W.groups.forEach((g, i) => views[i] && g.editor.restoreViewState(views[i]));
       }
-      d.savedAlt = m.getAlternativeVersionId(); d.mtime = r.mtime; d.diskChanged = false; d.keepMine = false;
+      d.savedAlt = m.getAlternativeVersionId(); d.mtime = r.mtime; d.diskChanged = false; d.keepMine = false; d.unreadable = null;
       log(`Reloaded ${d.path} (changed on disk)`); renderGroups();
-    } catch (e) { log(`Reload failed: ${d.path}: ${e.message}`, true); }
+    } catch (e) { if (W === mine) log(`Reload failed: ${d.path}: ${e.message}`, true); }
   }
   async function checkDisk() {
     if (!W || document.visibilityState !== 'visible') return;
     const docs = [...W.docs.values()].filter(d => !d.deleted); if (!docs.length) return;
-    const pid = W.pid;
+    const mine = W, pid = W.pid;
     try {
-      const r = await api('POST', `/api/ide/${pid}/stat`, { paths: docs.map(d => d.path) }); if (!W || W.pid !== pid) return;
+      const r = await api('POST', `/api/ide/${pid}/stat`, { paths: docs.map(d => d.path) }); if (W !== mine) return;
       for (const d of docs) {
         const m = r.mtimes[d.path];
         if (m == null) { if (!d.gone) { d.gone = true; log(`${d.path} was deleted on disk`, true); } continue; }
         d.gone = false;
         if (Math.abs(m - d.mtime) <= 1) continue;
+        if (d.unreadable && Math.abs(m - d.unreadable.mtime) <= 1) continue; // already known to be binary / too large
         if (!isDirty(d)) reloadDoc(d);                   // clean: quietly follow the file on disk (agents edit a lot)
-        else if (!d.diskChanged && !d.keepMine) { d.diskChanged = true; d.mtime = d.mtime; renderGroups(); log(`${d.path} changed on disk while you have unsaved edits`, true); }
+        else if (!d.diskChanged && !d.keepMine) { d.diskChanged = true; renderGroups(); log(`${d.path} changed on disk while you have unsaved edits`, true); }
       }
     } catch {}
   }
@@ -1023,9 +1166,11 @@
 
   // ---------------- quick open ----------------
   async function fileList() {
-    if (W.files && Date.now() - W.filesAt < 30000) return W.files;
-    const r = await api('GET', `/api/ide/${W.pid}/files`); if (!W) return [];
-    W.files = r.files; W.filesAt = Date.now(); return W.files;
+    const mine = W; if (!mine) return [];
+    if (mine.files && Date.now() - mine.filesAt < 30000) return mine.files;
+    const r = await api('GET', `/api/ide/${mine.pid}/files`);
+    if (W !== mine) throw new Error('Workspace closed'); // never cache another project's list
+    mine.files = r.files; mine.filesAt = Date.now(); return mine.files;
   }
   function fuzzy(q, s) {
     const b = s.lastIndexOf('/') + 1;
@@ -1065,7 +1210,7 @@
       const s = listEl.querySelector('.sel'); s && s.scrollIntoView({ block: 'nearest' });
     };
     let files = [];
-    fileList().then(f => { files = f; if (QO && QO.box === box) draw(files); }).catch(e => { listEl.innerHTML = `<div class="ws-hint err">${esc(e.message)}</div>`; });
+    fileList().then(f => { files = f; if (QO && QO.box === box) draw(files); }).catch(e => { if (QO && QO.box === box) listEl.innerHTML = `<div class="ws-hint err">${esc(e.message)}</div>`; });
     const pick = (i, side) => { const it = QO.items[i]; if (!it) return; const line = QO.line; closeQuickOpen(); openFile(it.f, { line: line || undefined, side }).catch(fail); };
     input.addEventListener('input', () => { QO.sel = 0; draw(files); });
     input.addEventListener('keydown', e => {
@@ -1174,20 +1319,21 @@
     const opt = (k, icon, t) => `<button class="iconbtn ws-opt ${S2[k] ? 'on' : ''}" data-w="sopt" data-opt="${k}" title="${t}" aria-pressed="${S2[k]}">${ic(icon, 15)}</button>`;
     pane.innerHTML = `<div class="ws-sbar"><div class="ws-sfield">${ic('search', 14)}<input class="ws-sin" placeholder="Search in files" spellcheck="false" aria-label="Search text" value="${esc(S2.q)}">${opt('case', 'case-sensitive', 'Match case')}${opt('word', 'whole-word', 'Whole word')}${opt('regex', 'regex', 'Regular expression')}</div><span class="ws-ssum faint small"></span></div><div class="ws-sres"></div>`;
     const inp = pane.querySelector('.ws-sin'); let t;
-    inp.addEventListener('input', () => { S2.q = inp.value; clearTimeout(t); t = setTimeout(runSearch, 350); });
+    inp.addEventListener('input', () => { S2.q = inp.value; clearTimeout(t); t = setTimeout(() => { if (W && W.search === S2) runSearch(); }, 350); });
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(t); runSearch(); } if (e.key === 'Escape') { e.stopPropagation(); focusEditor(); } if (e.key === 'ArrowDown') { const f = pane.querySelector('.ws-shit'); if (f) { e.preventDefault(); f.focus(); } } });
     renderSearchResults();
   }
   let searchSeq = 0;
   async function runSearch() {
+    if (!W) return; const mine = W;
     const S2 = W.search; const q = S2.q.trim(); const pid = W.pid; const seq = ++searchSeq;
     if (!q) { S2.results = null; renderSearchResults(); renderPanel(); return; }
     S2.busy = true; renderSearchResults();
     try {
       const r = await api('GET', `/api/ide/${pid}/search?q=${encodeURIComponent(q)}&case=${S2.case ? 1 : 0}&regex=${S2.regex ? 1 : 0}&word=${S2.word ? 1 : 0}`);
-      if (!W || W.pid !== pid || seq !== searchSeq) return;
-      S2.results = r.results; S2.truncated = r.truncated; S2.error = null;
-    } catch (e) { if (!W || seq !== searchSeq) return; S2.results = []; S2.error = e.message; }
+      if (W !== mine || seq !== searchSeq) return;
+      S2.results = r.results; S2.truncated = r.truncated; S2.timedOut = !!r.timedOut; S2.error = null;
+    } catch (e) { if (W !== mine || seq !== searchSeq) return; S2.results = []; S2.error = e.message; }
     S2.busy = false; renderSearchResults(); renderPanel();
   }
   function renderSearchResults() {
@@ -1196,11 +1342,14 @@
     if (S2.error) { sum.textContent = ''; el.innerHTML = `<div class="ws-hint err">${esc(S2.error)}</div>`; return; }
     if (!S2.results) { sum.textContent = ''; el.innerHTML = `<div class="ws-hint">Type to search the contents of every file in the project${W.git.on ? ' (uses git grep; respects .gitignore)' : ''}.</div>`; return; }
     const by = new Map(); for (const r of S2.results) { if (!by.has(r.file)) by.set(r.file, []); by.get(r.file).push(r); }
-    sum.textContent = S2.results.length ? `${S2.results.length}${S2.truncated ? '+' : ''} result${S2.results.length === 1 ? '' : 's'} in ${by.size} file${by.size === 1 ? '' : 's'}${S2.truncated ? ' (showing the first ones)' : ''}` : 'No results';
+    sum.textContent = S2.results.length ? `${S2.results.length}${S2.truncated ? '+' : ''} result${S2.results.length === 1 ? '' : 's'} in ${by.size} file${by.size === 1 ? '' : 's'}${S2.timedOut ? ' (the search took too long and was stopped; try a simpler pattern)' : S2.truncated ? ' (showing the first ones)' : ''}` : S2.timedOut ? 'The search took too long and was stopped. Try a simpler pattern.' : 'No results';
     el.innerHTML = [...by.entries()].map(([f, rs]) => {
       const closed = S2.collapsed.has(f);
       return `<div class="ws-sfile"><button class="ws-sfh" data-w="sfile" data-file="${esc(f)}" aria-expanded="${!closed}">${ic(closed ? 'chevron-right' : 'chevron-down', 13)}${ic(fileIcon(f), 13)}<span class="nm">${esc(base(f))}</span><span class="ws-dir">${esc(dirOf(f))}</span><b class="cnt">${rs.length}</b></button>
-        ${closed ? '' : rs.map(r => { const t = r.text; const s0 = Math.max(0, r.col - 60); return `<button class="ws-shit" data-w="shit" data-file="${esc(f)}" data-line="${r.line}" data-col="${r.col}" data-len="${r.len}"><span class="ln">${r.line}</span><span class="tx">${s0 ? '…' : ''}${esc(t.slice(s0, r.col))}<mark>${esc(t.slice(r.col, r.col + r.len))}</mark>${esc(t.slice(r.col + r.len, r.col + r.len + 200))}</span></button>`; }).join('')}</div>`;
+        ${closed ? '' : rs.map(r => {
+          // r.col is the column in the full line (where the editor opens); r.text may be a snippet starting at r.textStart
+          const t = r.text, c = Math.max(0, r.col - (r.textStart || 0)); const s0 = Math.max(0, c - 60);
+          return `<button class="ws-shit" data-w="shit" data-file="${esc(f)}" data-line="${r.line}" data-col="${r.col}" data-len="${r.len}"><span class="ln">${r.line}</span><span class="tx">${s0 || r.textStart ? '…' : ''}${esc(t.slice(s0, c))}<mark>${esc(t.slice(c, c + r.len))}</mark>${esc(t.slice(c + r.len, c + r.len + 200))}</span></button>`; }).join('')}</div>`;
     }).join('');
     el.onkeydown = e => {
       const items = [...el.querySelectorAll('.ws-sfh, .ws-shit')]; const i = items.indexOf(document.activeElement); if (i < 0) return;
@@ -1220,22 +1369,29 @@
   function onKey(e) {
     if (!W || !document.body.contains(W.root)) return;
     if (!$('#modal').hidden || (document.getElementById('palette') && !document.getElementById('palette').hidden)) return;
+    // AltGr arrives as Ctrl+Alt on Windows: a character typed with it (\ on German/Swiss/French/Spanish layouts, ą on
+    // Polish…) must reach the editor, so every shortcut below that doesn't use Alt requires !e.altKey, and the Alt ones
+    // match the character produced
     const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase(); const inTerm = !!(e.target.closest && e.target.closest('.ws-term'));
+    // in the terminal, Ctrl+P / Ctrl+J / Ctrl+S / Ctrl+\ belong to the shell (history, newline, XOFF, SIGQUIT);
+    // on a Mac the Cmd versions still work there
+    const cmd = inTerm ? (IS_MAC && e.metaKey) : mod;
     let fn = null;
-    if (mod && e.shiftKey && k === 'p' && window.PALETTE && window.PALETTE.open) fn = () => window.PALETTE.open(); // not Monaco's own command list
-    else if (mod && !e.shiftKey && !e.altKey && k === 'p') fn = quickOpen;
-    else if (mod && e.shiftKey && k === 'f') fn = openSearch;
-    else if (mod && !e.shiftKey && !e.altKey && k === 's') fn = () => { const d = activeDoc(); if (d) saveDoc(d); };
-    else if (mod && e.shiftKey && k === 's') fn = null;
+    if (mod && e.shiftKey && !e.altKey && k === 'p' && window.PALETTE && window.PALETTE.open) fn = () => window.PALETTE.open(); // not Monaco's own command list
+    else if (cmd && !e.shiftKey && !e.altKey && k === 'p') fn = quickOpen;
+    else if (mod && e.shiftKey && !e.altKey && k === 'f') fn = openSearch;
+    else if (cmd && !e.shiftKey && !e.altKey && k === 's') fn = () => { const d = activeDoc(); if (d) saveDoc(d); };
+    else if (mod && e.shiftKey && !e.altKey && k === 's') fn = null;
     else if (mod && !e.shiftKey && !e.altKey && k === 'w' && !inTerm) fn = () => { const g = grp(); g && g.active && closeTab(g, g.active); };
     else if (mod && !e.shiftKey && !e.altKey && k === 'b' && !inTerm) fn = () => toggle('explorer');
     else if (mod && e.altKey && k === 'b') fn = () => toggle('agents');
-    else if (mod && !e.shiftKey && k === 'j') fn = () => toggle('bottom');
-    else if (mod && !e.shiftKey && (e.code === 'Backquote' || k === '`')) fn = () => { if (W.layout.bottomOpen && W.layout.bottomTab === 'terminal' && inTerm) toggle('bottom', false); else showPanelTab('terminal'); };
-    else if (mod && e.shiftKey && (e.code === 'Backquote' || k === '~' || k === '`')) fn = () => newTerminal();
-    else if (mod && !e.shiftKey && (e.code === 'Backslash' || k === '\\')) fn = () => W.groups.length > 1 ? (W.ag = W.ag ? 0 : 1, markActiveGroup(), focusEditor()) : splitEditor();
-    else if (mod && (k === 'pagedown' || k === 'pageup') && !inTerm) fn = () => { const g = grp(); if (!g || !g.tabs.length) return; const i = g.tabs.findIndex(t => t.key === g.active); const n = g.tabs[(i + (k === 'pagedown' ? 1 : -1) + g.tabs.length) % g.tabs.length]; showTab(g, n.key); focusEditor(); };
-    else if (mod && e.altKey && k === 'a' && !activeEditor()?.hasTextFocus()) fn = () => sendSelection();
+    else if (cmd && !e.shiftKey && !e.altKey && k === 'j') fn = () => toggle('bottom');
+    else if (mod && !e.shiftKey && !e.altKey && (e.code === 'Backquote' || k === '`')) fn = () => { if (W.layout.bottomOpen && W.layout.bottomTab === 'terminal' && inTerm) toggle('bottom', false); else showPanelTab('terminal'); };
+    else if (mod && e.shiftKey && !e.altKey && (e.code === 'Backquote' || k === '~' || k === '`')) fn = () => newTerminal();
+    else if (cmd && !e.shiftKey && !e.altKey && (e.code === 'Backslash' || k === '\\')) fn = () => W.groups.length > 1 ? (W.ag = W.ag ? 0 : 1, markActiveGroup(), focusEditor()) : splitEditor();
+    else if (mod && !e.altKey && (k === 'pagedown' || k === 'pageup') && !inTerm) fn = () => { const g = grp(); if (!g || !g.tabs.length) return; const i = g.tabs.findIndex(t => t.key === g.active); const n = g.tabs[(i + (k === 'pagedown' ? 1 : -1) + g.tabs.length) % g.tabs.length]; showTab(g, n.key); focusEditor(); };
+    // matched on the character, not the key position: AltGr+A types ą on Polish layouts and must not trigger this
+    else if (mod && e.altKey && !e.shiftKey && (k === 'a' || (IS_MAC && e.code === 'KeyA'))) fn = () => sendSelection();
     if (!fn) return;
     e.preventDefault(); e.stopPropagation(); closeMenu(); fn();
   }

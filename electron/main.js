@@ -2,7 +2,7 @@
 // process and shows it in a native window, with a tray icon, desktop notifications and an
 // optional launch-at-startup. Agents live in the detached agent host, so quitting the app never
 // stops them. Behaviour is configured on the dashboard's Settings page (stored in ~/.dandori).
-const { app, BrowserWindow, Menu, Tray, Notification, nativeImage, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, Tray, Notification, nativeImage, shell, dialog, ipcMain } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -21,7 +21,7 @@ const startedHidden = process.argv.includes('--hidden');
 app.setAppUserModelId(app.isPackaged ? 'com.dandori.app' : process.execPath);
 // A custom data folder (DEVBOARD_DIR) is a separate Dandori: give it its own browser profile and
 // single-instance lock so it can run next to the normal one.
-if (process.env.DEVBOARD_DIR) app.setPath('userData', path.join(DATA_DIR, 'app-profile'));
+if (process.env.DANDORI_DIR || process.env.DEVBOARD_DIR) app.setPath('userData', path.join(DATA_DIR, 'app-profile'));
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 
 let win = null, tray = null, quitting = false;
@@ -63,7 +63,7 @@ function createWindow(show) {
     title: 'Dandori', backgroundColor: '#101110', show: false, autoHideMenuBar: true, icon: ICON,
     // the page draws its own top bar; native window controls sit at its right edge in matching colours
     titleBarStyle: 'hidden', titleBarOverlay: { color: '#161816', symbolColor: '#8A9088', height: 36 },
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, preload: path.join(__dirname, 'preload.js') },
   });
   if (b.maximized) win.maximize();
   if (show) win.once('ready-to-show', () => win.show());
@@ -84,6 +84,11 @@ function createWindow(show) {
   win.on('closed', () => { win = null; });
   win.loadURL(URL_BASE);
 }
+// the page tells us its theme colours so the native window buttons match (electron/preload.js)
+ipcMain.on('dandori:titlebar', (e, color, symbolColor) => {
+  const ok = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+  if (win && !win.isDestroyed() && ok(color) && ok(symbolColor)) try { win.setTitleBarOverlay({ color, symbolColor }); } catch {}
+});
 function showWindow(hash) {
   if (!win) createWindow(true);
   else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }

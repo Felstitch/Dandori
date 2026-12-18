@@ -2,7 +2,7 @@
 // reviews the results. leadPanel(projectId) returns the "Project lead" section for the project's
 // Overview tab; the handlers below are merged into app.js's ACT table.
 
-const LEAD = { data: {}, at: {}, loading: {}, err: {} };
+const LEAD = { data: {}, at: {}, loading: {}, err: {}, maxPending: {}, maxT: {} }; // maxPending: a +/- limit not yet saved
 const LEAD_STATE = {
   working: ['Working', 'var(--status-working)'], waiting: ['Asking', 'var(--status-attention)'], permission: ['Needs you', 'var(--status-attention)'],
   idle: ['Idle', 'var(--status-idle)'], asleep: ['Asleep', 'var(--status-idle)'], starting: ['Starting', 'var(--status-info)'], stopped: ['Stopped', 'var(--text-disabled)'],
@@ -57,6 +57,7 @@ const LEAD_MODELS = [['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet
 .leadp .note { margin: 0 var(--s4) var(--s3); }
 .leadp .note.attn { border-left-color: var(--status-attention); }
 .leadp .note.err { border-left-color: var(--status-error); }
+.leadp .note .nacts { display: flex; gap: var(--s2); margin-top: var(--s2); }
 .leadp .intro { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--border-subtle); }
 .leadp .intro > div { padding: var(--s3) var(--s4); border-right: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: var(--fs-meta); }
 .leadp .intro > div:last-child { border-right: 0; }
@@ -82,11 +83,13 @@ const LEAD_MODELS = [['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet
 function leadLoad(pid) {
   if (LEAD.loading[pid]) return LEAD.loading[pid];
   LEAD.loading[pid] = api('GET', `/api/projects/${encodeURIComponent(pid)}/lead`)
-    .then(d => { LEAD.data[pid] = d; LEAD.err[pid] = null; })
+    .then(d => { leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.err[pid] = null; })
     .catch(e => { LEAD.err[pid] = e.message; })
     .finally(() => { LEAD.at[pid] = Date.now(); LEAD.loading[pid] = null; });
   return LEAD.loading[pid];
 }
+// A reload that lands while a +/- change is waiting to be sent must not show (or send) the old limit.
+function leadKeepPending(pid, d) { if (LEAD.maxPending[pid] != null && d && d.lead) d.lead.maxAgents = LEAD.maxPending[pid]; }
 async function leadRefresh(pid) { LEAD.at[pid] = 0; await leadLoad(pid); render(true); }
 const leadPlain = s => String(s || '').replace(/\*\*|__|`/g, '').replace(/^#+\s*/gm, '');
 const leadLed = st => `<span class="led" style="--c:${(LEAD_STATE[st] || LEAD_STATE.idle)[1]}"></span>`;
@@ -135,6 +138,9 @@ function leadPanel(pid) {
       <button class="btn sm ghost" data-act="leadDismiss" data-pid="${esc(pid)}" title="Remove the lead role">${ic('x', 14)} Dismiss</button></div>
     ${L.paused ? '<div class="note attn">Paused. The lead won\'t start new agents; it keeps reviewing and messaging its current team.</div>' : ''}
     ${!L.alive && L.sessionId ? '<div class="note">The lead\'s process has ended, so it isn\'t watching its team. Message it from its chat to resume it.</div>' : ''}
+    ${L.modeMismatch ? `<div class="note attn">${L.mode === 'manage' ? 'File editing was switched back on from the lead\'s chat, so it is not running as manage only.' : 'The lead was made read-only from its chat, so it can\'t develop as manage + develop allows.'}
+      <div class="nacts"><button class="btn sm" data-act="leadReapply" data-pid="${esc(pid)}" title="Restarts the lead's process with the mode's permissions. Its conversation is kept.">${ic('rotate-ccw', 14)} Re-apply ${esc(LEAD_MODE[L.mode][0].toLowerCase())}</button>
+      <button class="btn sm ghost" data-act="leadMode" data-pid="${esc(pid)}" data-mode="${L.mode === 'manage' ? 'manage+dev' : 'manage'}">Switch to ${esc(LEAD_MODE[L.mode === 'manage' ? 'manage+dev' : 'manage'][0].toLowerCase())}</button></div></div>` : ''}
     <div class="ctl">
       <div><span class="k">Mode</span>
         <div class="seg">${Object.entries(LEAD_MODE).map(([k, [l]]) => `<button class="btn sm ${L.mode === k ? 'on' : ''}" data-act="leadMode" data-pid="${esc(pid)}" data-mode="${k}">${l}</button>`).join('')}</div>
@@ -146,6 +152,7 @@ function leadPanel(pid) {
       <div><span class="k">Keep busy</span>
         <div class="kb"><label class="switch" title="Nudge the lead to look for work when it has been idle"><input type="checkbox" data-lead-keep="${esc(pid)}" ${L.keepBusy ? 'checked' : ''}><i></i></label>
           after <select data-lead-min="${esc(pid)}" ${L.keepBusy ? '' : 'disabled'}>${[5, 10, 15, 30, 60].map(n => `<option value="${n}" ${L.prodMinutes === n ? 'selected' : ''}>${n} min</option>`).join('')}</select> idle</div>
+        <div class="kb" style="margin-top:6px"><label class="switch" title="When a team agent's session gets heavy, continue it in a fresh session (same name, folder, branch and task) and remove the heavy one"><input type="checkbox" data-lead-fresh="${esc(pid)}" ${L.autoFresh !== false ? 'checked' : ''}><i></i></label> Refresh heavy agents automatically</div>
         <div class="h">${!L.keepBusy ? 'Off: the lead only acts when an agent reports back or you message it.' : L.prodPaused ? 'Resting: it found no work. It wakes when the board changes.' : pr && pr.count ? `Nudged ${pr.count}× so far.` : 'Checks the board for new work when idle.'}</div></div>
     </div>
     <div class="team">
@@ -206,8 +213,9 @@ Object.assign(ACT, {
     el.disabled = true; el.textContent = promote ? 'Promoting…' : 'Starting…';
     try {
       const d = await api('POST', `/api/projects/${encodeURIComponent(pid)}/lead`, body);
-      LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); closeModal();
-      toast(promote ? 'Lead appointed. It restarts once with its new role.' : 'Lead started. It will look at the board and start agents.');
+      leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); closeModal();
+      if (d.warning) toast(d.warning, true);
+      else toast(promote ? 'Lead appointed. It restarts once with its new role.' : 'Lead started. It will look at the board and start agents.');
       render(true);
     } catch (e) { el.disabled = false; el.innerHTML = `${ic('user-cog', 14)} Appoint lead`; fail(e); }
   },
@@ -216,24 +224,35 @@ Object.assign(ACT, {
     const [label, desc] = LEAD_MODE[mode];
     const ok = await confirmBox(`Switch the lead to ${label.toLowerCase()}?`, `${esc(desc)}<br><br>${L.alive ? 'This restarts the lead\'s process with the new permissions. Its conversation is kept, but whatever it is doing right now stops.' : 'It takes effect the next time the lead runs.'}`, `Switch to ${label.toLowerCase()}`);
     if (!ok) return;
-    try { const d = await api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { mode }); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(`Lead switched to ${label.toLowerCase()}`); render(true); } catch (e) { fail(e); }
+    try { const d = await api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { mode }); leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(`Lead switched to ${label.toLowerCase()}`); render(true); } catch (e) { fail(e); }
   },
   async leadMax(el) {
     const pid = el.dataset.pid; const L = LEAD.data[pid]?.lead; if (!L) return;
-    const n = Math.max(1, Math.min(12, L.maxAgents + Number(el.dataset.d))); if (n === L.maxAgents) return;
-    L.maxAgents = n; render(true); // feels instant; the lead is told about the new limit
-    clearTimeout(LEAD._maxT); LEAD._maxT = setTimeout(async () => {
-      try { const d = await api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { maxAgents: LEAD.data[pid].lead.maxAgents }); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(`The lead may now run ${d.lead.maxAgents} agent${d.lead.maxAgents === 1 ? '' : 's'} at once`); render(true); } catch (e) { fail(e); leadRefresh(pid); }
+    const cur = LEAD.maxPending[pid] ?? L.maxAgents;
+    const n = Math.max(1, Math.min(12, cur + Number(el.dataset.d))); if (n === cur) return;
+    LEAD.maxPending[pid] = n; L.maxAgents = n; render(true); // feels instant; the lead is told about the new limit
+    clearTimeout(LEAD.maxT[pid]); LEAD.maxT[pid] = setTimeout(async () => {
+      const want = LEAD.maxPending[pid];
+      try {
+        const d = await api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { maxAgents: want });
+        if (LEAD.maxPending[pid] === want) delete LEAD.maxPending[pid]; // else another click is waiting: keep showing it
+        leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now();
+        toast(`The lead may now run ${want} agent${want === 1 ? '' : 's'} at once`); render(true);
+      } catch (e) { if (LEAD.maxPending[pid] === want) delete LEAD.maxPending[pid]; fail(e); leadRefresh(pid); }
     }, 600);
+  },
+  async leadReapply(el) {
+    const pid = el.dataset.pid; const L = LEAD.data[pid]?.lead; if (!L) return;
+    try { const d = await api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { mode: L.mode, reapply: true }); leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(`${LEAD_MODE[L.mode][0]} re-applied`); render(true); } catch (e) { fail(e); }
   },
   async leadPause(el) {
     const pid = el.dataset.pid; const L = LEAD.data[pid]?.lead; if (!L) return;
-    try { const d = await api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { paused: !L.paused }); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(d.lead.paused ? 'Lead paused: it won\'t start new agents' : 'Lead resumed'); render(true); } catch (e) { fail(e); }
+    try { const d = await api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { paused: !L.paused }); leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(d.lead.paused ? 'Lead paused: it won\'t start new agents' : 'Lead resumed'); render(true); } catch (e) { fail(e); }
   },
   async leadStopMember(el) {
     const pid = el.dataset.pid;
     if (!await confirmBox(`Stop ${el.dataset.name}?`, 'Ends its process and frees a slot for the lead. Its conversation and worktree are kept; the lead is told you stopped it.', 'Stop agent', true)) return;
-    try { const d = await api('POST', `/api/projects/${encodeURIComponent(pid)}/lead/team/stop`, { sessionId: el.dataset.sid || undefined, runId: el.dataset.run || undefined }); LEAD.data[pid] = d; toast('Agent stopped'); setTimeout(() => leadRefresh(pid), 1200); } catch (e) { fail(e); }
+    try { const d = await api('POST', `/api/projects/${encodeURIComponent(pid)}/lead/team/stop`, { sessionId: el.dataset.sid || undefined, runId: el.dataset.run || undefined }); leadKeepPending(pid, d); LEAD.data[pid] = d; toast('Agent stopped'); setTimeout(() => leadRefresh(pid), 1200); } catch (e) { fail(e); }
   },
   leadDismiss(el) {
     const pid = el.dataset.pid; const L = LEAD.data[pid]?.lead; if (!L) return;
@@ -246,7 +265,8 @@ Object.assign(ACT, {
   },
   async leadDismissGo() {
     const f = $('#leadDis'); const pid = f.dataset.pid;
-    try { const d = await api('POST', `/api/projects/${encodeURIComponent(pid)}/lead/dismiss`, { stopTeam: f.querySelector('[name=stopTeam]').checked, stopLead: f.querySelector('[name=stopLead]').checked }); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); closeModal(); toast('Lead dismissed'); render(true); } catch (e) { fail(e); }
+    clearTimeout(LEAD.maxT[pid]); delete LEAD.maxPending[pid]; // a pending +/- must not reach a dismissed lead
+    try { const d = await api('POST', `/api/projects/${encodeURIComponent(pid)}/lead/dismiss`, { stopTeam: f.querySelector('[name=stopTeam]').checked, stopLead: f.querySelector('[name=stopLead]').checked }); leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); closeModal(); toast('Lead dismissed'); render(true); } catch (e) { fail(e); }
   },
 });
 
@@ -254,9 +274,12 @@ document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset && el.dataset.leadKeep) {
     const pid = el.dataset.leadKeep;
-    api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { keepBusy: el.checked }).then(d => { LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(el.checked ? 'The lead will look for work when idle' : 'Keep busy off'); poll(); }).catch(fail);
+    api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { keepBusy: el.checked }).then(d => { leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(el.checked ? 'The lead will look for work when idle' : 'Keep busy off'); poll(); }).catch(fail);
+  } else if (el.dataset && el.dataset.leadFresh) {
+    const pid = el.dataset.leadFresh;
+    api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { autoFresh: el.checked }).then(d => { leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(el.checked ? 'Heavy agents will continue in fresh sessions' : 'Automatic refresh off'); render(true); }).catch(fail);
   } else if (el.dataset && el.dataset.leadMin) {
     const pid = el.dataset.leadMin;
-    api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { prodMinutes: Number(el.value) }).then(d => { LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); el.blur(); render(true); }).catch(fail);
+    api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { prodMinutes: Number(el.value) }).then(d => { leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); el.blur(); render(true); }).catch(fail);
   }
 });

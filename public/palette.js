@@ -14,7 +14,7 @@
     const nav = [['overview', 'Overview', '#/', 'layout-dashboard'], ['assistant', 'Assistant', '#/assistant', 'message-square-text'], ['agents', 'Agents', '#/agents', 'bot'], ['pipeline', 'Pipeline', '#/pipeline', 'workflow'], ['history', 'History', '#/history', 'history'], ['setup', 'Setup', '#/setup', 'plug'], ['settings', 'Settings', '#/settings', 'settings']];
     if (ide) nav.splice(3, 0, ['workspace', 'Workspace', '#/workspace', 'code']);
     for (const [id, t, h, i] of nav) out.push({ id: 'go:' + id, title: `Go to ${t}`, group: 'Navigate', icon: i, run: go(h) });
-    out.push({ id: 'agent:new', title: 'Create agent', group: 'Agents', icon: 'plus', hint: 'start a new agent', run: () => launchModal({}).catch(fail) });
+    out.push({ id: 'agent:new', title: 'Create agent', group: 'Agents', icon: 'plus', keys: 'Ctrl+Alt+N', run: () => launchModal({}).catch(fail) });
     out.push({ id: 'assistant:ask', title: 'Ask the Assistant', group: 'Agents', icon: 'message-square-text', run: go('#/assistant/new') });
     out.push({ id: 'project:add', title: 'Add project', group: 'Projects', icon: 'folder-plus', run: () => projectModal() });
     for (const p of st.projects) {
@@ -95,7 +95,7 @@
       if (e.key === 'ArrowDown') { sel = Math.min(items.length - 1, sel + 1); draw(); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); }
       else if (e.key === 'Enter') { e.preventDefault(); runItem(items[sel]); }
-      else if (e.key === 'Escape') { e.preventDefault(); hide(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hide(); }
     });
     el.addEventListener('mousedown', e => { if (e.target === el) hide(); });
     el.querySelector('.plist2').addEventListener('click', e => { const p = e.target.closest('.pi'); if (p) runItem(items[+p.dataset.i]); });

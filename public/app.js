@@ -7,7 +7,7 @@ const STAGE_LABEL = { todo: 'To do', in_progress: 'In progress', implemented: 'I
 // agent display states → [label, status colour token]. Waiting means the agent needs the user.
 const STATE = { working: ['Working', 'var(--status-working)'], waiting: ['Awaiting input', 'var(--status-attention)'], idle: ['Idle', 'var(--status-idle)'], asleep: ['Asleep', 'var(--status-idle)'], stopped: ['Stopped', 'var(--text-disabled)'] };
 const stateOf = a => (a.permRequests || []).length ? ['Awaiting approval', 'var(--status-attention)'] : STATE[a.state] || STATE.idle;
-const S = { state: null, proj: {}, route: { view: 'overview' }, compact: localStorage.db_compact === '1', agentFilter: localStorage.db_af || 'all', issueFilter: 'open', histProject: '' };
+const S = { expanded: new Set(), state: null, proj: {}, route: { view: 'overview' }, compact: localStorage.db_compact === '1', agentFilter: ({ waiting: 'attention' })[localStorage.db_af] || (['all', 'attention', 'working', 'idle', 'asleep'].includes(localStorage.db_af) ? localStorage.db_af : 'all'), issueFilter: 'open', histProject: '' };
 
 // ---------------- utils ----------------
 async function api(method, url, body) {
@@ -44,7 +44,7 @@ function stageBar(counts) {
   return `<div class="sbar" title="${STAGES.map(s => `${STAGE_LABEL[s]}: ${counts[s] || 0}`).join(' · ')}">${STAGES.map(s => counts[s] ? `<span style="width:${counts[s] / total * 100}%;background:var(--s-${s})"></span>` : '').join('')}</div>`;
 }
 const legend = () => `<div class="legend">${STAGES.map(s => `<span><i style="background:var(--s-${s})"></i>${STAGE_LABEL[s]}</span>`).join('')}</div>`;
-const stageTag = s => `<span class="tag c" style="--c:var(--s-${s === 'todo' ? 'implemented' : s})">${STAGE_LABEL[s]}</span>`;
+const stageTag = s => `<span class="tag c" style="--c:var(--stage-${s})">${STAGE_LABEL[s]}</span>`;
 
 // ---------------- routing ----------------
 function parseRoute() {
@@ -81,6 +81,7 @@ function render(force) {
   if (!S.state) return;
   renderNav();
   // don't clobber what the user is typing or selecting
+  if (S.route.view === 'workspace') return renderWorkspace(); // before the focus guard: Monaco/xterm keep focus
   if (!force && (document.activeElement?.closest('#view') && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) return;
   if (!force && window.getSelection().toString()) return;
   if (!force && document.querySelector('.dragging')) return;
@@ -102,10 +103,10 @@ function renderWorkspace() {
     if (html !== lastHtml) { vw.innerHTML = html; lastHtml = html; }
     return;
   }
-  if (wsMounted && wsMounted.pid === pid) return;
+  if (wsMounted && (wsMounted.pid === pid || !pid || (wsMounted.resolved && wsMounted.resolved === pid))) { if (pid) wsMounted.resolved = pid; return; } // same project: keep editors and terminals
   if (wsMounted) unmountWorkspace();
   vw.innerHTML = ''; lastHtml = ''; vw.classList.add('ws-full');
-  wsMounted = { pid }; try { WS.mount(vw, { projectId: pid }); } catch (e) { fail(e); }
+  wsMounted = { pid, resolved: pid }; try { const r = WS.mount(vw, { projectId: pid }); if (r && typeof r === 'string') wsMounted.resolved = r; } catch (e) { fail(e); }
 }
 function unmountWorkspace() { try { window.WS && WS.unmount(); } catch {} wsMounted = null; $('#view').classList.remove('ws-full'); $('#view').innerHTML = ''; lastHtml = ''; }
 
@@ -117,14 +118,22 @@ function setAppearance(patch) {
   h.classList.toggle('nav-collapsed', !!a.collapsed); h.classList.toggle('density-compact', a.density === 'compact');
   h.classList.toggle('reduce-motion', a.motion === 'reduce'); h.classList.toggle('accent-low', a.accent === 'low'); h.classList.toggle('theme-graphite', a.theme === 'graphite');
   h.classList.remove('grid-dense', 'grid-wide'); if (a.grid !== 'normal') h.classList.add('grid-' + a.grid);
-  h.style.zoom = a.scale && a.scale !== 100 ? a.scale / 100 : '';
+  h.style.zoom = a.scale && a.scale !== 100 ? a.scale / 100 : ''; h.style.setProperty('--zoom', (a.scale || 100) / 100);
+  if (window.refreshCollapseIcon) refreshCollapseIcon();
+  syncTitleBar();
   return a;
+}
+// desktop app: native window buttons follow the theme (electron/preload.js)
+function syncTitleBar() {
+  if (!window.dandoriApp) return;
+  const cs = getComputedStyle(document.documentElement); const v = n => cs.getPropertyValue(n).trim();
+  try { dandoriApp.setTitleBarColors(v('--bg-secondary'), v('--text-secondary')); } catch {}
 }
 const navClosed = () => JSON.parse(localStorage.db_navsec || '{}');
 function initShell() {
   for (const a of $$('#mainNav a[data-ic]')) a.insertAdjacentHTML('afterbegin', ic(a.dataset.ic, 16));
   $('#brandMark').innerHTML = BRAND.mark(18); $('#addProj').innerHTML = ic('plus', 14); $('#gear').innerHTML = ic('settings', 16);
-  $('#launchBtn').insertAdjacentHTML('afterbegin', ic('plus', 15)); $('#menuBtn').innerHTML = ic('list', 22); $('#mAssist').innerHTML = ic('message-square-text', 20);
+  $('#launchBtn').insertAdjacentHTML('afterbegin', ic('plus', 15)); $('#launchBtn').title = 'New agent (Ctrl+Alt+N)'; $('#menuBtn').innerHTML = ic('list', 22); $('#mAssist').innerHTML = ic('message-square-text', 20);
   $('#mtitle').innerHTML = BRAND.mark(16) + '<span>dandori</span>';
   const setCollapseIcon = () => { const c = document.documentElement.classList.contains('nav-collapsed'); $('#collapseBtn').innerHTML = ic(c ? 'panel-left-open' : 'panel-left-close', 16); $('#collapseBtn').title = c ? 'Expand sidebar' : 'Collapse sidebar'; };
   setCollapseIcon(); window.refreshCollapseIcon = setCollapseIcon;
@@ -136,6 +145,22 @@ function initShell() {
     sec.addEventListener('click', e => { if (e.target.closest('button')) return; const n = navClosed(); n[sec.dataset.sec] = !n[sec.dataset.sec]; localStorage.db_navsec = JSON.stringify(n); apply(); });
   }
   $('#cmdk').addEventListener('click', () => window.PALETTE && PALETTE.open());
+}
+// ---------- update banner: shown only when a newer release exists; never forced ----------
+function renderUpdateBar() {
+  const el = $('#updbar'); const u = S.state.update; let html = '';
+  const inst = u && u.install;
+  if (inst && inst.phase === 'downloading') html = `<span>${ic('refresh-cw', 13)}Downloading v${esc(inst.version)}${inst.total ? ` · ${Math.round(inst.received / inst.total * 100)}%` : ''}</span>`;
+  else if (inst && inst.phase === 'installing') html = `<span>${ic('refresh-cw', 13)}Installing v${esc(inst.version)}. Dandori will reopen; your agents keep running.</span>`;
+  else if (u && u.enabled && u.available && u.latest && localStorage.db_upd_dismissed !== u.latest.version) {
+    const canInstall = u.latest.canInstall && !S.state.client?.remote;
+    html = `<span>${inst && inst.phase === 'error' ? `Update failed: ${esc(inst.error)}` : `A newer version is available: <b>v${esc(u.latest.version)}</b>`}</span>
+      ${canInstall ? `<button class="btn sm pri" data-act="updateInstall" title="Download and install v${esc(u.latest.version)}; Dandori restarts, agents keep running">${inst && inst.phase === 'error' ? 'Try again' : 'Update'}</button>` : `<a class="btn sm" href="${esc(u.latest.url)}" target="_blank" rel="noopener">Download</a>`}
+      <a class="btn sm ghost" href="${esc(u.latest.url)}" target="_blank" rel="noopener">What's new</a>
+      <button class="iconbtn" data-act="updateDismiss" data-v="${esc(u.latest.version)}" title="Hide until the next version">${ic('x', 14)}</button>`;
+  }
+  if (el.innerHTML !== html) el.innerHTML = html;
+  el.hidden = !html;
 }
 const CRUMB = { overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Setup', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
 function renderCrumbs() {
@@ -153,7 +178,7 @@ function renderNav() {
   $('#gear').classList.toggle('on', S.route.view === 'settings');
   const ide = !!st.app?.ideMode; $('#navWorkspace').hidden = !ide; $('#idebadge').hidden = !ide;
   if (st.version) $('#ver').textContent = 'v' + st.version.replace(/\.0$/, '');
-  renderUsageNav(); renderCrumbs();
+  renderUsageNav(); renderCrumbs(); renderUpdateBar();
   const high = st.attention.filter(a => a.level === 'high').length;
   $('#navAttn').textContent = high || ''; $('#mAttn').textContent = high || '';
   const busy = st.agents.filter(a => a.state === 'working').length; const waiting = st.agents.filter(a => a.state === 'waiting').length;
@@ -162,14 +187,14 @@ function renderNav() {
   const html = st.projects.map(p => `<a href="#/p/${p.id}" class="${S.route.view === 'project' && S.route.id === p.id ? 'on' : ''}" style="--c:${p.color}" title="${esc(p.name)} · ${pct(p.metrics.completion)} complete"><i class="sq"></i><span class="nm">${esc(p.name)}</span><span class="pc">${pct(p.metrics.completion)}</span><span class="pbar"><i style="width:${Math.round(p.metrics.completion * 100)}%"></i></span></a>`).join('')
     || `<div class="navempty">No projects yet</div>`;
   if ($('#projNav').innerHTML !== html) $('#projNav').innerHTML = html;
-  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role }));
+  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, work: a.work, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role }));
   const seen = new Set(live.map(x => x.sid));
   const stopped = (st.runs || []).filter(r => !r.alive && r.sessionId && !seen.has(r.sessionId) && (seen.add(r.sessionId) || true))
-    .map(r => ({ sid: r.sessionId, name: r.name, state: 'stopped', at: r.endedAt || r.startedAt || 0, pc: r.projectId }));
+    .map(r => ({ sid: r.sessionId, name: (st.labels || {})[r.sessionId] || r.name, state: 'stopped', at: r.endedAt || r.startedAt || 0, pc: r.projectId }));
   // those needing the user first, then working, then the rest by recency
   const rank = x => x.perm || x.state === 'waiting' ? 0 : x.state === 'working' ? 1 : x.state === 'idle' ? 2 : 3;
   const list = live.concat(stopped).sort((x, y) => rank(x) - rank(y) || y.at - x.at);
-  const ah = list.map(x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}">
+  const ah = list.map(x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
       <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span>${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
     || '<div class="navempty">No agents</div>';
   if ($('#agentNav').innerHTML !== ah) $('#agentNav').innerHTML = ah;
@@ -188,7 +213,7 @@ function viewOverview() {
   const heavy = ag.filter(a => a.health?.suggestFresh && a.state !== 'asleep' && !a.replacedBy).length;
   if (!discoverCache) { discoverCache = []; api('GET', '/api/discover').then(d => { discoverCache = d; render(true); }).catch(() => {}); }
   return `<div class="head"><div><h1>Overview</h1><div class="sub">${st.projects.length} projects · ${ag.length} agents · ${st.attention.length} items need attention</div></div><div class="grow"></div>
-    <button class="btn" data-act="addProject">${ic('plus', 14)}Project</button><button class="btn pri" data-act="launch">${ic('plus', 14)}New agent</button></div>
+    <button class="btn" data-act="addProject">${ic('plus', 14)}Project</button></div>
   <div class="kpis">
     <div class="kpi"><div class="l">Working</div><div class="v ${cnt('working') ? 'work' : ''}">${cnt('working')}</div><div class="s">${cnt('idle')} idle · ${cnt('asleep')} asleep</div></div>
     <div class="kpi"><div class="l">Need you</div><div class="v ${needYou ? 'attn' : ''}">${needYou}</div><div class="s">approvals and questions</div></div>
@@ -227,7 +252,7 @@ function agentTile(a) {
   return `<div class="tile ${a.state}" style="--c:${color};--pc:${a.projectId ? pcolor(a.projectId) : 'transparent'}" data-href="#/chat/${a.sessionId}" title="${esc(a.name)}: ${label}. Click to open the conversation">
     <i class="pcol"></i><div class="tn"><span>${esc(a.name)}</span><span class="state" style="--c:${color}">${label}</span></div>
     <div class="td">${esc(nowText(a))}</div>
-    <div class="tb"><span title="Context in use (estimated against a 1M-token window)">CTX</span><span class="tl2"><b style="width:${Math.round(ctx * 100)}%;background:${ctx > .5 ? 'var(--status-error)' : ctx > .25 ? 'var(--status-attention)' : 'var(--text-tertiary)'}"></b></span><span>${a.context ? K(a.context) : '—'}</span></div>
+    <div class="tb"><span title="Context in use (estimated against a 1M-token window)">Ctx</span><span class="tl2"><b style="width:${Math.round(ctx * 100)}%;background:${ctx > .5 ? 'var(--status-error)' : ctx > .25 ? 'var(--status-attention)' : 'var(--text-tertiary)'}"></b></span><span>${a.context ? K(a.context) : '—'}</span></div>
   </div>`;
 }
 function attnItem(a) {
@@ -235,8 +260,8 @@ function attnItem(a) {
   if (r.session) {
     acts += `<button class="btn sm ghost" data-act="message" data-sid="${r.session}" title="Send a message">${ic('mail', 14)}</button>`;
     if (r.action === 'handoff') acts += `<button class="btn sm" data-act="handoff" data-sid="${r.session}">${ic('rotate-ccw', 13)}Fresh session</button>`;
-    if (r.action === 'chat') acts += `<a class="btn sm pri" href="#/chat/${r.session}">Open chat</a>`;
-    if (r.action === 'perm') acts = `<button class="btn sm danger" data-act="attnPerm" data-kind="deny" data-run="${r.run}" data-req="${esc(r.req)}">Deny</button>${r.always ? `<button class="btn sm" data-act="attnPerm" data-kind="always" data-run="${r.run}" data-req="${esc(r.req)}">Always allow this command</button>` : ''}${r.mode !== 'auto' && r.mode !== 'bypassPermissions' ? `<button class="btn sm" data-act="attnPerm" data-kind="auto" data-run="${r.run}" data-req="${esc(r.req)}" title="Restart this agent in Auto mode so safe actions stop asking">Switch to Auto</button>` : ''}<button class="btn sm pri" data-act="attnPerm" data-kind="once" data-run="${r.run}" data-req="${esc(r.req)}">Allow</button><a class="btn sm ghost" href="#/chat/${r.session}" title="Open chat">${ic('external-link', 13)}</a>`;
+    if (r.action === 'chat') acts += `<a class="btn sm" href="#/chat/${r.session}">Open chat</a>`;
+    if (r.action === 'perm') acts = `<button class="btn sm danger" data-act="attnPerm" data-kind="deny" data-run="${r.run}" data-req="${esc(r.req)}">Deny</button>${r.always ? `<button class="btn sm" data-act="attnPerm" data-kind="always" data-run="${r.run}" data-req="${esc(r.req)}">Always allow this command</button>` : ''}${r.mode !== 'auto' && r.mode !== 'bypassPermissions' ? `<button class="btn sm" data-act="attnPerm" data-kind="auto" data-run="${r.run}" data-req="${esc(r.req)}" title="Restart this agent in Auto mode so safe actions stop asking">Switch to Auto</button>` : ''}<button class="btn sm warnb" data-act="attnPerm" data-kind="once" data-run="${r.run}" data-req="${esc(r.req)}">Allow</button><a class="btn sm ghost" href="#/chat/${r.session}" title="Open chat">${ic('external-link', 13)}</a>`;
   }
   if (r.project) acts += `<a class="btn sm" href="#/p/${r.project}/${r.tab || 'overview'}">Open</a>`;
   if (r.view) acts += `<a class="btn sm" href="#/${r.view}">Open</a>`;
@@ -251,7 +276,7 @@ function projectCard(p) {
     <div class="facts"><span><b>${p.counts.tasks}</b> tasks</span><span><b>${hrs(m.remaining)}</b> left</span><span>ETA <b>${m.etaDays == null ? '—' : Math.ceil(m.etaDays) + ' d'}</b></span>
       <span class="${m.openBugs ? 'alert' : ''}"><b>${m.openBugs}</b> bugs</span><span><b>${m.openDebt}</b> debt</span>
       ${p.git?.conflicts ? `<span class="alert"><b>${p.git.conflicts}</b> conflicts</span>` : ''}${p.git?.error ? `<span class="faint" title="${esc(p.git.error)}">git unavailable</span>` : ''}</div>
-    ${ag.length ? `<div class="avatars">${ag.map(a => `<span class="av" title="${esc(a.name)}: ${stateOf(a)[0]}"><i style="background:${stateOf(a)[1]}"></i><span>${esc(a.name)}</span></span>`).join('')}</div>` : ''}
+    ${ag.length ? `<div class="avatars">${ag.map(a => `<span class="av" title="${esc(a.name)}: ${stateOf(a)[0]}"><i style="background:${stateOf(a)[1]}"></i><span>${esc(a.name)}</span>${agentRank(a) === 0 ? `<span class="flag">${(a.permRequests || []).length ? 'approve' : 'input'}</span>` : ''}</span>`).join('')}</div>` : ''}
   </div>`;
 }
 
@@ -272,8 +297,7 @@ function viewAgents() {
     body = order.map(k => { const p = projById(k); return `<div class="group"><div class="gh"><i class="sq" style="--c:${p ? p.color : 'var(--text-tertiary)'}"></i>${p ? `<a href="#/p/${p.id}">${esc(p.name)}</a>` : 'Not in a project'}<span class="cnt">${groups.get(k).length}</span></div>${panels(groups.get(k))}</div>`; }).join('');
   } else body = panels(list);
   const filters = [['all', 'All'], ['attention', 'Need you'], ['working', 'Working'], ['idle', 'Idle'], ['asleep', 'Asleep']];
-  return `<div class="head"><div><h1>Agents</h1><div class="sub">${active} ACTIVE / ${ag.length} TOTAL</div></div><div class="grow"></div>
-    <button class="btn pri" data-act="launch">${ic('plus', 14)}New agent</button></div>
+  return `<div class="head"><div><h1>Agents</h1><div class="sub caps">${active} active / ${ag.length} total</div></div></div>
   <div class="monhead">
     <div class="seg" role="group" aria-label="Filter by status">${filters.map(([k, l]) => `<button class="btn sm ${f === k ? 'on' : ''}" data-act="agentFilter" data-f="${k}">${l}${k !== 'all' ? ` <span class="num faint">${ag.filter(a => k === 'attention' ? agentRank(a) === 0 : a.state === k).length}</span>` : ''}</button>`).join('')}</div>
     <div class="grow"></div>
@@ -297,7 +321,7 @@ function stoppedRuns() {
   const runs = (S.state.runs || []).filter(r => !r.alive && r.sessionId).sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0)).slice(0, 12);
   if (!runs.length) return '';
   return `<h2>Stopped Dandori agents <span class="note2">message one to resume its conversation</span></h2>
-    <div class="attn">${runs.map(r => `<div class="it" style="cursor:pointer" data-href="#/chat/${r.sessionId}"><span class="lv" style="color:var(--text-tertiary)">Stopped</span><div class="tx"><b style="font-weight:500">${esc(r.name)}</b>
+    <div class="attn">${runs.map(r => `<div class="it" style="cursor:pointer" data-href="#/chat/${r.sessionId}"><span class="lv" style="color:var(--text-tertiary)">Stopped</span><div class="tx"><b style="font-weight:500">${esc((S.state.labels || {})[r.sessionId] || r.name)}</b>
       <span class="faint mono" style="margin-left:8px">${r.projectId ? esc(projById(r.projectId)?.name || r.projectId) + ' · ' : ''}${ago(r.endedAt)} ago${r.cost != null ? ' · $' + r.cost.toFixed(2) : ''}</span></div><div class="acts"><span class="btn sm">Open chat</span><button class="btn sm ghost danger" data-act="forgetRun" data-run="${r.id}" data-name="${esc(r.name)}" title="Remove from Dandori (the conversation stays on disk)">${ic('x', 14)}</button></div></div>`).join('')}</div>`;
 }
 // Control-room panel for one agent: identity, state, objective, current action, measurements, flags, actions.
@@ -305,8 +329,10 @@ function agentCard(a, n) {
   const [label, color] = stateOf(a); const t = a.lastTool;
   const attn = agentRank(a) === 0;
   const pj = projById(a.projectId);
-  const task = a.taskId && S.proj[a.projectId]?.board?.tasks.find(x => x.id === a.taskId);
-  const objective = task ? `<b>${esc(a.taskId)}</b>${esc(task.title)}` : a.taskId ? `<b>${esc(a.taskId)}</b>` : a.lastPrompt ? `<b>ASKED</b>${esc(a.lastPrompt)}` : '<span class="faint">No assignment recorded</span>';
+  const w = a.work; // from the board: the task it holds now (agents move between tasks; the name stays)
+  const objective = w ? `<b>${esc(w.taskId)}</b>${esc(w.title)} <span class="tag c" style="--c:var(--stage-${w.stage})">${STAGE_LABEL[w.stage] || w.stage}</span>` : a.lastPrompt ? esc(a.lastPrompt) : '<span class="faint">No assignment recorded</span>';
+  const objTitle = w ? `${w.taskId}: ${w.title} (${STAGE_LABEL[w.stage] || w.stage})` : a.lastPrompt || '';
+  const assignLbl = w ? 'Working on' : a.lastPrompt ? 'Last instruction' : 'Assignment';
   let nowLine;
   if ((a.permRequests || []).length) nowLine = `<span class="tool">Approve</span><span class="det">${esc(a.permRequests[0].tool)} · ${esc(a.permRequests[0].description || '')}</span>`;
   else if (a.state === 'working' && t) nowLine = `<span class="tool">${esc(t.name)}</span><span class="det">${esc(t.detail)}</span><span class="ago">${ago(t.at)}</span>`;
@@ -331,24 +357,28 @@ function agentCard(a, n) {
   const perm = (a.permRequests || []).length ? `<a class="flagrow perm" href="#/chat/${a.sessionId}"><b>Approval</b><span>${esc(a.permRequests[0].tool)} · ${esc(a.permRequests[0].description || '')}</span>${ic('arrow-right', 13)}</a>` : '';
   const fresh = a.health.suggestFresh && a.state !== 'asleep' && !a.replacedBy ? `<div class="flagrow fresh" title="${esc(a.health.tips.map(x => x.text).join(' '))}"><b>Handover</b><span>Session is heavy; a fresh session would be cheaper</span><button class="btn sm" data-act="handoff" data-sid="${a.sessionId}">Fresh session</button></div>` : '';
   return `<article class="apanel ${a.state} ${attn ? 'attn' : ''}" style="--c:${color}">
-    <div class="ah"><span class="ix">AGENT ${String(n || 0).padStart(2, '0')}</span><span class="state" style="--c:${color}">${label}</span></div>
-    <div><a class="an" href="#/chat/${a.sessionId}" title="Open the conversation">${esc(a.name)}</a><div class="ap" title="${esc(a.cwd)}">${pj ? esc(pj.name) + ' / ' : ''}${esc(a.folder)}</div></div>
-    <div class="obj">${objective}</div>
+    <div class="ah"><span class="ix">Agent ${String(n || 0).padStart(2, '0')}</span><span class="state" style="--c:${color}">${label}</span></div>
+    <div><a class="an" href="#/chat/${a.sessionId}" title="${a.label && a.origName && a.origName !== a.label ? esc('Open the conversation (originally ' + a.origName + ')') : 'Open the conversation'}">${esc(a.name)}</a><div class="ap" title="${esc(a.cwd)}">${pj ? esc(pj.name) + ' / ' : ''}${esc(a.folder)}</div></div>
+    <div class="body2"><div class="main">
+    <div class="assign"><div class="al">${assignLbl}</div><div class="obj ${S.expanded.has('o:' + a.sessionId) ? 'open' : ''}" data-act="expandTxt" data-key="o:${a.sessionId}" title="${esc(objTitle)}">${objective}</div></div>
     <div class="now">${nowLine}</div>
+    ${plan}
+    ${a.lastText ? `<div class="msg ${S.expanded.has('m:' + a.sessionId) ? 'open' : ''}" data-act="expandTxt" data-key="m:${a.sessionId}" title="Click to ${S.expanded.has('m:' + a.sessionId) ? 'collapse' : 'expand'}">${esc(a.lastText)}</div>` : ''}
+    </div><div class="side">
     <div class="amet">
       <div title="Context in use, estimated against a 1M-token window"><span>Context</span><b>${a.context ? K(a.context) : '—'}</b><div class="cbar ${ctxCls}"><i style="width:${Math.round(ctx * 100)}%"></i></div></div>
       <div><span>Session</span><b>${a.startedAt ? ago(a.startedAt) : '—'}</b></div>
       <div><span>Last activity</span><b>${a.lastActivity ? ago(a.lastActivity) : '—'}</b></div>
       <div title="${esc(a.model || 'unknown')}"><span>Model</span><b>${a.model ? esc(modelName(a.model)) : '—'}</b></div>
     </div>
-    ${plan}
-    ${a.lastText ? `<div class="msg">${esc(a.lastText)}</div>` : ''}
     ${chips.length ? `<div class="health">${chips.join('')}</div>` : ''}
     ${perm}${fresh}
-    <div class="afoot">${a.cost != null ? `<span>$${a.cost.toFixed(2)}</span>` : ''}${a.linesAdded || a.linesRemoved ? `<span><span class="add">+${a.linesAdded}</span> <span class="rem">−${a.linesRemoved}</span></span>` : ''}
+    </div></div>
+    <div class="afoot">${a.cost != null ? `<span>$${a.cost.toFixed(2)}</span>` : ''}${a.linesAdded || a.linesRemoved ? `<span><span class="add">+${a.linesAdded}</span> <span class="rem">-${a.linesRemoved}</span></span>` : ''}
       <span>${a.turns} prompt${a.turns === 1 ? '' : 's'}</span>${a.managed ? '<span title="Run by Dandori">managed</span>' : '<span title="Running in the Claude app">app</span>'}
       ${prodControl(a.sessionId, a.managed)}
       <span class="acts"><button class="iconbtn" data-act="message" data-sid="${a.sessionId}" title="Send a message">${ic('mail', 15)}</button>
+      <button class="iconbtn" data-act="renameAgent" data-sid="${a.sessionId}" title="Rename">${ic('pencil', 15)}</button>
       <button class="iconbtn" data-act="move" data-sid="${a.sessionId}" title="Assign to a project">${ic('arrow-right-left', 15)}</button>
       <a class="iconbtn" href="#/chat/${a.sessionId}" title="Open the conversation">${ic('maximize-2', 15)}</a>
       <button class="iconbtn" data-act="handoff" data-sid="${a.sessionId}" title="Fresh session from a handover brief">${ic('rotate-ccw', 15)}</button>
@@ -643,7 +673,7 @@ function pipelineBody(d, meta) {
     <div class="kpis" style="margin-top:12px">
       <div class="kpi"><div class="l">Implemented, last 14 days</div><div class="v">${sum14}</div>${thr}</div>
       <div class="kpi"><div class="l">Average task cycle</div><div class="v">${dur(['in_progress', 'implemented', 'tested'].reduce((a, s) => a + (st.avgDwell[s] || 0), 0) || null)}</div><div class="s">in progress → validated</div></div>
-      <div class="kpi"><div class="l">Waiting on you</div><div class="v" class="${tasks.filter(t => t.stage === 'tested').length ? 'attn' : ''}">${tasks.filter(t => t.stage === 'tested').length}</div><div class="s">tested, needs validation</div></div>
+      <div class="kpi"><div class="l">Waiting on you</div><div class="v ${tasks.filter(t => t.stage === 'tested').length ? 'attn' : ''}">${tasks.filter(t => t.stage === 'tested').length}</div><div class="s">tested, needs validation</div></div>
       <div class="kpi"><div class="l">Blocked systems</div><div class="v" style="color:${Object.values(d.metrics.systems).filter(x => x.blockedBy.length).length ? 'var(--status-blocked)' : 'inherit'}">${Object.values(d.metrics.systems).filter(x => x.blockedBy.length).length}</div><div class="s">waiting on dependencies</div></div>
     </div>`
     : `<div class="panel"><div class="stations">${stations}</div></div><div class="faint small" style="margin-top:8px">No tasks yet — add some on the Tasks tab, or have an agent map the project.</div>`}
@@ -729,8 +759,18 @@ function viewChat() {
       <div class="cbtns" id="cbtns"></div></form><div class="cnote" id="cnote"></div></div></div>`;
 }
 
+// Unsent text survives leaving the page, switching conversations and restarting (per conversation, this device).
+const DRAFT_TTL = 14 * 86400000;
+const draftGet = key => { try { const d = JSON.parse(localStorage['db_draft:' + key] || 'null'); return d && Date.now() - d.at < DRAFT_TTL ? d.text : ''; } catch { return ''; } };
+const draftSet = (key, text) => { if (text && text.trim()) localStorage['db_draft:' + key] = JSON.stringify({ text, at: Date.now() }); else localStorage.removeItem('db_draft:' + key); };
+function restoreChatDraft() {
+  const ta = $('form[data-form=chat] textarea'); if (!ta || !C.sid || ta.value) return;
+  const d = draftGet(C.sid); if (!d) return;
+  ta.value = d; ta.style.height = 'auto'; ta.style.height = Math.min(220, ta.scrollHeight) + 'px';
+}
 async function openChat(sid) {
   if (C.sid !== sid) Object.assign(C, { sug: null, sugKey: null, sid, items: [], start: 0, end: 0, results: {}, open: new Set(), pending: [], data: null });
+  restoreChatDraft();
   clearInterval(C.timer); await chatFetch(true); C.timer = setInterval(() => chatFetch(false), 1500);
 }
 function closeChat() { clearInterval(C.timer); C.timer = null; C.sid = null; }
@@ -815,18 +855,18 @@ function drawChatChrome() {
   const a = d.agent; const run = d.run; const managed = !!run;
   const state = a ? a.state : run && run.alive ? (run.busy ? 'working' : 'idle') : 'stopped';
   const [label, color] = STATE[state] || ['Stopped', 'var(--faint)'];
-  const name = a?.name || run?.name || 'Session';
+  const name = a?.name || (S.state.labels || {})[C.sid] || run?.name || 'Session';
   const pid = a?.projectId || run?.projectId;
   const isAs = S.route.view === 'assistant';
   const conv = isAs ? (asList || []).find(c => c.sessionId === C.sid) : null;
   const perms0 = managed && run.alive ? (run.pending || []) : [];
   const [lbl, col] = perms0.length ? ['Awaiting approval', 'var(--status-attention)'] : [label, color];
   const meta = [pid && !isAs ? `<a href="#/p/${pid}">${esc(projById(pid)?.name || pid)}</a>` : '', isAs ? esc(conv ? conv.title : 'Conversation') : `<span title="${esc(a?.cwd || run?.cwd || '')}">${esc(a?.cwd || run?.cwd || '')}</span>`,
-    a?.model ? esc(modelName(a.model)) : '', a?.context ? K(a.context) + ' context' : '', (a?.cost ?? run?.cost) != null ? '$' + (a?.cost ?? run?.cost).toFixed(2) : ''].filter(Boolean).join(' · ');
+    a?.work ? `working on ${esc(a.work.taskId)}` : '', a?.model ? esc(modelName(a.model)) : '', a?.context ? K(a.context) + ' context' : '', (a?.cost ?? run?.cost) != null ? '$' + (a?.cost ?? run?.cost).toFixed(2) : ''].filter(Boolean).join(' · ');
   const row = isAs ? `<div class="crow"><span class="aicon">${ic('message-square-text', 15)}</span><div class="ct"><b>Assistant</b><span>${meta}</span></div><span class="state" style="--c:${col}">${lbl}</span>
       <select id="ashist" title="Earlier conversations"><option value="">History…</option>${(asList || []).map(c => `<option value="${c.sessionId}" ${c.sessionId === C.sid ? 'disabled' : ''}>${esc(c.title)} · ${ago(c.lastActivity)}</option>`).join('')}</select>
       <button type="button" class="btn sm pri" data-act="asNew">${ic('plus', 13)}New chat</button></div>`
-    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div>
+    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>
       ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
       ${a && a.health.suggestFresh ? `<button class="btn sm" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
       ${a ? `<button class="iconbtn danger" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}</div>`;
@@ -886,7 +926,11 @@ async function chatSend(text, images = []) {
   const d = C.data; const managed = !!d?.run;
   C.pending.push({ text, images: images.map(i => i.url), at: Date.now(), how: managed || !d?.agent ? 'run' : 'inbox' }); drawChatLog(true);
   try { await api('POST', `/api/sessions/${C.sid}/message`, { text, images: images.map(({ name, type, data }) => ({ name, type, data })) }); setTimeout(() => chatFetch(false), 600); }
-  catch (e) { C.pending = C.pending.filter(p => p.text !== text); drawChatLog(); fail(e); }
+  catch (e) {
+    C.pending = C.pending.filter(p => p.text !== text); drawChatLog(); fail(e);
+    // give the text back so nothing is lost
+    const ta = $('form[data-form=chat] textarea'); if (ta && !ta.value && text) { ta.value = text; draftSet(C.sid, text); }
+  }
 }
 
 function imgs(list, cls = 'cim') { return list && list.length ? `<div class="${cls}">${list.map(u => `<img src="${esc(u)}" data-act="viewImg" alt="image">`).join('')}</div>` : ''; }
@@ -913,7 +957,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ta.form.requestSubmit(); }
   if (e.key === 'Tab' && !e.shiftKey && !ta.value && C.sug && C.sug.next) { e.preventDefault(); ta.value = C.sug.next; ta.dispatchEvent(new Event('input', { bubbles: true })); }
 });
-document.addEventListener('input', e => { const ta = e.target.closest?.('form[data-form=chat] textarea'); if (ta) { ta.style.height = 'auto'; ta.style.height = Math.min(220, ta.scrollHeight) + 'px'; } });
+document.addEventListener('input', e => {
+  const ta = e.target.closest?.('form[data-form=chat] textarea'); if (ta) { ta.style.height = 'auto'; ta.style.height = Math.min(220, ta.scrollHeight) + 'px'; if (C.sid) draftSet(C.sid, ta.value); }
+  if (e.target.id === 'asText') draftSet('assistant:new', e.target.value);
+});
 
 function suggestionLabel(sg) {
   const s = sg[0] || {};
@@ -1042,7 +1089,7 @@ function viewAssistant() {
     return viewChat().replace('class="chat"', 'class="chat aschat"');
   }
   if (Date.now() - asAt > 4000) { asAt = Date.now(); api('GET', '/api/assistant').then(r => { asList = r.conversations; render(); }).catch(() => {}); }
-  const draft = $('#asText') ? $('#asText').value : '';
+  const draft = $('#asText') ? $('#asText').value : draftGet('assistant:new');
   const st = { working: 'var(--status-working)', waiting: 'var(--status-attention)', idle: 'var(--status-idle)', asleep: 'var(--status-idle)', stopped: 'var(--text-disabled)' };
   const conv = asList || [];
   return `<div class="assist">
@@ -1052,7 +1099,7 @@ function viewAssistant() {
       <div class="arow"><select name="model" title="Model"><option value="">Default model</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select><select name="effort" title="Reasoning effort">${effortOpts(agentDefaults().effort)}</select><label class="chk small" title="${esc(ULTRA_HINT)}"><input type="checkbox" name="ultracode" ${agentDefaults().ultracode ? 'checked' : ''}> Ultracode</label><span class="faint small">Enter to send · Shift+Enter for a new line</span><button class="btn pri">Ask</button></div>
     </form>
     <div class="achips">${['Summarize what all my agents are doing', 'What needs my attention today?', 'Which project is closest to done, and what\'s left?', 'How much Claude usage do I have left this week?'].map(q => `<button type="button" class="chip" data-act="asAsk" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
-    ${conv.length ? `<h2>Earlier conversations</h2><div class="alist">${conv.map(c => `<div class="aconv" data-href="#/assistant/${c.sessionId}"><i style="background:${st[c.state] || 'var(--faint)'}"></i><span class="t">${esc(c.title)}</span><span class="faint small">${c.state === 'stopped' ? '' : c.state + ' · '}${ago(c.lastActivity)}</span><button type="button" class="btn sm ghost" data-act="asForget" data-sid="${c.sessionId}" title="Remove from this list (the conversation stays in History)">✕</button></div>`).join('')}</div>` : ''}
+    ${conv.length ? `<h2>Earlier conversations</h2><div class="alist">${conv.map(c => `<div class="aconv" data-href="#/assistant/${c.sessionId}"><i style="background:${st[c.state] || 'var(--faint)'}"></i><span class="t">${esc(c.title)}</span><span class="faint small">${c.state === 'stopped' ? '' : c.state + ' · '}${ago(c.lastActivity)}</span><button type="button" class="btn sm ghost" data-act="asForget" data-sid="${c.sessionId}" title="Remove from this list (the conversation stays in History)" aria-label="Remove from this list">${ic('x', 13)}</button></div>`).join('')}</div>` : ''}
   </div>`;
 }
 
@@ -1127,6 +1174,10 @@ function viewSettings() {
   <h2>Chat</h2><div class="panel">
     ${srow('Reply suggestions', 'Clickable answers when an agent asks you something, and a Tab-to-fill prediction in the message box. Made by a quick Haiku call each time an agent finishes a turn (about $0.001 each).', sw('suggestions', S.state.settings?.suggestions !== false))}
   </div>
+  <h2>Updates</h2><div class="panel">
+    ${srow('Check for updates', 'Looks for a newer Dandori release on GitHub at start-up and every 6 hours, and shows a banner at the top when one exists. Updates are never installed unless you press Update.', sw('updateCheck', a.updateCheck !== false))}
+    ${(() => { const u = S.state.update || {}; return srow(`Version ${esc(S.state.version || '')}`, u.error ? esc(u.error) : u.available ? `v${esc(u.latest.version)} is available.` : u.checkedAt ? `Up to date. Checked ${ago(u.checkedAt)} ago.` : 'Not checked yet.', `<button class="btn sm" data-act="updateCheckNow">Check now</button>${u.available && u.latest ? ` <a class="btn sm" href="${esc(u.latest.url)}" target="_blank" rel="noopener">What's new</a>` : ''}`); })()}
+  </div>
   <h2>About</h2><div class="panel"><div class="about">${BRAND.mark(28)}<div style="flex:1"><div style="font-weight:500;font-size:15px">Dandori <span class="num faint" style="font-size:12px">v${esc(S.state.version || '')}</span></div><div class="muted small">A control room for supervising a team of Claude Code agents.</div><div class="faint small" style="margin-top:4px">Free software under the GNU Affero General Public License v3.0 · <a href="https://github.com/Felstitch/Dandori" target="_blank" rel="noopener">source</a></div></div>${BRAND.kanji(26, 'var(--text-secondary)')}</div></div>
   </div>`;
 }
@@ -1148,6 +1199,7 @@ function remotePanel() {
     : !t.loggedIn ? `<div class="note">Tailscale isn't signed in on this PC. Open the Tailscale app and sign in${t.authUrl ? `, or <a href="${esc(t.authUrl)}" target="_blank" rel="noopener">sign in here</a>` : ''}. <button class="btn sm" data-act="remoteRefresh">Check again</button></div>` : '';
   const phones = (t.peers || []).filter(p => /ios|android/i.test(p.os || ''));
   return `<div class="panel">
+    <div class="srow"><div class="lbl"><b>Setup guide</b><div>Step-by-step instructions for Tailscale, pairing and troubleshooting.</div></div><a class="btn sm" href="https://github.com/Felstitch/Dandori/blob/main/docs/TAILSCALE.md" target="_blank" rel="noopener">${ic('external-link', 13)}Open guide</a></div>
     ${step}
     ${t.loggedIn ? srow('Allow access from my phone', `Publishes Dandori at <span class="mono">${esc(t.url || '')}</span> to your Tailscale devices only. Each phone also has to be paired below.${phones.length ? ` Phones on your Tailscale: ${phones.map(p => `${esc(p.name)} (${p.online ? 'online' : 'offline'})`).join(', ')}.` : ' No phone on your Tailscale yet: install Tailscale on it and sign in with the same account.'}`,
       `<label class="switch"><input type="checkbox" data-act-change="remoteToggle" ${rs.enabled ? 'checked' : ''}><i></i></label>`) : ''}
@@ -1318,7 +1370,7 @@ function importModal() {
   const pid = curProject(); if (!pid) return;
   modal(`<h3>Import directives from docs</h3><p class="muted small">The file's title becomes a master directive and each <span class="mono">##</span> section becomes a subdirective.</p><div class="col" id="docList"><span class="muted">Looking for markdown files…</span></div>`, true);
   api('GET', `/api/projects/${pid}/docs`).then(docs => {
-    $('#docList').innerHTML = docs.length ? docs.slice(0, 60).map(d => `<div class="row"><span class="mono" style="flex:1">${esc(d.rel)}</span>${d.directive ? '<span class="tag c" style="--c:var(--accent)">likely</span>' : ''}<span class="faint small">${Math.round(d.size / 1024)} KB</span><button class="btn sm" data-act="doImport" data-file="${esc(d.path)}">Import</button></div>`).join('') : '<span class="muted">No markdown files found in the project folder.</span>';
+    $('#docList').innerHTML = docs.length ? docs.slice(0, 60).map(d => `<div class="row"><span class="mono" style="flex:1">${esc(d.rel)}</span>${d.directive ? '<span class="tag c" style="--c:var(--status-info)">likely</span>' : ''}<span class="faint small">${Math.round(d.size / 1024)} KB</span><button class="btn sm" data-act="doImport" data-file="${esc(d.path)}">Import</button></div>`).join('') : '<span class="muted">No markdown files found in the project folder.</span>';
   }).catch(fail);
 }
 
@@ -1327,7 +1379,7 @@ let drawerRun = null, drawerTimer = null;
 async function openDrawer(id) {
   drawerRun = id; $('#drawer').hidden = false;
   $('#drawer').innerHTML = `<div class="dh"><span class="t">Agent</span><select id="dperm" title="Permissions — changing them restarts the agent; the conversation is kept"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">Bypass all checks (risky)</option></select>
-    <label class="chk small" title="Can't change files"><input type="checkbox" id="dro"> read-only</label><button class="btn sm" data-act="interrupt">Interrupt</button><button class="btn sm danger" data-act="stopRun">Stop</button><button class="btn sm ghost" data-act="closeDrawer">✕</button></div>
+    <label class="chk small" title="Can't change files"><input type="checkbox" id="dro"> read-only</label><button class="btn sm" data-act="interrupt">Interrupt</button><button class="btn sm danger" data-act="stopRun">Stop</button><button class="btn sm ghost" data-act="closeDrawer" title="Close" aria-label="Close">${ic('x', 14)}</button></div>
     <div class="log" id="dlog"></div><form class="send" data-form="runMsg"><textarea name="text" placeholder="Reply… (Ctrl+Enter to send)"></textarea><button class="btn pri">Send</button></form>`;
   clearInterval(drawerTimer); await refreshDrawer(); drawerTimer = setInterval(refreshDrawer, 1500);
 }
@@ -1413,7 +1465,7 @@ const ACT = {
   async chatStop() { if (C.data?.run && await confirmBox('Stop this agent?', 'Ends its process. Send a message to resume the conversation later.', 'Stop', true)) api('POST', `/api/runs/${C.data.run.id}/stop`).catch(fail); },
   chatAttach() { $('#cfile').click(); },
   unattach(el) { C.attach.splice(+el.dataset.i, 1); drawAttach(); },
-  viewImg(el) { modal(`<img src="${el.getAttribute('src')}" style="max-width:100%;border-radius:8px"><div class="form"><div class="acts"><button class="btn" data-act="closeModal">Close</button></div></div>`, true); },
+  viewImg(el) { modal(`<img src="${el.getAttribute('src')}" style="max-width:100%;border-radius:var(--radius-medium)"><div class="form"><div class="acts"><button class="btn" data-act="closeModal">Close</button></div></div>`, true); },
   async handoff(el) {
     const a = S.state.agents.find(x => x.sessionId === el.dataset.sid);
     try { const { brief } = await api('GET', `/api/sessions/${el.dataset.sid}/handoff`);
@@ -1428,6 +1480,24 @@ const ACT = {
   async dismiss(el) { await api('POST', '/api/dismiss', { key: el.dataset.key }).catch(fail); poll(); },
   agentFilter(el) { S.agentFilter = localStorage.db_af = el.dataset.f; render(true); },
   issueFilter(el) { S.issueFilter = el.dataset.f; render(true); },
+  renameAgent(el, e) {
+    if (e) e.stopPropagation(); const sid = el.dataset.sid; const a = S.state.agents.find(x => x.sessionId === sid);
+    const cur = (a && a.label) || (S.state.labels || {})[sid] || (a && a.name) || '';
+    modal(`<h3>${ic('pencil', 16)}Rename agent</h3><form class="form" data-form="renameAgent" data-sid="${esc(sid)}">
+      <label>Name<input name="label" value="${esc(cur)}" maxlength="48" required></label>
+      <div class="hint small">A stable name for this agent. What it is working on is shown separately and follows the board, so don't name it after a task.${a && a.origName && a.origName !== cur ? ` Originally <b>${esc(a.origName)}</b>.` : ''}</div>
+      <div class="acts">${a && a.label ? '<button type="button" class="btn left" data-act="renameReset" data-sid="' + esc(sid) + '">Use original name</button>' : ''}<button type="button" class="btn" data-act="closeModal">Cancel</button><button class="btn pri">Save</button></div></form>`);
+    const i = document.querySelector('#modal input[name=label]'); if (i) i.select();
+  },
+  async renameReset(el) { try { await api('POST', `/api/sessions/${el.dataset.sid}/meta`, { label: '' }); closeModal(); toast('Original name restored'); await poll(); } catch (e) { fail(e); } },
+  async updateInstall() {
+    const u = S.state.update; if (!u || !u.latest) return;
+    if (!await confirmBox(`Update to v${esc(u.latest.version)}?`, 'Dandori downloads the new version, checks it, installs it and reopens. Your agents keep running in the background while it restarts. Unsaved text in an open editor tab should be saved first.', 'Update now')) return;
+    try { S.state.update.install = await api('POST', '/api/update/install'); renderUpdateBar(); } catch (e) { fail(e); }
+  },
+  updateDismiss(el) { localStorage.db_upd_dismissed = el.dataset.v; renderUpdateBar(); },
+  async updateCheckNow(el) { el.disabled = true; el.textContent = 'Checking…'; try { S.state.update = await api('POST', '/api/update/check'); toast(S.state.update.available ? `v${S.state.update.latest.version} is available` : S.state.update.error ? S.state.update.error : 'Dandori is up to date'); } catch (e) { fail(e); } render(true); },
+  expandTxt(el, e) { if (window.getSelection().toString()) return; const k = el.dataset.key; S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k); el.classList.toggle('open', S.expanded.has(k)); },
   gridDensity(el) { setAppearance({ grid: el.dataset.g }); render(true); },
   boardDensity(el) { setAppearance({ board: el.dataset.d }); render(true); },
   async enableIde() { await saveSetting('ideMode', true); wsMounted = null; render(true); },
@@ -1532,7 +1602,7 @@ document.addEventListener('submit', async e => {
       case 'assistant': {
         if (!v.text.trim()) return;
         const btn = f.querySelector('.btn.pri'); btn.disabled = true; btn.textContent = 'Starting…';
-        try { const r = await api('POST', '/api/assistant', { text: v.text, model: v.model, effort: v.effort || '', ultracode: v.ultracode === 'on' }); f.reset(); asAt = 0; if (r.sessionId) { S.state.assistantCurrent = r.sessionId; S.state.assistant = [...(S.state.assistant || []), r.sessionId]; location.hash = `#/assistant/${r.sessionId}`; } else location.hash = `#/run/${r.id}`; setTimeout(poll, 1500); }
+        try { const r = await api('POST', '/api/assistant', { text: v.text, model: v.model, effort: v.effort || '', ultracode: v.ultracode === 'on' }); f.reset(); draftSet('assistant:new', ''); asAt = 0; if (r.sessionId) { S.state.assistantCurrent = r.sessionId; S.state.assistant = [...(S.state.assistant || []), r.sessionId]; location.hash = `#/assistant/${r.sessionId}`; } else location.hash = `#/run/${r.id}`; setTimeout(poll, 1500); }
         finally { btn.disabled = false; btn.textContent = 'Ask'; }
         break;
       }
@@ -1552,6 +1622,7 @@ document.addEventListener('submit', async e => {
         const btn = f.querySelector('.btn.pri'); btn.disabled = true; btn.textContent = 'Launching…';
         const r = await api('POST', '/api/runs', body); closeModal(); toast(`Launched in ${r.cwd}`); location.hash = `#/run/${r.id}`; setTimeout(poll, 1500); break;
       }
+      case 'renameAgent': { await api('POST', `/api/sessions/${f.dataset.sid}/meta`, { label: v.label }); closeModal(); toast('Renamed'); await poll(); break; }
       case 'message': { const r = await api('POST', `/api/sessions/${f.dataset.sid}/message`, v); closeModal(); toast(r.delivered === 'now' ? 'Sent' : 'Queued for delivery'); poll(); break; }
       case 'move': await api('POST', `/api/sessions/${f.dataset.sid}/project`, v); closeModal(); toast('Updated'); poll(); break;
       case 'addFolder': {
@@ -1562,7 +1633,7 @@ document.addEventListener('submit', async e => {
       case 'chat': {
         const text = v.text.trim(); const imgs = C.attach.slice();
         if (!text && !imgs.length) return;
-        f.reset(); C.attach = []; drawAttach(); f.querySelector('textarea').style.height = '';
+        f.reset(); C.attach = []; drawAttach(); f.querySelector('textarea').style.height = ''; draftSet(C.sid, '');
         await chatSend(text, imgs); break;
       }
       case 'runMsg': { if (!v.text.trim()) return; const r = await api('POST', `/api/runs/${drawerRun}/message`, v); f.reset(); if (r.id !== drawerRun) openDrawer(r.id); else refreshDrawer(); break; }
@@ -1595,8 +1666,49 @@ function syncAnimations() {
   }
 }
 
+// ---------- interaction layer: keyboard access, accessible names, tooltips, shortcuts ----------
+// Clickable non-button elements (cards, rows) become focusable and respond to Enter/Space;
+// icon-only controls get an accessible name from their title.
+function a11yPass(root = document) {
+  for (const el of root.querySelectorAll('[data-href]:not(a):not(button), [data-act]:not(a):not(button):not(input):not(select):not(textarea):not(label):not(form)')) {
+    if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
+    if (!el.hasAttribute('role')) el.setAttribute('role', el.dataset.href ? 'link' : 'button');
+  }
+  for (const el of root.querySelectorAll('button[title]:not([aria-label]), a[title]:not([aria-label])')) if (!el.textContent.trim()) el.setAttribute('aria-label', el.title);
+}
+let a11yQueued = null; // batch: one pass per burst of DOM changes, over the changed containers only
+new MutationObserver(muts => {
+  a11yQueued = a11yQueued || new Set(); for (const m of muts) if (m.addedNodes.length && m.target.nodeType === 1) a11yQueued.add(m.target);
+  if (a11yQueued.size === 1 && !a11yPass.pending) { a11yPass.pending = true; queueMicrotask(() => { const set = a11yQueued; a11yQueued = null; a11yPass.pending = false; for (const el of set) if (el.isConnected && ![...set].some(o => o !== el && o.contains(el))) a11yPass(el); }); }
+}).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('[role="button"], [role="link"]') && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) { e.preventDefault(); e.target.click(); }
+  // New agent from anywhere
+  if (e.ctrlKey && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); launchModal({}).catch(fail); }
+});
+// Tooltips: fast, legible, for icon controls and truncated text (native titles stay as the source of truth)
+(function tooltips() {
+  const tip = document.createElement('div'); tip.id = 'tip'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip);
+  let cur = null, timer = null;
+  const hide = () => { clearTimeout(timer); tip.classList.remove('on'); if (cur && cur.dataset.tip != null) { cur.title = cur.dataset.tip; delete cur.dataset.tip; } cur = null; };
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest('.iconbtn, .gear, .mini, .btn, .hchip, .tag, .state, .obj, .msg, nav a, .gauge, .kpi, .av, [data-tipme]');
+    if (el === cur) return; hide();
+    if (!el || !el.title) return;
+    cur = el; el.dataset.tip = el.title; el.title = '';
+    timer = setTimeout(() => {
+      if (cur !== el) return; tip.textContent = el.dataset.tip; tip.classList.add('on');
+      const r = el.getBoundingClientRect(); const tr = tip.getBoundingClientRect(); const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+      let x = r.left + r.width / 2 - tr.width / 2, y = r.bottom + 6; if (y + tr.height > innerHeight / z) y = r.top - tr.height - 6;
+      tip.style.left = Math.max(6, Math.min(innerWidth / z - tr.width - 6, x)) + 'px'; tip.style.top = Math.max(6, y) + 'px';
+    }, 280);
+  });
+  document.addEventListener('mouseout', e => { if (cur && !cur.contains(e.relatedTarget)) hide(); });
+  document.addEventListener('mousedown', hide, true); window.addEventListener('blur', hide);
+})();
+
 S.route = parseRoute();
-initShell();
+initShell(); a11yPass(); syncTitleBar();
 poll(); setInterval(poll, 2500);
 setInterval(() => { if (S.state) render(); }, 1000);
 

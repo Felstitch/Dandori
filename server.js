@@ -15,12 +15,13 @@ const runner = require('./lib/runner');
 const { nodeRuntime, hookCommand } = require('./lib/node-runtime');
 const usage = require('./lib/usage');
 const remote = require('./lib/remote');
+const updater = require('./lib/update');
 const APP_VERSION = require('./package.json').version;
 const plugins = {}; // feature modules, loaded near the end of this file
 
 // ---------------- app settings (desktop app behaviour, notifications, usage meter) ----------------
 const APP_DEFAULTS = {
-  closeToTray: true, launchAtStartup: false, startHidden: true, ideMode: false,
+  closeToTray: true, launchAtStartup: false, startHidden: true, ideMode: false, updateCheck: true,
   notify: { enabled: true, onlyWhenAway: true, needsYou: true, finished: true, problems: true, usage: true, sound: true },
   usage: { show: true, refreshMin: 5 },
   agentDefaults: { effort: '', ultracode: false },
@@ -32,7 +33,7 @@ function appSettings() {
 }
 function saveAppSettings(b) {
   const cur = appSettings(); const pick = (src, def) => Object.fromEntries(Object.keys(def).filter(k => src && src[k] !== undefined).map(k => [k, typeof def[k] === 'number' ? Math.max(1, Math.min(60, Number(src[k]) || def[k])) : !!src[k]]));
-  const next = { ...cur, ...pick(b, { closeToTray: true, launchAtStartup: true, startHidden: true, ideMode: true }),
+  const next = { ...cur, ...pick(b, { closeToTray: true, launchAtStartup: true, startHidden: true, ideMode: true, updateCheck: true }),
     notify: { ...cur.notify, ...pick(b.notify, APP_DEFAULTS.notify) }, usage: { ...cur.usage, ...pick(b.usage, APP_DEFAULTS.usage) },
     agentDefaults: { ...cur.agentDefaults, ...(b.agentDefaults && b.agentDefaults.effort !== undefined ? { effort: EFFORTS.includes(b.agentDefaults.effort) ? b.agentDefaults.effort : '' } : {}), ...(b.agentDefaults && b.agentDefaults.ultracode !== undefined ? { ultracode: !!b.agentDefaults.ultracode } : {}) } };
   delete next.suggestions; G().appSettings = next;
@@ -64,9 +65,25 @@ function body(req) {
 }
 const liveRuns = () => runner.list();
 let agentCache = { at: 0, data: [] };
+// "Working on": the task the board says this agent holds now (active stages first, most recently updated),
+// else the task last recorded for it. Agents move between tasks, so this is derived, never stored in the name.
+function withWork(list) {
+  const boards = {};
+  for (const a of list) {
+    const pid = a.projectId; let p = null;
+    if (pid) { try { p = boards[pid] || (boards[pid] = store.getProject(pid)); } catch {} }
+    let t = null;
+    if (p) {
+      const mine = p.tasks.filter(x => x.assignee === a.sessionId && (x.stage === 'in_progress' || x.stage === 'implemented')).sort((x, y) => (y.updated || 0) - (x.updated || 0));
+      t = mine[0] || (a.taskId ? p.tasks.find(x => x.id === a.taskId) : null) || null;
+    }
+    a.work = t ? { taskId: t.id, title: t.title, stage: t.stage } : null;
+  }
+  return list;
+}
 function liveAgents() {
   if (Date.now() - agentCache.at < 1500) return agentCache.data;
-  agentCache = { at: Date.now(), data: agents.liveAgents(liveRuns()) };
+  agentCache = { at: Date.now(), data: withWork(agents.liveAgents(liveRuns())) };
   return agentCache.data;
 }
 
@@ -196,11 +213,12 @@ const agentList = () => liveAgents().filter(a => !isAssistantSession(a.sessionId
 const runList = () => liveRuns().filter(r => !isAssistantRun(r));
 const pct0 = x => Math.round((x || 0) * 100) + '%';
 const isAssistantSession = sid => !!(G().assistant && G().assistant.sessions && G().assistant.sessions[sid]);
-function agentTool({ tool, args = {}, agent, project, cwd }) {
+async function agentTool({ tool, args = {}, agent, project, cwd }) {
   // map run ids to their session ids
   const run = liveRuns().find(r => r.id === agent);
   const me = (run && run.sessionId) || agent || ('agent@' + path.basename(cwd || '?'));
-  if (plugins.lead && plugins.lead.TOOLS && plugins.lead.TOOLS[tool]) return plugins.lead.tool(tool, args, { me, run, agent, project, cwd }); // before the Assistant's: project-scoped
+  // lead tools first (project-scoped); a caller that isn't a lead gets PASS and falls through, e.g. the Assistant's read_agent
+  if (plugins.lead && plugins.lead.TOOLS && plugins.lead.TOOLS[tool]) { const r = await plugins.lead.tool(tool, args, { me, run, agent, project, cwd }); if (!plugins.lead.PASS || r !== plugins.lead.PASS) return r; }
   if (ASSISTANT_TOOLS[tool]) return ASSISTANT_TOOLS[tool](args);
   const pid = args.project ? findProjectId(args.project) : resolveProject(project, cwd, me);
   if (args.project && !pid) return { error: `No project matches "${args.project}". Projects: ${G().projects.map(p => `${p.name} (${p.id})`).join(', ')}` };
@@ -290,7 +308,7 @@ async function discover() {
 const routes = [];
 const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
-route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 route('POST', '/api/projects', async (q, b) => {
@@ -345,7 +363,14 @@ route('POST', '/api/sessions/:sid/project', ({ sid }, b) => {
   if (b.note) store.pushInbox(sid, b.note, 'dashboard');
   store.saveGlobal(); agentCache.at = 0; return { ok: true };
 });
-route('POST', '/api/sessions/:sid/meta', ({ sid }, b) => { G().sessionNotes[sid] = { ...(G().sessionNotes[sid] || {}), ...b }; store.saveGlobal(); agentCache.at = 0; return { ok: true }; });
+route('POST', '/api/sessions/:sid/meta', ({ sid }, b) => {
+  const note = { ...(G().sessionNotes[sid] || {}) };
+  for (const [k, v] of Object.entries(b || {})) {
+    if (k === 'label') { const l = String(v || '').replace(/\s+/g, ' ').trim().slice(0, 48); if (l) note.label = l; else delete note.label; }
+    else note[k] = v;
+  }
+  G().sessionNotes[sid] = note; store.saveGlobal(); agentCache.at = 0; return { ok: true, label: note.label || null };
+});
 route('POST', '/api/sessions/:sid/message', async ({ sid }, b) => {
   const images = (b.images || []).filter(i => i && i.data).slice(0, 8);
   if (!b.text && !images.length) throw new Error('Empty message');
@@ -359,7 +384,7 @@ route('POST', '/api/sessions/:sid/message', async ({ sid }, b) => {
     const info = agents.sessionInfo(sid); if (!info) throw new Error('No transcript for this conversation.');
     if (!info.cwd || !fs.existsSync(info.cwd)) throw new Error(`Its folder no longer exists: ${info.cwd || 'unknown'}`);
     const mode = ['auto', 'acceptEdits', 'bypassPermissions', 'plan'].includes(info.permissionMode) ? info.permissionMode : 'auto';
-    const r = await runner.start({ name: info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, permissionMode: mode, prompt: b.text || '', promptImages: images, ...(isAssistantSession(sid) ? assistantRunOpts() : {}) });
+    const r = await runner.start({ name: info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, permissionMode: mode, prompt: b.text || '', promptImages: images, ...(isAssistantSession(sid) ? assistantRunOpts() : {}), ...((plugins.lead && plugins.lead.resumeOpts && plugins.lead.resumeOpts(sid)) || {}) });
     agentCache.at = 0; return { delivered: 'continued', runId: r.id };
   }
   // Claude app sessions only take text through the hook: save images and point the agent at the files.
@@ -391,7 +416,7 @@ route('POST', '/api/sessions/:sid/takeover', async ({ sid }) => {
   const queued = store.takeInbox(sid); store.saveGlobal();
   const prompt = queued.length ? (queued.length === 1 ? queued[0].text : 'Messages from the user, sent while you were idle:\n' + queued.map(m => '- ' + m.text).join('\n')) : '';
   const mode = ['auto', 'acceptEdits', 'bypassPermissions', 'plan', 'default'].includes(info.permissionMode) ? info.permissionMode : 'auto';
-  const r = await runner.start({ name: a.name || info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, permissionMode: mode, prompt, ...(isAssistantSession(sid) ? assistantRunOpts() : {}) });
+  const r = await runner.start({ name: a.name || info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, permissionMode: mode, prompt, ...(isAssistantSession(sid) ? assistantRunOpts() : {}), ...((plugins.lead && plugins.lead.resumeOpts && plugins.lead.resumeOpts(sid)) || {}) });
   agentCache.at = 0; return { runId: r.id, delivered: queued.length };
 });
 function retireSession(oldSid, newSid) {
@@ -437,6 +462,7 @@ function prodTick() {
     if (!pr.enabled) continue;
     const run = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
     if (!run) continue; // only dashboard-launched agents can be woken
+    if (plugins.lead && plugins.lead.prodAllowed && plugins.lead.prodAllowed(sid) === false) continue; // a stopped, paused or retired lead
     const a = liveAgents().find(x => x.sessionId === sid);
     if (run.alive && run.busy) continue;
     if (a && a.state === 'waiting') continue; // it asked you something; don't talk over it
@@ -446,7 +472,7 @@ function prodTick() {
     const idleSince = Math.max(run.statusSince || 0, a?.lastActivity || 0, pr.lastAt || 0);
     const mins = Math.max(1, Number(pr.minutes) || 30);
     if (Date.now() - idleSince < mins * 60000) continue;
-    try { runner.send(run.id, PROD_TEXT(mins)).catch(() => {}); pr.lastAt = Date.now(); pr.count = (pr.count || 0) + 1; dirty = true;
+    try { runner.send(run.id, (plugins.lead && plugins.lead.prodText && plugins.lead.prodText(sid, mins)) || PROD_TEXT(mins)).catch(() => {}); pr.lastAt = Date.now(); pr.count = (pr.count || 0) + 1; dirty = true;
       if (run.projectId) { const p = store.getProject(run.projectId); store.logEvent(p, 'agent.prod', `Auto-prodded ${run.name}`, 'dandori'); store.saveProject(p); }
     } catch {}
   }
@@ -509,6 +535,14 @@ route('GET', '/api/sessions/:sid/suggest', ({ sid }) => {
   return sugRunning.get(key).then(r => ({ key, ...r }));
 });
 route('GET', '/api/app-settings', () => appSettings());
+// ---------- updates (check GitHub releases; install only when the user asks, only from the PC) ----------
+route('GET', '/api/update', () => updater.status(APP_VERSION, appSettings().updateCheck !== false));
+route('POST', '/api/update/check', async () => { await updater.check(APP_VERSION); return updater.status(APP_VERSION, appSettings().updateCheck !== false); });
+route('POST', '/api/update/install', async (q, b, u, req) => {
+  if (req.remote) throw Object.assign(new Error('Updates can only be installed from the PC.'), { status: 403 });
+  return updater.install(APP_VERSION);
+});
+setTimeout(() => { if (appSettings().updateCheck !== false) updater.check(APP_VERSION).catch(() => {}); }, 20000).unref();
 route('POST', '/api/app-settings', (q, b) => saveAppSettings(b));
 route('GET', '/api/usage', () => usage.refreshNow());
 // Light feed for the desktop app's tray and notifications.
@@ -658,7 +692,8 @@ route('POST', '/api/remote/pair', async () => {
 route('DELETE', '/api/remote/devices/:id', ({ id }) => { remote.revoke(id); return { ok: true }; });
 
 const MIME = { '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => handleRequest(req, res).catch(e => { console.error('request failed:', e && e.message); try { if (!res.headersSent) res.writeHead(500); res.end(); } catch {} }));
+async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const cls = remote.classify(req);
   if (cls.local) {
@@ -696,9 +731,13 @@ const server = http.createServer(async (req, res) => {
   if (vend) {
     const base = { fontsource: '@fontsource', monaco: 'monaco-editor/min', xterm: '@xterm/xterm', 'xterm-fit': '@xterm/addon-fit' }[vend[1]];
     const root = path.join(path.dirname(require.resolve('qrcode/package.json')), '..', ...base.split('/'));
-    const vf = path.normalize(path.join(root, decodeURIComponent(vend[2])));
-    if (!vf.startsWith(root) || !fs.existsSync(vf) || fs.statSync(vf).isDirectory()) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(vf)] || 'application/octet-stream', 'Cache-Control': 'max-age=604800' });
+    let rel; try { rel = decodeURIComponent(vend[2]); } catch { res.writeHead(400); return res.end(); }
+    const vf = path.normalize(path.join(root, rel));
+    if (!vf.startsWith(root + path.sep) || !fs.existsSync(vf) || fs.statSync(vf).isDirectory()) { res.writeHead(404); return res.end(); }
+    // file names aren't versioned, so revalidate (cheap: 304 when unchanged after an update)
+    const mtime = fs.statSync(vf).mtime.toUTCString();
+    if (req.headers['if-modified-since'] === mtime) { res.writeHead(304); return res.end(); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(vf)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'Last-Modified': mtime });
     return fs.createReadStream(vf).pipe(res);
   }
   let f = path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname));
@@ -708,7 +747,7 @@ const server = http.createServer(async (req, res) => {
   }
   res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
   fs.createReadStream(f).pipe(res);
-});
+}
 // Started directly (node server.js) or loaded by the desktop app (electron/main.js), which waits on `ready`.
 // ---------- feature modules (lib/ide.js: IDE workspace; lib/lead.js: project Lead agents) ----------
 // Each exports attach(ctx). They register routes with ctx.route and may handle WebSocket upgrades on ctx.server

@@ -16,6 +16,8 @@ const AGENT = process.env.DEVBOARD_AGENT || process.env.CLAUDE_SESSION_ID || ses
 const PROJECT = process.env.DEVBOARD_PROJECT || null;
 const ASSISTANT = process.env.DEVBOARD_ROLE === 'assistant';
 const CWD = process.cwd();
+// Per-run secret from the agent host (when it provides one): lets the dashboard verify the caller instead of trusting AGENT.
+const TOKEN = process.env.DEVBOARD_TOKEN || undefined;
 
 const str = (d) => ({ type: 'string', description: d });
 const TOOLS = [
@@ -45,17 +47,18 @@ const PROJECT_TOOLS = new Set(['overview', 'list_tasks', 'get_item', 'create_tas
 // Project Lead agents (DEVBOARD_ROLE=lead, or an agent the user promoted to lead) also get team tools.
 const LEAD_TOOLS = [
   { name: 'team_status', description: 'Your team as project lead: your agent limit and mode, each of your agents (state, task, branch, last activity, what it is doing or last said), free slots, and other agents in the project. Call this first and whenever you plan.', inputSchema: { type: 'object', properties: {} } },
-  { name: 'start_agent', description: 'Start a team agent. Give a taskId (it receives the full task brief) and/or crisp instructions: goal, files or area, how to verify, what to report. Refused when your running agents are at your limit or you are paused.', inputSchema: { type: 'object', properties: { taskId: str('Board task id, e.g. T12 (recommended)'), name: str('Short agent name (default: task id and title)'), instructions: str('What to do, where, how to verify, what to report back'), worktree: { type: 'string', enum: ['new', 'same'], description: 'new (default in git repos): its own worktree and branch, so agents never collide; same: the project folder itself' }, model: { type: 'string', description: 'opus, sonnet, haiku or fable (default: the user\'s default)' }, effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] }, permissionMode: { type: 'string', enum: ['auto', 'acceptEdits', 'plan', 'default'], description: 'Default auto' } } } },
+  { name: 'start_agent', description: 'Start a team agent. Give a taskId (it receives the full task brief) and/or crisp instructions: goal, files or area, how to verify, what to report. Refused when your running agents are at your limit or you are paused.', inputSchema: { type: 'object', properties: { taskId: str('Board task id, e.g. T12 (recommended)'), name: str('Optional short role, e.g. "Frontend". The agent gets a call-sign like GIS-03 automatically; never name it after the task (agents move between tasks).'), instructions: str('What to do, where, how to verify, what to report back'), worktree: { type: 'string', enum: ['new', 'same'], description: 'new (default in git repos): its own worktree and branch, so agents never collide; same: the project folder itself' }, model: { type: 'string', description: 'opus, sonnet, haiku or fable (default: the user\'s default)' }, effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] }, permissionMode: { type: 'string', enum: ['auto', 'acceptEdits', 'plan', 'default'], description: 'Default auto' } } } },
   { name: 'stop_agent', description: 'Stop one of your team agents (finished, idle or off track). Its conversation is kept; message_agent resumes it.', inputSchema: { type: 'object', properties: { agent: str('Agent name, task id or session id') }, required: ['agent'] } },
   { name: 'message_agent', description: 'Send a message to an agent in this project (feedback, answers, next steps). Resumes one of your stopped agents if a slot is free.', inputSchema: { type: 'object', properties: { agent: str('Agent name, task id or session id'), text: str('The message') }, required: ['agent', 'text'] } },
   { name: 'assign_task', description: 'Give an agent its next board task: sets it as assignee, moves the task to in progress, and sends the agent the task brief.', inputSchema: { type: 'object', properties: { taskId: str('Task id'), agent: str('Agent name or session id'), instructions: str('Optional extra instructions') }, required: ['taskId', 'agent'] } },
   { name: 'read_agent', description: 'Read the recent conversation of an agent (what it was asked, what it said, tools it ran) to review its work.', inputSchema: { type: 'object', properties: { agent: str('Agent name or session id'), limit: { type: 'number', description: 'How many recent entries (default 30, max 120)' } }, required: ['agent'] } },
 ];
+const SLOW_TOOLS = new Set(['start_agent', 'message_agent', 'assign_task', 'stop_agent']);
 let isLead = process.env.DEVBOARD_ROLE === 'lead';
 const toolList = () => isLead ? [...TOOLS, ...LEAD_TOOLS] : !ASSISTANT ? TOOLS : [...ASSISTANT_TOOLS, ...TOOLS.filter(t => PROJECT_TOOLS.has(t.name)).map(t => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...PROJECT_ARG, ...t.inputSchema.properties }, required: [...(t.inputSchema.required || []), 'project'] } }))];
 
 function call(tool, args, timeout = 15000) {
-  const body = JSON.stringify({ tool, args, agent: AGENT, project: PROJECT, cwd: CWD });
+  const body = JSON.stringify({ tool, args, agent: AGENT, project: PROJECT, cwd: CWD, token: TOKEN });
   return new Promise((resolve) => {
     const req = http.request(BASE + '/api/tool', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }, timeout }, res => {
       let d = ''; res.on('data', c => d += c);
@@ -78,7 +81,9 @@ process.stdin.on('data', async chunk => {
     if (method === 'initialize') send({ jsonrpc: '2.0', id, result: { protocolVersion: params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'dandori', version: '1.0.0' } } });
     else if (method === 'tools/list') { if (!isLead && !ASSISTANT && /^run-/.test(AGENT || '')) { const r = await call('lead_whoami', {}, 2500); if (r.text && /"lead":\s*true/.test(r.text)) isLead = true; } send({ jsonrpc: '2.0', id, result: { tools: toolList() } }); }
     else if (method === 'tools/call') {
-      const r = await call(params.name, params.arguments || {});
+      // starting or resuming an agent (worktree, process start) can take longer than a board update; a timeout here
+      // while the dashboard carries on would make the lead retry and start a second agent
+      const r = await call(params.name, params.arguments || {}, SLOW_TOOLS.has(params.name) ? 90000 : 15000);
       send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: r.error || r.text }], isError: !!r.error } });
     } else if (method === 'ping') send({ jsonrpc: '2.0', id, result: {} });
     else if (id !== undefined) send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });

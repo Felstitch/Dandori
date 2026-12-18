@@ -20,13 +20,14 @@
   --bg-selected: #242823;
 
   --border-subtle: #242824;
-  --border-default: #30342F; /* hagane 鋼 */
+  --border-default: #343932; /* hagane 鋼 (lifted from #30342F for clearer structure) */
   --border-strong: #464C45;
 
   --text-primary: #E2E0D8;   /* kinari 生成り */
-  --text-secondary: #8A9088; /* nezumi 鼠 */
-  --text-tertiary: #7E857D;  /* raised from #70776F for AA on every surface */
-  --text-disabled: #555B54;
+  --text-secondary: #A5A99F; /* nezumi 鼠, brightened for readability (was #8A9088) */
+  --text-tertiary: #858B81;  /* metadata; meets AA on every surface except hover */
+  --text-disabled: #555B53;
+  --focus-ring: #BD503B;
 
   --accent-primary: #BD503B; /* shu 朱 */
   --accent-hover: #D1654F;
@@ -63,10 +64,10 @@
   --fs-page: 22px;     /* major page heading (24 at large scale) */
   --fs-section: 16px;
   --fs-panel: 14px;
-  --fs-body: 13px;
+  --fs-body: 13.5px;
   --fs-nav: 13px;
-  --fs-meta: 11.5px;
-  --fs-label: 10.5px;
+  --fs-meta: 12px;
+  --fs-label: 11px;
   --fs-term: 12.5px;
   --fs-metric: 24px;
   --lh: 1.5;
@@ -84,7 +85,8 @@
   --control-h-sm: 24px;
   --sidebar-w: 236px;
   --sidebar-w-collapsed: 52px;
-  --titlebar-h: 0px;     /* set by the desktop app when it draws its own title bar */
+  --titlebar-h: 0px;
+  --zoom: 1;             /* interface scale (Settings > Appearance)*/     /* set by the desktop app when it draws its own title bar */
 
   /* ---- motion ---- */
   --dur-hover: 80ms;

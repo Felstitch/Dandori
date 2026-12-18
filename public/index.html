@@ -23,7 +23,7 @@
     if (a.accent === 'low') h.classList.add('accent-low');
     if (a.theme === 'graphite') h.classList.add('theme-graphite');
     if (a.grid && a.grid !== 'normal') h.classList.add('grid-' + a.grid);
-    if (a.scale && a.scale !== 100) h.style.zoom = a.scale / 100;
+    if (a.scale && a.scale !== 100) { h.style.zoom = a.scale / 100; h.style.setProperty('--zoom', a.scale / 100); }
     if (/Electron/.test(navigator.userAgent)) h.classList.add('app-chrome');
   } catch (e) {} })();
 </script>
@@ -34,10 +34,11 @@
 <body>
 <header id="topbar">
   <div class="crumbs" id="crumbs"></div>
-  <button class="cmdk" id="cmdk" title="Command palette (Ctrl+Shift+P)"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></button>
+  <div class="updbar" id="updbar" hidden></div>
+  <button class="cmdk" id="cmdk" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></button>
   <a class="idebadge" id="idebadge" href="#/workspace" title="IDE mode is on: open the workspace" hidden>IDE</a>
 </header>
-<header id="mbar"><button id="menuBtn" aria-label="Menu"></button>
+<header id="mbar"><button id="menuBtn" aria-label="Menu" title="Menu"></button>
   <a class="mtitle" href="#/" id="mtitle">dandori</a><b class="pill" id="mAttn"></b><a class="mbtn" href="#/assistant" aria-label="Assistant" id="mAssist"></a></header>
 <div id="navback"></div>
 <aside id="nav">

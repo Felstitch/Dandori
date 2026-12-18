@@ -51,12 +51,13 @@ Surfaces are layered by luminance: deeper is darker. Never use shadows or gradie
 | `--bg-hover` | | | `#272B26` | Hover on rows, buttons and nav items |
 | `--bg-selected` | | | `#242823` | Selected nav item, `.btn.on`, palette selection |
 | `--border-subtle` | | | `#242824` | Dividers inside and between panels |
-| `--border-default` | Hagane | 鋼 | `#30342F` | Control borders, modal edge, table header rule |
+| `--border-default` | Hagane | 鋼 | `#343932` | Control borders, modal edge, table header rule (lifted from `#30342F` for readability) |
 | `--border-strong` | | | `#464C45` | Hover borders, switch outline |
 | `--text-primary` | Kinari | 生成り | `#E2E0D8` | Primary text, values, headings |
-| `--text-secondary` | Nezumi | 鼠 | `#8A9088` | Secondary text, descriptions, inactive nav |
-| `--text-tertiary` | | | `#7E857D` | Section labels, metadata, timestamps, ids. Raised from the directive's `#70776F` to meet AA; on raised surfaces (`--bg-surface`) use `--text-secondary` instead |
-| `--text-disabled` | | | `#555B54` | Disabled text only |
+| `--text-secondary` | Nezumi | 鼠 | `#A5A99F` | Secondary text, descriptions, inactive nav. Brightened from `#8A9088` after user testing: readability comes before restraint |
+| `--text-tertiary` | | | `#858B81` | Metadata: section labels, timestamps, ids. Passes AA on every surface except hover, where components lift it to `--text-secondary` |
+| `--text-disabled` | | | `#555B53` | Disabled text only |
+| `--focus-ring` | | | `#BD503B` | Keyboard focus outline (1px, offset 1px) on every interactive element |
 | `--accent-primary` | Shu | 朱 | `#BD503B` | Primary button fill, active nav bar, active tab rule, focus border, the mark |
 | `--accent-hover` | | | `#D1654F` | Hover of accent fills; focus outline |
 | `--accent-pressed` | | | `#A74330` | Pressed accent fill |
@@ -90,14 +91,14 @@ Every state is shown with a **text label** as well as colour (`.state`/`.badge`,
 |---|---|---|---|
 | Idle | `--status-idle` | Idle | Finished its turn, waiting for a prompt |
 | Working | `--status-working` | Working | Running a turn. `.led` blinks with a stepped animation (off under reduced motion) |
-| Awaiting approval | `--status-attention` | Needs approval | A permission request is open. Show a `.flagrow.perm` and a `.permcard` |
-| Awaiting input | `--status-attention` | Waiting for you | A question or plan approval is open |
+| Awaiting approval | `--status-attention` | Awaiting approval | A permission request is open. Show a `.flagrow.perm` and a `.permcard`; short flag `APPROVE` |
+| Awaiting input | `--status-attention` | Awaiting input | A question or plan approval is open; short flag `INPUT` |
 | Blocked | `--status-blocked` | Blocked | Waiting on a dependency or another agent |
 | Reviewing | `--status-info` | Reviewing | Under review |
-| Completed | `--status-success` | Done | |
+| Completed | `--status-success` | Completed | |
 | Failed | `--status-error` | Failed | Always with the error text nearby |
 | Asleep | `--status-idle` | Asleep | Idle for more than 24 hours; panel dimmed (`.apanel.asleep`), sorted last |
-| Stopped | `--text-tertiary` | Stopped | Not running; can be resumed |
+| Stopped | `--text-disabled` (dot); label text lifted by `.state` | Stopped | Not running; can be resumed |
 | Disconnected | `--status-idle` | Disconnected | Lost contact. Always label it; do not show stale data as live |
 | Unknown | `--status-idle` | Unknown / `—` | No data. Never guess |
 
@@ -317,9 +318,9 @@ Computed with the WCAG 2.x relative luminance formula from the hex values in `to
 | Foreground | on recessed `#0B0C0B` | on primary `#101110` | on secondary `#161816` | on surface `#202320` | on hover `#272B26` |
 |---|---|---|---|---|---|
 | `--text-primary` `#E2E0D8` | 14.83 | 14.32 | 13.51 | 12.01 | 10.88 |
-| `--text-secondary` `#8A9088` | 6.00 | 5.79 | 5.46 | 4.86 | **4.40** |
-| `--text-tertiary` `#7E857D` | 5.17 | 4.99 | 4.71 | **4.19** | **3.79** |
-| `--text-disabled` `#555B54` | 2.81 | 2.71 | 2.56 | 2.28 | 2.06 |
+| `--text-secondary` `#A5A99F` | 8.19 | 7.91 | 7.46 | 6.63 | 6.01 |
+| `--text-tertiary` `#858B81` | 5.61 | 5.41 | 5.11 | 4.54 | **4.12** |
+| `--text-disabled` `#555B53` | 2.81 | 2.71 | 2.56 | 2.27 | 2.06 |
 | `--accent-text` `#E8826D` | 7.32 | 7.07 | 6.67 | 5.93 | 5.37 |
 | `--accent-primary` `#BD503B` | **4.08** | **3.94** | **3.72** | **3.31** | **3.00** |
 | `--status-success` `#72967C` | 5.94 | 5.74 | 5.41 | 4.82 | **4.36** |
@@ -350,7 +351,8 @@ Non-text: `--border-default` is 1.49:1 against `--bg-primary` and `--border-stro
 
 | Issue found | Resolution |
 |---|---|
-| `--text-tertiary` failed AA on every surface (3.12–4.25) | Raised to `#7E857D`. It passes on recessed, primary and secondary. On raised surfaces (`--bg-surface`, e.g. task cards) components use `--text-secondary`. Hovered rows switch to primary text. |
+| Grey text too faint in practice (user testing, Dec 2026) | Secondary raised to `#A5A99F`, tertiary to `#858B81` (originally `#70776F`), borders to `#343932`. Tertiary now passes AA everywhere but hover, where components switch it to secondary. Small type also moved up a step (`--fs-meta` 12px, `--fs-label` 11px, nothing readable below 10.5px). |
+| Status labels in idle grey were unreadable | `.state` text mixes its status colour 70% with primary text; the border and tint keep the pure status colour. |
 | `--status-error` as small text (3.27–4.46) | Added `--status-error-text` `#D46A66` for text (`.sev.critical`, `.riskflag`, `.btn.danger`, `.live.down`, error output). `--status-error` stays for fills, bars and large metric values. |
 | `--status-blocked` on surface (4.45) | Added `--status-blocked-text` `#C4845B` for the blocked flag on task cards. |
 | Label on hovered filled buttons (3.47) | Filled controls (`.btn.pri`, `.launch`) darken on hover to `--accent-fill-hover` `#B04834` (5.15). `--accent-hover` remains for borders and graphics. |

@@ -1,0 +1,69 @@
+[
+ {
+  "name": "overview",
+  "hash": "#/"
+ },
+ {
+  "name": "agents",
+  "hash": "#/agents"
+ },
+ {
+  "name": "chat",
+  "hash": "#/agents",
+  "js": "setTimeout(()=>{const a=S.state.agents.find(x=>x.state!=='asleep')||S.state.agents[0]; if(a) location.hash='#/chat/'+a.sessionId},500)",
+  "wait": 5000
+ },
+ {
+  "name": "tasks",
+  "hash": "#/p/gis-game/tasks"
+ },
+ {
+  "name": "project",
+  "hash": "#/p/gis-game"
+ },
+ {
+  "name": "pipeline",
+  "hash": "#/pipeline"
+ },
+ {
+  "name": "history",
+  "hash": "#/history"
+ },
+ {
+  "name": "settings",
+  "hash": "#/settings"
+ },
+ {
+  "name": "setup",
+  "hash": "#/setup"
+ },
+ {
+  "name": "assistant",
+  "hash": "#/assistant/new"
+ },
+ {
+  "name": "newagent",
+  "hash": "#/",
+  "js": "setTimeout(()=>ACT.launch&&ACT.launch({dataset:{}}),800)"
+ },
+ {
+  "name": "phone",
+  "hash": "#/",
+  "w": 390,
+  "h": 844
+ },
+ {
+  "name": "workspace",
+  "hash": "#/workspace/gis-game",
+  "wait": 9000
+ },
+ {
+  "name": "lead",
+  "hash": "#/p/gis-game"
+ },
+ {
+  "name": "palette",
+  "hash": "#/",
+  "js": "setTimeout(()=>PALETTE.open(),600)"
+ }
+]

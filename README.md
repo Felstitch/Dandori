@@ -42,6 +42,26 @@ Node.js 20 or newer is needed to run from source. `PORT` changes the port (defau
 
 Dandori's interface follows a written design system: dark iron surfaces, a restrained vermilion accent, IBM Plex type and outlined Lucide icons, built to stay readable during long sessions. All colours, type, spacing, corners and motion come from `public/tokens.css`; components live in `public/style.css`; the rules (including measured contrast ratios) are in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). Contributors and coding agents: read that before changing the interface.
 
+### Project Lead agents
+
+A project can have one **Lead**: an agent that runs the project's work through a team of agents. Appoint one on the project's **Overview** tab (start a new lead, or promote an agent Dandori already runs). You choose:
+
+- **How many agents it may run at once.** The limit is enforced; the lead stops finished agents to free slots.
+- **Manage only** or **Manage + develop.** Manage only turns off the lead's file-editing tools so it coordinates and delegates; Manage + develop lets it also write code. (Manage only is a strong instruction plus disabled edit tools, not a sandbox: the shell could still change files.)
+- Model, effort, and whether Dandori nudges it to look for work when it has been idle (keep busy).
+
+The lead reads the board, picks well-scoped work, starts agents (each in its own git worktree by default), assigns tasks, reads their conversations and keeps the board accurate. It never marks tasks validated; that stays with you. Pause it to stop new agents starting; dismiss it to remove the role (optionally stopping its team).
+
+**Names.** The lead's agents get stable call-signs from the project's initials and a number (`GIS-03`, `TG-01`), optionally with a short role (`GIS-03 · Frontend`). They are never named after a task, because agents move between tasks; what each one is **working on** is shown separately on its panel, in the sidebar and in its chat, and always follows the board. Any agent can be renamed with the pencil button (display name only; *Use original name* undoes it).
+
+**Heavy agents refresh themselves.** When a team agent's session grows heavy (the same signal as the *Handover* flag on its panel), Dandori swaps it for a fresh session as soon as it is idle: same call-sign, folder, branch, task, model and permissions, continuing from a handover brief built from the old conversation. The task's assignee moves to the new session, and the heavy session is shut down and removed from Dandori (its transcript stays on disk and in History). This happens without spending a lead turn. Toggle it with **Refresh heavy agents automatically** on the Lead panel (on by default).
+
+**Completion phrase (saves usage).** Team agents are told to end their final message with `Task T12 Complete` (their task id) on a line of its own once the work is done and verified. Dandori watches for that line without using any model: it reads only the new part of each team agent's conversation file every few seconds. Only that line wakes the lead, with the message "An agent has completed it's task." and the agent's name. Several completions while the lead is busy arrive as one message; each task fires once. Nothing else (an agent going idle, stopping or asking something) wakes the lead, so when it is active it checks team status itself.
+
+### IDE mode
+
+**Settings → Workspace → IDE mode** (off by default) adds a **Workspace** page: a file explorer with git status, agent presence and file claims; the Monaco editor with tabs, split view, minimap and diff against HEAD; terminals in the project folder; Ctrl+P to open files and Ctrl+Shift+F to search; an agents panel; and **Send selection to agent** (Ctrl+Alt+A) to hand code to an agent with instructions. Unsaved edits are protected when files change on disk. Terminals are refused to phone (remote) clients.
+
 ### Command palette
 
 Press **Ctrl+Shift+P** (or **Ctrl+K**, or click the search bar at the top) to reach anything by typing: go to any page, switch project, open an agent's conversation, message an agent, create an agent, start a handover, open a project's board, pipeline or conflicts, report a bug, ask the Assistant, run an agent-assisted branch audit, toggle IDE mode or the sidebar. Recently used commands come first.
@@ -62,6 +82,8 @@ Dandori can't type into a session the Claude app is running, so messages to an i
 
 ### Using Dandori from your phone
 
+**Full step-by-step guide with troubleshooting: [docs/TAILSCALE.md](docs/TAILSCALE.md).** The short version:
+
 Dandori can be used from your phone, also away from home, through **Tailscale**: a free private network between your own devices. Dandori is never put on the open internet.
 
 1. Install Tailscale on the PC and on the phone (tailscale.com/download) and sign in to the same account on both.
@@ -70,6 +92,10 @@ Dandori can be used from your phone, also away from home, through **Tailscale**:
 4. Add it to the home screen (Safari: Share → Add to Home Screen; Chrome: ⋮ → Add to Home screen / Install app). It opens full screen like an app.
 
 Every request that comes through Tailscale must carry a paired device's key; everything else is refused. Paired devices are listed in Settings with **Revoke**. Remote access and pairing can only be changed on the PC. The PC has to be on with Dandori running (tray mode is fine). On a phone the layout adapts: a menu button opens the sidebar, and chats, boards and item windows use the full screen.
+
+### Updates
+
+Dandori checks GitHub for a newer release at start-up and every 6 hours (Settings → Updates; can be switched off). When one exists, a banner at the top says **A newer version is available** with **Update**, **What's new** and a dismiss button. Nothing installs unless you press Update. In the desktop app, Update downloads the installer, verifies its size and published checksum, installs it silently and reopens Dandori; agents keep running in the background throughout. In a browser, or from a phone, the banner links to the release page instead. The check sends no personal data and needs the GitHub repository to be public.
 
 ### Settings
 
@@ -377,7 +403,7 @@ Dandori only *reads* your repos. The one exception is creating a new worktree wh
 - **Commits ↔ tasks:** a commit whose message contains a task id (e.g. `T12: add pathfinding`) is linked to that task automatically. Agents can also link commit hashes explicitly. The Commits tab shows recent commits on all branches (with task chips) and commits grouped by task.
 - **Tests:** set a test command per project (e.g. `cargo test`, `dotnet test`), then run it in any worktree from the dashboard. Results show pass/fail with the output, are logged to the activity feed, and feed the delivery pipeline.
 - **File claims:** agents reserve files before editing them. Claims are listed per project with a Release button, and claims held by agents that are no longer running are ignored.
-- **New worktrees** for launched agents are created at `<repo>/.claude/worktrees/<name>` on a branch named `devboard/<name>`.
+- **New worktrees** for launched agents are created at `<repo>/.claude/worktrees/<name>` on a branch named `dandori/<name>`.
 
 ---
 
