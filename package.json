@@ -1,7 +1,7 @@
 {
   "name": "dandori",
   "productName": "Dandori",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Dandori (段取り): a local control room for running many Claude Code agents across several projects",
   "author": "Felstitch",
   "license": "AGPL-3.0-only",
@@ -23,11 +23,21 @@
     "icons": "electron scripts/make-icon.js && electron scripts/make-pwa-icons.js"
   },
   "dependencies": {
-    "qrcode": "^1.5.4"
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@lydell/node-pty": "^1.2.0-beta.19",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "monaco-editor": "^0.58.0",
+    "qrcode": "^1.5.4",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "electron": "^45.8.1",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "lucide-static": "^1.94.0",
+    "opentype.js": "^2.0.2",
+    "@fontsource/noto-sans-jp": "^5.3.2"
   },
   "build": {
     "appId": "com.dandori.app",
@@ -44,7 +54,11 @@
       "public/**",
       "electron/**",
       "package.json",
-      "LICENSE"
+      "LICENSE",
+      "!node_modules/monaco-editor/{esm,dev}/**",
+      "!node_modules/monaco-editor/min-maps/**",
+      "!node_modules/@fontsource/*/files/*.woff",
+      "!node_modules/@fontsource/*/{scss,*.d.ts}"
     ],
     "win": {
       "target": "nsis",
@@ -60,6 +74,9 @@
     },
     "copyright": "Copyright © 2026 Felstitch. Licensed under AGPL-3.0.",
     "artifactName": "Dandori-Setup-${version}.${ext}",
-    "publish": null
+    "publish": null,
+    "asarUnpack": [
+      "node_modules/@lydell/node-pty*/**"
+    ]
   }
 }

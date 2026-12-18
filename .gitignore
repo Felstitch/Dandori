@@ -5,3 +5,4 @@ dist/
 Thumbs.db
 .claude/settings.local.json
 .env
+scripts/_qa/

@@ -1,0 +1,113 @@
+/* =====================================================================================
+   Dandori design tokens — the single source of truth for colour, type, space, geometry
+   and motion. Components (style.css) use only these variables. See DESIGN_SYSTEM.md.
+   ===================================================================================== */
+
+/* IBM Plex (SIL OFL 1.1), bundled locally so the interface looks the same offline. */
+@import url('/vendor/fontsource/ibm-plex-sans/400.css');
+@import url('/vendor/fontsource/ibm-plex-sans/500.css');
+@import url('/vendor/fontsource/ibm-plex-sans/600.css');
+@import url('/vendor/fontsource/ibm-plex-mono/400.css');
+@import url('/vendor/fontsource/ibm-plex-mono/500.css');
+
+:root {
+  /* ---- palette: black iron, charcoal, ink, unbleached paper, vermilion lacquer ---- */
+  --bg-recessed: #0B0C0B;   /* shikkoku 漆黒 — terminals, inputs, wells */
+  --bg-primary: #101110;    /* sumi 墨 — application background */
+  --bg-secondary: #161816;  /* kurogane 黒鉄 — sidebar, secondary surfaces */
+  --bg-surface: #202320;    /* tetsu 鉄 — raised and interactive surfaces */
+  --bg-hover: #272B26;
+  --bg-selected: #242823;
+
+  --border-subtle: #242824;
+  --border-default: #30342F; /* hagane 鋼 */
+  --border-strong: #464C45;
+
+  --text-primary: #E2E0D8;   /* kinari 生成り */
+  --text-secondary: #8A9088; /* nezumi 鼠 */
+  --text-tertiary: #7E857D;  /* raised from #70776F for AA on every surface */
+  --text-disabled: #555B54;
+
+  --accent-primary: #BD503B; /* shu 朱 */
+  --accent-hover: #D1654F;
+  --accent-pressed: #A74330;
+  --accent-text: #E8826D;    /* vermilion for small text on dark: AA contrast */
+  --on-accent: #FFF6F1;
+  --accent-fill-hover: #B04834; /* filled controls darken on hover so their label keeps AA contrast */
+
+  /* ---- semantic status (muted; bright colour is reserved for attention) ---- */
+  --status-success: #72967C;  /* completed, passing */
+  --status-working: #B89A5A;  /* executing, in progress */
+  --status-error: #C45555;    /* failed */
+  --status-info: #748D9F;     /* reviewing, informational */
+  --status-idle: #626962;     /* idle, unknown */
+  --status-blocked: #B87950;  /* blocked, awaiting a dependency */
+  --status-attention: #D1A24A;/* awaiting the user: approval or input */
+  --status-verified: #6E9291; /* tested, independently verified */
+  /* text variants: the same hues lifted to meet AA as small text on every surface */
+  --status-error-text: #D46A66;
+  --status-blocked-text: #C4845B;
+  --overlay: rgba(5, 6, 5, .62);
+
+  /* board stages map onto the status scale */
+  --stage-todo: var(--status-idle);
+  --stage-in_progress: var(--status-working);
+  --stage-implemented: var(--status-info);
+  --stage-tested: var(--status-verified);
+  --stage-validated: var(--status-success);
+
+  /* ---- typography ---- */
+  --font-sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --font-jp: "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
+  --fs-page: 22px;     /* major page heading (24 at large scale) */
+  --fs-section: 16px;
+  --fs-panel: 14px;
+  --fs-body: 13px;
+  --fs-nav: 13px;
+  --fs-meta: 11.5px;
+  --fs-label: 10.5px;
+  --fs-term: 12.5px;
+  --fs-metric: 24px;
+  --lh: 1.5;
+
+  /* ---- space (4px unit) ---- */
+  --space-unit: 4px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px;
+
+  /* ---- geometry ---- */
+  --radius-none: 0;
+  --radius-small: 2px;   /* status labels, nav selections, progress bars */
+  --radius-medium: 4px;  /* buttons, inputs, cards, menus */
+  --radius-large: 6px;   /* modal windows */
+  --control-h: 30px;
+  --control-h-sm: 24px;
+  --sidebar-w: 236px;
+  --sidebar-w-collapsed: 52px;
+  --titlebar-h: 0px;     /* set by the desktop app when it draws its own title bar */
+
+  /* ---- motion ---- */
+  --dur-hover: 80ms;
+  --dur-press: 70ms;
+  --dur-menu: 120ms;
+  --dur-panel: 150ms;
+  --dur-page: 120ms;
+  --dur-card: 150ms;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+
+  /* ---- legacy aliases (older component rules; new code uses the names above) ---- */
+  --bg: var(--bg-primary); --panel: var(--bg-secondary); --panel-2: var(--bg-surface); --panel-3: var(--bg-hover);
+  --line: var(--border-subtle); --line-2: var(--border-default);
+  --text: var(--text-primary); --muted: var(--text-secondary); --faint: var(--text-tertiary);
+  --accent: var(--accent-primary); --busy: var(--status-working); --idle: var(--status-success);
+  --warn: var(--status-attention); --err: var(--status-error); --info: var(--status-info);
+  --s-todo: var(--stage-todo); --s-in_progress: var(--stage-in_progress); --s-implemented: var(--stage-implemented); --s-tested: var(--stage-tested); --s-validated: var(--stage-validated);
+  --mono: var(--font-mono); --radius: var(--radius-medium);
+}
+
+/* appearance preferences (Settings → Appearance), applied as classes on <html> */
+html.density-compact { --control-h: 26px; --control-h-sm: 22px; --fs-body: 12.5px; --fs-nav: 12.5px; }
+html.accent-low { --accent-primary: #9E4A39; --accent-hover: #B0563F; --accent-text: #D27A66; }
+html.theme-graphite { --bg-recessed: #0C0C0D; --bg-primary: #111112; --bg-secondary: #17181A; --bg-surface: #212226; --bg-hover: #28292D; --bg-selected: #25262A; --border-subtle: #25262A; --border-default: #323338; --border-strong: #4A4B52; }
+@media (prefers-reduced-motion: reduce) { :root { --dur-hover: 0ms; --dur-press: 0ms; --dur-menu: 0ms; --dur-panel: 0ms; --dur-page: 0ms; --dur-card: 0ms; } }
+html.reduce-motion { --dur-hover: 0ms; --dur-press: 0ms; --dur-menu: 0ms; --dur-panel: 0ms; --dur-page: 0ms; --dur-card: 0ms; }

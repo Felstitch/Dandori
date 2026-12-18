@@ -60,7 +60,9 @@ function createWindow(show) {
   const b = loadState();
   win = new BrowserWindow({
     width: b.width || 1440, height: b.height || 900, x: b.x, y: b.y, minWidth: 900, minHeight: 600,
-    title: 'Dandori', backgroundColor: '#0d0f14', show: false, autoHideMenuBar: true, icon: ICON,
+    title: 'Dandori', backgroundColor: '#101110', show: false, autoHideMenuBar: true, icon: ICON,
+    // the page draws its own top bar; native window controls sit at its right edge in matching colours
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#161816', symbolColor: '#8A9088', height: 36 },
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
   });
   if (b.maximized) win.maximize();
@@ -94,7 +96,7 @@ function quitApp() { quitting = true; app.quit(); }
 
 // ---------------- tray ----------------
 function createTray() {
-  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 32, height: 32 }));
+  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png')).resize({ width: 32, height: 32 }));
   tray.setToolTip('Dandori');
   tray.on('click', () => (win && win.isVisible() && win.isFocused() ? win.hide() : showWindow()));
   updateTray();
@@ -208,7 +210,8 @@ function buildMenu() {
       { role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' },
     ] },
-    { role: 'windowMenu' },
+    // no Ctrl+W here: in the workspace it closes the editor tab, not the window
+    { label: 'Window', submenu: [{ role: 'minimize' }, { label: 'Maximize', click: () => win && (win.isMaximized() ? win.unmaximize() : win.maximize()) }, { type: 'separator' }, { label: 'Close window', click: () => win && win.close() }] },
   ]));
 }
 

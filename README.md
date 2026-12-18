@@ -38,6 +38,18 @@ Node.js 20 or newer is needed to run from source. `PORT` changes the port (defau
 
 ## Highlights
 
+### Design
+
+Dandori's interface follows a written design system: dark iron surfaces, a restrained vermilion accent, IBM Plex type and outlined Lucide icons, built to stay readable during long sessions. All colours, type, spacing, corners and motion come from `public/tokens.css`; components live in `public/style.css`; the rules (including measured contrast ratios) are in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). Contributors and coding agents: read that before changing the interface.
+
+### Command palette
+
+Press **Ctrl+Shift+P** (or **Ctrl+K**, or click the search bar at the top) to reach anything by typing: go to any page, switch project, open an agent's conversation, message an agent, create an agent, start a handover, open a project's board, pipeline or conflicts, report a bug, ask the Assistant, run an agent-assisted branch audit, toggle IDE mode or the sidebar. Recently used commands come first.
+
+### Appearance
+
+**Settings → Appearance** (per device): interface scale, density, theme (Iron or Graphite), accent intensity, reduced motion, agent-grid density, board card density, and an icons-only sidebar (also the button beside the logo). Sidebar groups (Projects, Agents) collapse by clicking their heading.
+
 ### Assistant
 
 **Assistant** in the sidebar is one central place for general questions: a regular Claude chat that isn't tied to any project and can see all of Dandori. It has tools for the whole dashboard (every project's progress, every running agent and what it's doing, the needs-attention feed and your plan usage), can read any agent's recent conversation and any project's board, and can read the project folders. It asks before running commands or editing anything.
@@ -189,10 +201,14 @@ Each project has its own page: a header with its completion ring, repo folder an
 ### Statuses
 | Status | Colour | Meaning |
 |---|---|---|
-| **Working** | orange, with a sweeping top bar and pulsing dot | The agent is running a turn |
-| **Waiting** | blue, pulsing | It needs your answer: a question or plan-approval prompt is open, or it stopped on a message ending in "?" |
-| **Idle** | green | Finished its turn and is waiting for a new prompt |
-| **Asleep** | purple, dimmed, **sorted to the bottom** | Idle for more than 24 hours |
+| **Working** | restrained amber, blinking indicator | The agent is running a turn |
+| **Awaiting input** | gold, labelled | It needs your answer: a question or plan-approval prompt is open, or it stopped on a message ending in "?" |
+| **Awaiting approval** | gold, labelled | A permission prompt is waiting for you |
+| **Idle** | muted grey | Finished its turn and is waiting for a new prompt |
+| **Asleep** | muted grey, dimmed | Idle for more than 24 hours |
+| **Stopped** | dark grey | A Dandori agent whose process has ended (message it to resume) |
+
+Every state is written out as a label, never shown by colour alone. On the Agents page and in the sidebar, agents that need you are listed first, then working ones, then the rest.
 
 Agents are otherwise listed in a **stable order** (oldest session first) so cards don't jump around. The looping animations follow one shared clock, so they keep running smoothly while the page refreshes its timers.
 
@@ -368,7 +384,7 @@ Dandori only *reads* your repos. The one exception is creating a new worktree wh
 ## The pipeline visualizer
 
 ### Work pipeline
-- **Five stations**, from To do to Validated, joined by pipes. While agents in the project are working, the pipes animate with flowing orange dashes.
+- **Five stations**, from To do to Validated, joined by pipes. While agents in the project are working, the pipes are drawn in the working colour.
 - Each station shows:
   - its task count and hours of work
   - **⏱ average time tasks spend there**
@@ -383,7 +399,7 @@ One row per branch, with a light at each step on the way to merging:
 
 **Agent → Changes saved → Commits → Tests → Merges cleanly → Up to date → Ready**
 
-- Lights are green (OK), amber (warning: unsaved changes, far behind base), red (failed tests, conflicts), pulsing orange (running) or grey (not applicable).
+- Lights are sage (OK), gold (warning: unsaved changes, far behind base), red (failed tests, conflicts), blinking amber (running) or hollow grey (not applicable).
 - **Ready to merge** lights up only when the branch has commits, no unsaved changes, no conflicts with the base, and passing tests. Otherwise the last light names the first thing blocking it (e.g. "tests not run").
 - Hovering a light shows details, such as the conflicting files or the uncommitted file list. Each row has its own **▶ tests** button.
 

@@ -1,0 +1,734 @@
+# Dandori design system
+
+This document describes the interface system of Dandori: the tokens, components and rules that every screen is built from. It is the reference for anyone, human or agent, who adds or changes interface code.
+
+- Tokens live in [`public/tokens.css`](public/tokens.css). It is the single source of truth for colour, type, spacing, radii, motion and appearance preferences.
+- Components live in [`public/style.css`](public/style.css). They use only tokens.
+- Icons come from [`public/icons.js`](public/icons.js) (generated). The mark and 段取り come from [`public/brand.js`](public/brand.js) (generated).
+
+If this document and the CSS disagree, the CSS is what ships. Fix whichever one is wrong in the same change (see [Kaizen](#kaizen-how-this-document-evolves)).
+
+---
+
+## 1. Philosophy
+
+Dandori is a control room for many Claude Code agents. People keep it open for hours, glance at it between other work, and need to spot the one agent that needs them. The interface should read like precision equipment: industrial instrumentation, professional camera bodies, high-end audio gear, a control room, an engineering workstation. Dark materials, exact alignment, quiet labels, one restrained accent.
+
+The principles below are applied in the structure of the interface, not as decoration. There is no Japanese imagery in the UI.
+
+| Principle | What it means here |
+|---|---|
+| **Kanso** 簡素, simplicity | Each screen does one job. Remove a control before adding one. No ornament. |
+| **Ma** 間, deliberate space | Space separates groups; it is never filler. Spacing comes from the 4px scale, and dense data stays dense. |
+| **Shibui** 渋い, restraint | Muted materials, one accent, quiet type. Colour is spent only where attention is needed. |
+| **Seiri** 整理, sort | Show what matters now; move the rest behind a tab, a disclosure or the command palette. |
+| **Seiton** 整頓, set in order | Everything has a fixed place: the sidebar index, the top bar, the page head, the same panel layouts everywhere. Lists keep a stable order so items do not jump. |
+| **Seisō** 清掃, clean | No stale states, no dead controls, no leftover debug UI. Empty states say what to do next. |
+| **Seiketsu** 清潔, standardise | One token set, one component set, one icon set. New screens reuse existing classes. |
+| **Shitsuke** 躾, discipline | The rules in this document are followed in every change, and the document is kept current. |
+| **Kaizen** 改善, continuous improvement | Small, frequent improvements. Each one leaves the system a little more consistent. |
+| **Monozukuri** ものづくり, craftsmanship | Pixel alignment, tabular numerals, correct truncation, honest states, keyboard access. Details are the product. |
+
+Two further rules come from the product itself:
+
+- **Never invent telemetry.** If a value is unknown, show `—` or say "unknown". Do not fake progress, estimates or activity.
+- **Optional features stay out of the way.** IDE mode (the Workspace view) and project Lead agents are switchable. When they are off, nothing of them shows: no nav item, no badge, no empty panel. The IDE badge in the top bar (`.idebadge`) and the Workspace nav item (`#navWorkspace`) are `hidden` unless IDE mode is on.
+
+---
+
+## 2. Colour
+
+### 2.1 Palette
+
+Surfaces are layered by luminance: deeper is darker. Never use shadows or gradients to separate layers; use the next surface step and a 1px border.
+
+| Token | Name | Kanji | Hex | Use |
+|---|---|---|---|---|
+| `--bg-recessed` | Shikkoku | 漆黒 | `#0B0C0B` | Wells: terminals, inputs, code blocks, the current-action line, gauge tracks |
+| `--bg-primary` | Sumi | 墨 | `#101110` | Application background (`html`, `body`, `#view`) |
+| `--bg-secondary` | Kurogane | 黒鉄 | `#161816` | Sidebar, top bar, panels, kanban columns, agent panels, modals |
+| `--bg-surface` | Tetsu | 鉄 | `#202320` | Raised and interactive surfaces: buttons, tags, task cards, toasts |
+| `--bg-hover` | | | `#272B26` | Hover on rows, buttons and nav items |
+| `--bg-selected` | | | `#242823` | Selected nav item, `.btn.on`, palette selection |
+| `--border-subtle` | | | `#242824` | Dividers inside and between panels |
+| `--border-default` | Hagane | 鋼 | `#30342F` | Control borders, modal edge, table header rule |
+| `--border-strong` | | | `#464C45` | Hover borders, switch outline |
+| `--text-primary` | Kinari | 生成り | `#E2E0D8` | Primary text, values, headings |
+| `--text-secondary` | Nezumi | 鼠 | `#8A9088` | Secondary text, descriptions, inactive nav |
+| `--text-tertiary` | | | `#7E857D` | Section labels, metadata, timestamps, ids. Raised from the directive's `#70776F` to meet AA; on raised surfaces (`--bg-surface`) use `--text-secondary` instead |
+| `--text-disabled` | | | `#555B54` | Disabled text only |
+| `--accent-primary` | Shu | 朱 | `#BD503B` | Primary button fill, active nav bar, active tab rule, focus border, the mark |
+| `--accent-hover` | | | `#D1654F` | Hover of accent fills; focus outline |
+| `--accent-pressed` | | | `#A74330` | Pressed accent fill |
+| `--accent-text` | | | `#E8826D` | Vermilion used as small text on dark (meets AA) |
+| `--on-accent` | | | `#FFF6F1` | Text on accent fills |
+
+**Vermilion budget.** Shu should cover roughly 5% of visible UI: one primary button per view, the active nav bar, the active tab underline, focus, the mark, and the `.pill` counter for items needing the user. If a screen looks red, something is wrong. Use `--accent-text`, not `--accent-primary`, for vermilion text.
+
+**Project identification colours.** Each project has a user-chosen colour. It is passed as the custom property `--c` (or `--pc` on `.tile`) and used for the `.sq` square, the thin `.pbar` progress line, the top rule of an `.apanel`, and similar small marks. Keep these colours exactly as chosen; they are identity, not decoration. Never use them for large fills.
+
+### 2.2 Semantic status colours
+
+All status colours are muted. Bright colour is reserved for things that need attention.
+
+| Token | Hex | Meaning |
+|---|---|---|
+| `--status-success` | `#72967C` | Completed, passing, connected (sage) |
+| `--status-working` | `#B89A5A` | Executing, in progress (restrained amber) |
+| `--status-attention` | `#D1A24A` | Awaiting the user: approval or input (amber-gold, the brightest status) |
+| `--status-blocked` | `#B87950` | Blocked, waiting on a dependency (muted copper) |
+| `--status-info` | `#748D9F` | Reviewing, informational, links (desaturated blue) |
+| `--status-verified` | `#6E9291` | Tested, independently verified |
+| `--status-error` | `#C45555` | Failed (muted red) |
+| `--status-idle` | `#626962` | Idle, unknown (muted grey) |
+
+### 2.3 Agent states
+
+Every state is shown with a **text label** as well as colour (`.state`/`.badge`, a `.flagrow`, or a tooltip on a dot). Colour alone is never the only signal.
+
+| State | Token | Label | Notes |
+|---|---|---|---|
+| Idle | `--status-idle` | Idle | Finished its turn, waiting for a prompt |
+| Working | `--status-working` | Working | Running a turn. `.led` blinks with a stepped animation (off under reduced motion) |
+| Awaiting approval | `--status-attention` | Needs approval | A permission request is open. Show a `.flagrow.perm` and a `.permcard` |
+| Awaiting input | `--status-attention` | Waiting for you | A question or plan approval is open |
+| Blocked | `--status-blocked` | Blocked | Waiting on a dependency or another agent |
+| Reviewing | `--status-info` | Reviewing | Under review |
+| Completed | `--status-success` | Done | |
+| Failed | `--status-error` | Failed | Always with the error text nearby |
+| Asleep | `--status-idle` | Asleep | Idle for more than 24 hours; panel dimmed (`.apanel.asleep`), sorted last |
+| Stopped | `--text-tertiary` | Stopped | Not running; can be resumed |
+| Disconnected | `--status-idle` | Disconnected | Lost contact. Always label it; do not show stale data as live |
+| Unknown | `--status-idle` | Unknown / `—` | No data. Never guess |
+
+### 2.4 Board stages
+
+Kanban stages map onto the status scale. Use the stage tokens, not the status tokens, for anything that represents a stage, so the mapping can change in one place.
+
+| Stage | Token | Resolves to |
+|---|---|---|
+| To do | `--stage-todo` | `--status-idle` |
+| In progress | `--stage-in_progress` | `--status-working` |
+| Implemented | `--stage-implemented` | `--status-info` |
+| Tested | `--stage-tested` | `--status-verified` |
+| Validated | `--stage-validated` | `--status-success` |
+
+Task cards carry two flags that override nothing but add a 2px left rule and a text flag line: `.task.blocked` (`--status-blocked`) and `.task.needsyou` (`--status-attention`).
+
+### 2.5 Legacy aliases
+
+`tokens.css` keeps short aliases for older rules: `--bg`, `--panel`, `--panel-2`, `--panel-3`, `--line`, `--line-2`, `--text`, `--muted`, `--faint`, `--accent`, `--busy`, `--idle`, `--warn`, `--err`, `--info`, `--s-<stage>`, `--mono`, `--radius`. **New code uses the full names.** Note that the alias `--idle` resolves to `--status-success` (green), not to `--status-idle`; this is a trap, which is another reason to avoid the aliases.
+
+---
+
+## 3. Typography
+
+| Token | Value |
+|---|---|
+| `--font-sans` | `"IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif` |
+| `--font-mono` | `"IBM Plex Mono", "Cascadia Code", Consolas, ui-monospace, monospace` |
+| `--font-jp` | `"Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif` |
+| `--lh` | `1.5` |
+
+IBM Plex Sans (400, 500, 600) and IBM Plex Mono (400, 500) are bundled from `@fontsource` and imported at the top of `tokens.css`, so the app looks the same offline.
+
+- **Sans** for all UI text.
+- **Mono** for code, terminal output, timestamps, ids, paths, metrics, counts and keyboard keys. Numbers that change or line up use tabular numerals: `.num`, or `font-variant-numeric: tabular-nums`.
+- **Japanese** appears only as 段取り in branding, and it is drawn as vector paths from `brand.js`. No Japanese font is shipped or loaded at runtime. `--font-jp` exists only as a fallback.
+
+### Scale
+
+| Role | Token | Size | Weight | Where |
+|---|---|---|---|---|
+| Page heading | `--fs-page` | 22px (19px on phone) | 500 | `.head h1` |
+| Section heading | `--fs-section` | 16px | 500 | Modal `h3`, chat title |
+| Panel title | `--fs-panel` | 14px | 500 | `.apanel .an`, `.prow .nm`, `.empty b` |
+| Body | `--fs-body` | 13px (12.5 compact) | 400 | Default text, buttons, inputs, tables |
+| Navigation | `--fs-nav` | 13px (12.5 compact) | 400 | Sidebar items |
+| Metadata | `--fs-meta` | 11.5px | 400 | Subtitles, timestamps, hints, small buttons |
+| Section label | `--fs-label` | 10.5px | 500, uppercase, `letter-spacing: .1em` | `h2`, `.navsec`, `table.t th`, `.kpi .l`, `.state` |
+| Terminal | `--fs-term` | 12.5px | 400 mono | Code blocks, terminal |
+| Metric | `--fs-metric` | 24px | 400 mono, tabular | `.kpi .v` |
+
+Rules:
+
+- **Sentence case** everywhere ("New agent", not "New Agent"). Uppercase only for section labels and status labels, which the CSS applies; write the source text in sentence case.
+- Headings stay small. A page has one `h1` at `--fs-page`. Section headings inside a page are `h2` section labels, not big type.
+- A few one-off sizes exist in `style.css` (9.5px micro labels in `.amet`, `.strip .sl`, `.je .jw`; 14px reading text in `.ma` and composers; 18–22px readouts in `.prow .pv`, `.station .sh b`). Do not add more; use a token, or add a token and document it here.
+
+---
+
+## 4. Spacing
+
+The unit is **4px** (`--space-unit`).
+
+| Token | Value |
+|---|---|
+| `--s1` | 4px |
+| `--s2` | 8px |
+| `--s3` | 12px |
+| `--s4` | 16px |
+| `--s5` | 20px |
+| `--s6` | 24px |
+| `--s8` | 32px |
+
+| Size token | Value | Use |
+|---|---|---|
+| `--control-h` | 30px (26 compact) | Buttons, inputs, selects |
+| `--control-h-sm` | 24px (22 compact) | `.btn.sm`, controls in strips and drawers |
+| `--sidebar-w` | 236px | Sidebar |
+| `--sidebar-w-collapsed` | 52px | Collapsed sidebar |
+| `--titlebar-h` | 0px | Set by the desktop app if it draws its own title bar |
+
+Odd values such as 5px, 6px and 7px appear in tight components (row padding, gaps between small chips). They are allowed only inside dense components to align text optically; layout spacing uses the tokens.
+
+High information density is the goal. Prefer tighter rows and more visible data over generous padding. Use the 1px-gap grid pattern (`.mongrid`, `.tiles`: `gap: 1px` on a `--border-subtle` background) to divide dense panels without double borders.
+
+---
+
+## 5. Geometry
+
+| Element | Radius | Token |
+|---|---|---|
+| Primary panels (`.panel`, `.apanel`, `.kpis`, `.kcol`, `.xpanel`, `.plist`, `.attn`) | 0 | `--radius-none` |
+| Nav selection | 0 (2px accent bar on the left) | `--radius-none` |
+| Progress bars and gauges | 0 | `--radius-none` |
+| Status labels, tags, pills, kbd, switches | 2px | `--radius-small` |
+| Small squares and LEDs (`.sq`, `.led`) | 1px | literal |
+| Buttons, inputs, cards (`.task`), menus, composers | 4px | `--radius-medium` |
+| Modals and the command palette | 6px | `--radius-large` |
+
+- **Borders are 1px.** 2px is used only as an indicator: the nav selection bar, the active tab underline, kanban column top rule, task flag rule, agent panel top rule, `.note`/`.permcard` left rule.
+- **Shadows** only for floating layers that sit over content: `#modal .box`, `#palette .pbox`, the phone nav drawer. Nothing else casts a shadow.
+- No circles for status. Dots and LEDs are small squares with a 1px radius.
+
+---
+
+## 6. Iconography
+
+- **Lucide only** (ISC licence), outlined, `stroke-width="1.75"`, colour inherited from text (`currentColor`).
+- Sizes: **16px** in navigation, **14–16px** in actions and buttons, 12px inline with metadata.
+- Every icon-only control has a `title` (tooltip) and, where it is a button without text, an `aria-label`. Icons rendered by `ic()` are `aria-hidden="true"`.
+- **No emoji** and no Unicode pictographs as icons (✉, ⏻, ✓, ✕, ＋, ✦ and similar). Use the Lucide equivalent: `mail`, `power`, `check`, `x`, `plus`.
+
+### Using an icon
+
+```js
+ic('bot')              // 16px
+ic('play', 14)         // 14px action
+ic('chevron-down', 12, 'chev')  // extra class
+```
+
+`ic(name, size = 16, cls = '')` returns an inline `<svg class="ic ...">`. An unknown name returns an empty string, so check the list if an icon does not appear.
+
+### Adding an icon
+
+1. Find the name on [lucide.dev](https://lucide.dev).
+2. Add it to the `NAMES` array in `scripts/build-icons.js`.
+3. Run `node scripts/build-icons.js`. This rewrites `public/icons.js` from `node_modules/lucide-static`. It prints `missing icon <name>` if the name is wrong.
+4. Never edit `public/icons.js` by hand, and never paste raw SVG into components.
+
+---
+
+## 7. Branding
+
+| Item | Rule |
+|---|---|
+| Formal name | **Dandori** (in prose, the window title, the installer) |
+| Wordmark | lowercase **dandori**, IBM Plex Sans 500, 15px, `letter-spacing: .02em` (`.brand .wm`) |
+| Mark | Geometric kanban mark in vermilion, `BRAND.mark(size, color)` |
+| Kanji | 段取り, `BRAND.kanji(height, color)`, only on About, splash and branding surfaces |
+| Licence | AGPL-3.0-only |
+
+### The mark
+
+Three kanban columns of square cards on a 24×24 grid, stepping down from left to right: three cards, then two, then one. It reads as work flowing towards done. Each card is 5.5×5.5 with 1.75 gaps, starting at 2,2:
+
+```
+column x = 2      cards at y = 2, 9.25, 16.5
+column x = 9.25   cards at y = 2, 9.25
+column x = 16.5   card  at y = 2
+```
+
+- Fill is `var(--accent-primary)` by default. On light or unusual backgrounds pass another token, never a raw hex.
+- Sizes used: 18px in the sidebar brand, 16px collapsed. Do not stretch, rotate, outline, add effects, or round the squares.
+- Keep clear space of at least one card width (5.5 units) around the mark.
+
+### 段取り
+
+The three glyphs are extracted from Noto Sans JP 500 (SIL OFL 1.1) by `scripts/build-brand.js` and written as one SVG path. It has `role="img"` and `aria-label="段取り"`. Use it only on the About section of Settings, a splash screen, or branding assets. Do not use Japanese text anywhere else in the UI.
+
+### Regenerating brand assets
+
+| Command | Output |
+|---|---|
+| `node scripts/build-brand.js` | `public/brand.js` and `scripts/mark.svg` |
+| `npx electron scripts/make-icon.js` | `electron/icon.png` (512px tile: `#161816` rounded square, `#30342F` edge, vermilion mark) and `electron/tray.png` (64px bare mark) |
+| `npx electron scripts/make-pwa-icons.js` | `public/icons/icon-192.png`, `icon-512.png`, `apple-touch-icon.png` from `electron/icon.png` |
+
+`npm run icons` runs the last two in order. The icon scripts contain raw hex values because they render outside the app, where CSS variables are not available; those values must match the tokens (`--bg-secondary`, `--border-default`, `--accent-primary`). Change both together. Never edit `public/brand.js` by hand.
+
+---
+
+## 8. Motion
+
+| Token | Duration | Use |
+|---|---|---|
+| `--dur-hover` | 80ms | Hover colour and border changes |
+| `--dur-press` | 70ms | Button press (`translateY(.5px)`) |
+| `--dur-menu` | 120ms | Dropdowns, modal and palette fade, toast |
+| `--dur-panel` | 150ms | Sidebar collapse, switch thumb, disclosure chevrons |
+| `--dur-page` | 120ms | View change (`pagein`, opacity .4 to 1) |
+| `--dur-card` | 150ms | Kanban card movement |
+| `--ease` | `cubic-bezier(.2, 0, 0, 1)` | All transitions |
+
+- Motion is functional: it confirms an action or shows a change of state. No bounce, elastic, overshoot, glow or decorative loops.
+- Blinking status indicators (`blink`, working LEDs) use `steps(2, jump-none)`, an on/off step, not a smooth pulse.
+- Animate only `opacity`, `transform`, colours and borders. Do not animate layout properties on large areas.
+- Never animate while the user is typing, selecting or dragging. The app avoids re-rendering in those cases; keep it that way.
+
+### Reduced motion
+
+All duration tokens become `0ms` when either:
+
+- the system requests it (`@media (prefers-reduced-motion: reduce)`), or
+- the user picks it in Settings, which adds `html.reduce-motion`.
+
+Any new animation must use the duration tokens so it follows this. Keyframe animations that loop (for example `blink`) must also be disabled under both conditions; if you add one, add it to the reduced-motion rules.
+
+---
+
+## 9. Accessibility
+
+Requirements for every screen:
+
+1. **Contrast.** Body and small text meet WCAG AA, 4.5:1. Large text (18.66px bold or 24px regular and up) and essential non-text graphics (status marks, focus indicators, control boundaries) meet 3:1.
+2. **Never colour alone.** Every status has a text label, an icon, or both. Tooltips alone are not enough for critical states (approval, failed, disconnected).
+3. **Keyboard.** Every action is reachable by keyboard. Focus is visible: `:focus-visible` draws a 1px `--accent-hover` outline. Do not remove it. Custom controls built with `all: unset` must still be `<button>` or `<a>` elements.
+4. **Labels.** Icon-only buttons have `title` and `aria-label`. Inputs have a visible `<label>`. The toast is `role="status" aria-live="polite"`.
+5. **Reduced motion** as in §8.
+6. **Text size.** Do not go below 10.5px for anything that must be read. 9.5px is for short uppercase micro labels only.
+7. **Honest states.** Unknown is shown as unknown; loading is shown as loading; disconnected is labelled.
+
+### Contrast table
+
+Computed with the WCAG 2.x relative luminance formula from the hex values in `tokens.css` (default theme). **Bold** marks ratios below 4.5:1.
+
+| Foreground | on recessed `#0B0C0B` | on primary `#101110` | on secondary `#161816` | on surface `#202320` | on hover `#272B26` |
+|---|---|---|---|---|---|
+| `--text-primary` `#E2E0D8` | 14.83 | 14.32 | 13.51 | 12.01 | 10.88 |
+| `--text-secondary` `#8A9088` | 6.00 | 5.79 | 5.46 | 4.86 | **4.40** |
+| `--text-tertiary` `#7E857D` | 5.17 | 4.99 | 4.71 | **4.19** | **3.79** |
+| `--text-disabled` `#555B54` | 2.81 | 2.71 | 2.56 | 2.28 | 2.06 |
+| `--accent-text` `#E8826D` | 7.32 | 7.07 | 6.67 | 5.93 | 5.37 |
+| `--accent-primary` `#BD503B` | **4.08** | **3.94** | **3.72** | **3.31** | **3.00** |
+| `--status-success` `#72967C` | 5.94 | 5.74 | 5.41 | 4.82 | **4.36** |
+| `--status-working` `#B89A5A` | 7.29 | 7.04 | 6.64 | 5.90 | 5.35 |
+| `--status-attention` `#D1A24A` | 8.38 | 8.09 | 7.63 | 6.79 | 6.15 |
+| `--status-blocked` `#B87950` | 5.50 | 5.31 | 5.01 | **4.45** | **4.03** |
+| `--status-info` `#748D9F` | 5.65 | 5.45 | 5.15 | 4.58 | **4.15** |
+| `--status-verified` `#6E9291` | 5.77 | 5.57 | 5.26 | 4.67 | **4.24** |
+| `--status-error` `#C45555` (fills, large text) | **4.46** | **4.31** | **4.06** | **3.61** | **3.27** |
+| `--status-error-text` `#D46A66` | 5.65 | 5.45 | 5.15 | 4.58 | **4.15** |
+| `--status-blocked-text` `#C4845B` | 6.34 | 6.13 | 5.78 | 5.14 | 4.66 |
+| `--status-idle` `#626962` | **3.47** | **3.35** | **3.16** | **2.81** | **2.55** |
+
+| Text on fill | Ratio |
+|---|---|
+| `--on-accent` on `--accent-primary` | 4.50 (passes, with no margin) |
+| `--on-accent` on `--accent-hover` | **3.47** (no longer used for filled controls) |
+| `--on-accent` on `--accent-fill-hover` `#B04834` | 5.15 |
+| `--on-accent` on `--accent-pressed` | 5.65 |
+| `--on-accent` on `accent-low` `#9E4A39` / hover `#B0563F` | 5.64 / 4.64 |
+| `--bg-recessed` on `--status-attention` (`.necktag`) | 8.38 |
+
+Graphite theme surfaces give near-identical ratios (text-secondary 5.77 on primary, 5.44 on secondary; text-tertiary 4.10 and 3.86).
+
+Non-text: `--border-default` is 1.49:1 against `--bg-primary` and `--border-strong` is 2.14:1. Input and button boundaries rely on the fill step as well as the border, but neither reaches 3:1.
+
+### Contrast decisions (December 2026)
+
+| Issue found | Resolution |
+|---|---|
+| `--text-tertiary` failed AA on every surface (3.12–4.25) | Raised to `#7E857D`. It passes on recessed, primary and secondary. On raised surfaces (`--bg-surface`, e.g. task cards) components use `--text-secondary`. Hovered rows switch to primary text. |
+| `--status-error` as small text (3.27–4.46) | Added `--status-error-text` `#D46A66` for text (`.sev.critical`, `.riskflag`, `.btn.danger`, `.live.down`, error output). `--status-error` stays for fills, bars and large metric values. |
+| `--status-blocked` on surface (4.45) | Added `--status-blocked-text` `#C4845B` for the blocked flag on task cards. |
+| Label on hovered filled buttons (3.47) | Filled controls (`.btn.pri`, `.launch`) darken on hover to `--accent-fill-hover` `#B04834` (5.15). `--accent-hover` remains for borders and graphics. |
+| `--accent-primary` as text | Not used for text; `--accent-text` is (7.07). |
+| `--status-idle` | Graphic only, always paired with a text label. |
+| Borders below 3:1 | Accepted: controls are also distinguished by fill and focus ring; revisit if a control relies on its border alone. |
+
+When a pair changes, recompute it and update both tables in the same change.
+
+---
+
+## 10. Appearance preferences
+
+Settings → Appearance stores choices in `localStorage.db_appearance`. An inline script in `index.html` applies them as classes on `<html>` **before first paint**, so there is no flash of the wrong layout. Each class only overrides tokens (or one layout variable); components need no special cases.
+
+| Class | Effect |
+|---|---|
+| `nav-collapsed` | Sidebar shows icons only (`--sidebar-w-collapsed`); labels, counts, gauges hidden |
+| `density-compact` | `--control-h` 26px, `--control-h-sm` 22px, `--fs-body` and `--fs-nav` 12.5px |
+| `reduce-motion` | All `--dur-*` become 0ms |
+| `accent-low` | Dimmer vermilion: `#9E4A39`, hover `#B0563F`, text `#D27A66` |
+| `theme-graphite` | Neutral grey surfaces and borders in place of the green-black iron |
+| `grid-dense` / `grid-wide` | Agent grid minimum panel width 250px / 420px (default 320px via `--panel-min`) |
+| `app-chrome` | Set automatically in Electron; reserves room in the top bar for window controls |
+
+Interface scale (`a.scale`) is applied as `zoom` on `<html>`.
+
+To add a preference: add a key to the `db_appearance` object, apply it in the `index.html` boot script as a class, implement it in `tokens.css` as token overrides, add the control in Settings, and add a row to this table.
+
+---
+
+## 11. Layout
+
+### Shell
+
+```
+┌──────────────────────────── #topbar (36px, --bg-secondary) ─────────────────────────┐
+│ .crumbs                         .cmdk (command palette)                  .idebadge │
+├──────────────┬──────────────────────────────────────────────────────────────────────┤
+│ #nav         │ #view  (--bg-primary, padding 20px 24px 32px)                        │
+│ .brand       │   .head  h1 + .sub + actions                                         │
+│ nav#mainNav  │   content                                                            │
+│ .navsec      │                                                                      │
+│ nav.projnav  │                                                                      │
+│ nav.agentnav │                                                                      │
+│ .navfoot     │                                                                      │
+└──────────────┴──────────────────────────────────────────────────────────────────────┘
+```
+
+- `body` is a two-column grid: sidebar (`auto`) and view (`minmax(0, 1fr)`); rows are the top bar and the view.
+- **Top bar** (`#topbar`): breadcrumbs, the command palette trigger, and the IDE badge when IDE mode is on. In the desktop app it doubles as the draggable title bar; interactive children set `-webkit-app-region: no-drag`.
+- **Sidebar** (`#nav`) is an index, not a menu: main views, then Projects (`.projnav`: identity square, name, count, thin progress line), then Agents (`.agentnav`: LED, name, last activity or a `.pill` when it needs the user). The footer holds usage gauges, the New agent button (`.launch`, the one vermilion fill in the sidebar), connection status (`.live`) and settings.
+- Selected nav item: `--bg-selected` plus a 2px vermilion bar on the left. No pill backgrounds.
+- **View** scrolls independently. Each page starts with `.head` (one `h1`, a mono `.sub`, actions on the right).
+- Overlays: `#modal` (dialogs), `#drawer` (right side panel, 560px), `#palette` (command palette), `#toast`.
+
+### Phone (max-width 760px)
+
+- `#topbar` is hidden; `#mbar` (48px plus safe area) takes its place with a menu button, the wordmark, the attention pill and an Assistant button.
+- The sidebar becomes an off-canvas drawer (`body.navopen`) with a dimmed backdrop (`#navback`). Nav rows and `.launch` grow to 40px touch targets.
+- Modals become full screen; `.form .two`, `.split`, `.ov2` collapse to one column; `.kpis` becomes two columns; `.amet` two columns.
+- The kanban scrolls horizontally with snap, one column (84vw) at a time.
+- Inputs are 16px so iOS does not zoom.
+- Respect `env(safe-area-inset-*)` on every fixed element.
+
+---
+
+## 12. Component catalogue
+
+All examples use real classes from `style.css`. Pass dynamic colours through the `--c` custom property set to a token (`style="--c:var(--status-working)"`), never a hex value.
+
+### Page head and section labels
+
+```html
+<div class="head">
+  <div><h1>Agents</h1><div class="sub">3 working · 1 waiting · 4 idle</div></div>
+  <div class="grow"></div>
+  <button class="btn pri">${ic('plus', 14)}New agent</button>
+</div>
+<h2>Recent activity <span class="cnt">12</span><span class="act"><button class="btn sm ghost">View all</button></span></h2>
+```
+
+### Buttons
+
+| Class | Use |
+|---|---|
+| `.btn` | Default action on `--bg-surface` |
+| `.btn.pri` | The primary action of a view or dialog. At most one per view |
+| `.btn.ghost` | Low-emphasis actions, toolbars, filters |
+| `.btn.sm` | 24px height, metadata size |
+| `.btn.danger` | Destructive (red text; confirm before acting) |
+| `.btn.warnb` | Action that needs attention (attention colour) |
+| `.btn.on` | Toggled on |
+| `[disabled]` / `.btn.disabled` | 40% opacity, no pointer events |
+| `.iconbtn` (`.gear`, `.mini`) | 24px icon-only button. Needs `title` and `aria-label`. `.iconbtn.danger` turns red on hover |
+| `.seg` | Segmented control: a row of `.btn` inside one border; `.btn.on` marks the choice |
+
+```html
+<button class="btn pri">Launch</button>
+<button class="btn">Cancel</button>
+<button class="btn sm ghost">${ic('refresh-cw', 14)}Refresh</button>
+<button class="btn sm danger">${ic('trash-2', 14)}Delete</button>
+<button class="iconbtn" title="Shut down" aria-label="Shut down">${ic('power', 14)}</button>
+<div class="seg"><button class="btn sm on">Board</button><button class="btn sm">List</button></div>
+```
+
+### Fields
+
+Inputs, selects and textareas are styled globally: recessed fill, 1px border, 4px radius, accent border on focus.
+
+```html
+<form class="form">
+  <label>Name<input></label>
+  <div class="two"><label>Project<select>…</select></label><label>Model<select>…</select></label></div>
+  <label>Brief<textarea></textarea><span class="hint">Shown to the agent as its first message.</span></label>
+  <label class="chk"><input type="checkbox"> Use a separate worktree</label>
+  <div class="acts"><button type="button" class="btn left">Cancel</button><button class="btn pri">Start</button></div>
+</form>
+```
+
+Switch (a styled checkbox; the `<i>` draws track and thumb):
+
+```html
+<label class="switch" title="Desktop notifications"><input type="checkbox" checked><i></i></label>
+```
+
+Settings rows:
+
+```html
+<div class="panel"><div class="srow"><div class="lbl"><b>Desktop notifications</b><div>Windows notifications for agents that need you.</div></div>
+  <label class="switch"><input type="checkbox"><i></i></label></div></div>
+```
+
+### Surfaces
+
+```html
+<div class="panel">…</div>                       <!-- flat, 0 radius, --bg-secondary -->
+<div class="grid">…panels…</div>                  <!-- auto-fill, min 340px; .grid.sm min 240px -->
+<div class="note">Optional context or a tip.</div> <!-- info rule on the left -->
+<div class="empty"><b>No agents running</b>Start one with New agent, or open a session in the Claude app.</div>
+```
+
+Empty states name what is missing and the next step. `.empty.small` for inside panels.
+
+### Labels: tags, states, pills
+
+```html
+<span class="tag">frontend</span>
+<span class="tag c" style="--c:var(--stage-implemented)">Implemented</span>
+<span class="state" style="--c:var(--status-working)">Working</span>
+<span class="badge" style="--c:var(--status-attention)">Needs approval</span>
+<span class="id">T142</span>
+<b class="pill">3</b>             <!-- vermilion: items needing the user -->
+<b class="pill busy">5</b>        <!-- working count -->
+<b class="pill warn">1</b>        <!-- setup warning -->
+```
+
+`.state` and `.badge` are the same component: uppercase mono label, 2px radius, tinted border and fill from `--c`. Use them for status, not for decoration. Do not add a badge where plain text works.
+
+### Metric strip
+
+Instrument readouts: label, value, context. Values are mono with tabular numerals.
+
+```html
+<div class="kpis">
+  <div class="kpi"><div class="l">Working</div><div class="v work">3</div><div class="s">1 waiting · 4 idle</div></div>
+  <div class="kpi"><div class="l">Open bugs</div><div class="v alert">2</div><div class="s">5 debt items</div></div>
+  <div class="kpi"><div class="l">Merge conflicts</div><div class="v">—</div><div class="s">git unavailable</div></div>
+</div>
+```
+
+Value modifiers: `.v.work`, `.v.attn`, `.v.alert`. Colour a value only when it needs attention; zero is plain.
+
+### Usage gauges
+
+```html
+<div class="gauge warning">
+  <span>Session</span><span class="gt"><i style="width:72%"></i></span><span class="gv">72%</span>
+  <span class="gr">resets in 1 h 40 m</span>
+</div>
+```
+
+States: default (success fill), `.warning` (attention), `.critical` (error fill and value). Inside Settings use the `.ubig` wrapper for the large variant. If usage is unknown, show `.uerr` text, not an empty bar.
+
+### Tabs
+
+```html
+<div class="tabs"><a class="on" href="#/p/x">Board <b>24</b></a><a href="#/p/x/git">Git</a><a href="#/p/x/history">History</a></div>
+```
+
+### Tables
+
+```html
+<table class="t">
+  <tr><th>Task</th><th>Stage</th><th>Agent</th></tr>
+  <tr class="click"><td><span class="id">T12</span> <b>Retry failed hooks</b></td>
+    <td><span class="tag c" style="--c:var(--stage-in_progress)">In progress</span></td><td>agent-3</td></tr>
+</table>
+```
+
+Severity text: `.sev.critical`, `.sev.high`, `.sev.medium`, `.sev.low`.
+
+### Agent monitoring panel
+
+Each agent in the monitoring grid. Panels sit in `.mongrid` (1px dividers). The 2px top rule carries the project colour via `--c`.
+
+```html
+<div class="mongrid">
+  <div class="apanel" style="--c:var(--project-color)">
+    <div class="ah"><span class="ix">01</span><span class="led"></span>
+      <span class="state" style="--c:var(--status-working)">Working</span></div>
+    <a class="an" href="#/chat/abc">api-refactor</a>
+    <div class="ap">~/src/shop · opus</div>
+    <div class="obj"><b>TASK</b>Split the order service into read and write paths</div>
+    <div class="now"><span class="tool">Edit</span><span class="det">lib/orders/write.js</span><span class="ago">12s</span></div>
+    <div class="amet">
+      <div><span>Context</span><b>41%</b><div class="cbar med"><i style="width:41%"></i></div></div>
+      <div><span>Turns</span><b>18</b></div><div><span>Cost</span><b>$1.20</b></div><div><span>Files</span><b>6</b></div>
+    </div>
+    <a class="flagrow perm" href="#/chat/abc"><b>Approval</b><span>Bash: npm test</span>${ic('chevron-right', 14)}</a>
+    <div class="afoot"><span>started 14:02</span><span class="acts"><button class="iconbtn" title="Message" aria-label="Message">${ic('mail', 14)}</button></span></div>
+  </div>
+</div>
+```
+
+`--project-color` above stands for the project's identity colour passed in at render time. Modifiers: `.apanel.idle`, `.apanel.asleep` (dimmed), `.apanel.attn` (faint attention tint). `.now` is the current-action line: tool in `--c`, detail truncated, age in tertiary. Context bars: `.cbar` default, `.med`, `.high`. Health chips: `.hchip`, `.hchip.med`, `.hchip.high`, `.hchip.info`. `.flagrow.perm` for a pending approval, `.flagrow.fresh` for informational flags. If a metric is unknown, print `—`.
+
+### Kanban
+
+```html
+<div class="kanban">
+  <div class="kcol" style="--sc:var(--stage-in_progress)">
+    <div class="kh">In progress<span class="n">3 · 6 h</span></div>
+    <div class="kcards">
+      <div class="task">
+        <div class="t">Retry failed hooks</div>
+        <div class="meta"><span class="id">T12</span><span class="tag">hooks</span><span class="est">2 h</span></div>
+      </div>
+      <div class="task blocked"><div class="flagline">Blocked by T9</div><div class="t">Ship installer</div></div>
+      <div class="task needsyou"><div class="flagline">Needs you</div><div class="t">Approve schema change</div></div>
+    </div>
+  </div>
+</div>
+```
+
+`.kcol.drop` while dragging over; `.dropmark` shows the insertion line; `.task.dragging` dims the dragged card; `.task.flash` and `.task.aflash` briefly mark a moved or agent-updated card. `.board-compact` hides tags and actions.
+
+### Execution panels (tool calls)
+
+```html
+<div class="xpanel">
+  <div class="xhead">Tools<span class="xs run">running</span></div>
+  <div class="tline run"><div class="th"><i></i><b>Bash</b><span>npm test</span><em>4s</em><em class="st">…</em></div></div>
+  <div class="tline ok"><div class="th"><i></i><b>Read</b><span>lib/store.js</span><em>0.1s</em><em class="st">ok</em></div>
+    <div class="xbody"><div class="tl3">Output</div><pre>…</pre></div></div>
+  <div class="tline err"><div class="th"><i></i><b>Edit</b><span>server.js</span><em>0.2s</em><em class="st">failed</em></div></div>
+</div>
+```
+
+### Conversation: journal entries, composer, control strip, permission card
+
+```html
+<div class="strip">
+  <span class="sl">Model</span><select>…</select><span class="sep"></span>
+  <span class="sl">Permissions</span><select class="danger-mode">…</select>
+  <span class="riskflag">${ic('shield-alert', 12)}Bypass on</span>
+</div>
+
+<div class="clog">
+  <div class="je user"><div class="jm"><span class="jw">YOU</span><span class="jt">14:02</span></div><div class="jb">Run the tests.</div></div>
+  <div class="je"><div class="jm"><span class="jw">AGENT</span><span class="jt">14:02</span></div><div class="jb ma"><p>Running them now.</p></div></div>
+</div>
+
+<div class="permcard">
+  <div class="ph"><b>Run a command</b><span class="id">Bash</span></div>
+  <div class="pd">npm test</div>
+  <div class="pa"><button class="btn sm pri">Allow</button><button class="btn sm">Deny</button><input class="pmsg" placeholder="Reason (optional)"></div>
+</div>
+
+<div class="cin">
+  <textarea placeholder="Message the agent"></textarea>
+  <div class="cbtns"><span class="lead"><button class="iconbtn" title="Attach image" aria-label="Attach image">${ic('paperclip', 14)}</button></span>
+    <span class="hint">Enter to send</span><button class="btn sm pri">${ic('send', 14)}Send</button></div>
+</div>
+```
+
+`.je.user.pending` marks a message not yet delivered. `.riskflag` is the only red label in the strip; use it for genuinely risky modes (bypassed permissions), with text.
+
+### Command palette
+
+```html
+<div id="palette"><div class="pbox">
+  <input placeholder="Search or run a command">
+  <div class="plist2">
+    <div class="pgrp">Agents</div>
+    <div class="pi on">${ic('bot')}<span class="pl">api-refactor<em>shop</em></span><span class="pk">Open</span></div>
+  </div>
+  <div class="pfoot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span></div>
+</div></div>
+```
+
+Opened from the top bar `.cmdk` or Ctrl+Shift+P. Every new action should also be reachable from the palette.
+
+### Other components in `style.css`
+
+`.tiles`/`.tile` (overview agent mini-panels), `.attn` (Needs attention feed, levels `.lv.high/.med/.low`), `.plist`/`.prow` (project list), `.sbar` and `.legend` (stage distribution), `.prog`, `.dtree`/`.dir` (directives), `.sysrow`, `.stations`/`.station`/`.pipe` (pipeline), `.dprow`/`.dstep` (delivery pipeline), `.heat`, `.tl`, `.lanes` (history), `#drawer`, `#toast` (`.on`, `.err`), `.setup .step`, `.pairbox` (phone pairing QR), `.about`, `.assist`/`.acompose`/`.chip` (Assistant), `.av` (agent avatar chip), `kbd`.
+
+---
+
+## 13. Do and don't
+
+| Do | Don't |
+|---|---|
+| Use tokens: `var(--status-error)` | Write `#c45555`, `red`, `rgb(...)` in a component or in JS |
+| Pass colours as `style="--c:var(--token)"` | Set `style="color:#..."` or `background:hsl(...)` |
+| Colour SVG with `style="fill:var(--x)"` or `currentColor` | Put hex values in SVG markup |
+| Use `ic('name')` for every icon | Use emoji or Unicode symbols as icons |
+| Label every status in text | Rely on a coloured dot alone |
+| Show `—` or "unknown" when there is no data | Show a zero, a spinner, or an estimate you made up |
+| Reuse `.panel`, `.btn`, `.state`, `.tag` | Create a new card style for one screen |
+| Keep one `.btn.pri` per view | Make every action vermilion |
+| Use `h2` section labels inside a page | Add large headings or hero banners |
+| Keep lists in a stable order | Re-sort live lists on every refresh |
+| Put rarely used actions in the palette or a menu | Crowd every panel with buttons |
+| Write sentence case, plain English | Write Title Case, marketing copy or exclamation marks |
+| Hide optional features completely when off | Show disabled IDE or Lead UI to users who did not opt in |
+
+---
+
+## 14. Prohibited patterns
+
+- Glassmorphism, frosted blur, translucency used as decoration
+- Neumorphism, embossed or soft-extruded surfaces
+- Purple-blue gradients, any decorative gradient
+- Neon, cyberpunk, glowing borders, outer glows, coloured shadows
+- Very rounded cards (radius above 6px), gratuitous pill shapes
+- Oversized headings, hero sections, decorative illustrations, decorative charts
+- Unnecessary badges, counters or "new" markers
+- Emoji, including in navigation, buttons, toasts and empty states
+- Excessive card nesting (a card in a card in a card)
+- Random or unassigned colours, including hues generated from ids
+- Extraneous Japanese text; cherry blossoms, torii, waves, brush strokes or any cultural motif
+- Fake paper, metal, wood or noise textures
+- Low-contrast text chosen for looks
+- Wasteful whitespace that pushes data below the fold
+- Social-media styling (avatars, likes, feeds with reactions) or generic AI-SaaS styling (sparkles, gradient "AI" buttons)
+- Animation that slows work down: long transitions, staggered list entrances, bouncing, attention loops on things that do not need attention
+
+---
+
+## 15. How to extend
+
+### Checklist: a new screen or component
+
+1. **Read this document** and look for an existing component that fits. Most new screens are `.head` + `.kpis` + `.panel`/`table.t`/`.grid`.
+2. **Use tokens only.** No raw colours, sizes off the scale, or new font families. If a value is truly missing, add a token to `tokens.css` (with a comment), and add it to the right table here.
+3. **Put new CSS in `style.css`** in the section it belongs to (base, shell, primitives, views, phone), named after what it is, not how it looks. Optional features may keep their CSS in their own file (for example `workspace.css`), still using only tokens.
+4. **Icons** via `ic()`. Add missing ones through `scripts/build-icons.js`.
+5. **States.** Design idle, loading, empty, error, unknown and disconnected. Each has text.
+6. **Status colour** from §2. Attention colour only for things the user must act on.
+7. **Keyboard and labels.** Real buttons and links, visible focus, `title` and `aria-label` on icon-only controls, a palette entry for new actions.
+8. **Motion** with the duration tokens only; check with `html.reduce-motion`.
+9. **Appearance.** Check with `density-compact`, `nav-collapsed`, `theme-graphite`, `accent-low`, and at phone width (760px and below).
+10. **Contrast.** Any new text/background pair meets §9. Add it to the contrast table if it is new.
+11. **Optional features.** If the screen belongs to IDE mode or Lead agents, gate every entry point on the setting and verify that nothing shows when it is off.
+12. **Update this document** in the same change: the token tables, the catalogue entry with an example, and any new rule.
+
+---
+
+## Kaizen: how this document evolves
+
+- This document changes **in the same commit** as the interface change that needs it. A UI change that adds a token, component, state or rule without updating this file is incomplete.
+- Prefer small corrections over rewrites. When you find the CSS and this document disagree, fix the one that is wrong and note why in the commit message.
+- When a one-off value proves useful twice, promote it to a token. When a component is used once and duplicates another, merge it.
+- Known gaps are recorded here until fixed, so they are not forgotten.
+
+### Known gaps (December 2026)
+
+- `public/app.js` and `style.css` still accept the legacy alias tokens (`--busy`, `--warn`, `--err`, `--idle`, `--faint`, `--panel*`, `--line*`) for older rules. New code uses the semantic names. Note `--idle` aliases the *success* colour for historical reasons; for the idle state use `--status-idle`.
+- Scrims use the `--overlay` token. Accepted literals: the phone menu backdrop `rgba(0, 0, 0, .5)`, the drop-target veil `rgba(11, 12, 11, .85)`, modal and palette shadows using `#000`, and the white `.pairbox .qr` background that QR scanners need.
+- Looping animations (`blink`, `flash`, `aflash`) are switched off entirely by `prefers-reduced-motion` and `html.reduce-motion` (see `style.css`).

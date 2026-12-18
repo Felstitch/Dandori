@@ -4,7 +4,9 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const STAGES = ['todo', 'in_progress', 'implemented', 'tested', 'validated'];
 const STAGE_LABEL = { todo: 'To do', in_progress: 'In progress', implemented: 'Implemented', tested: 'Tested', validated: 'Validated' };
-const STATE = { working: ['Working', 'var(--busy)'], waiting: ['Waiting', 'var(--info)'], idle: ['Idle', 'var(--idle)'], asleep: ['Asleep', '#a77bdb'] };
+// agent display states → [label, status colour token]. Waiting means the agent needs the user.
+const STATE = { working: ['Working', 'var(--status-working)'], waiting: ['Awaiting input', 'var(--status-attention)'], idle: ['Idle', 'var(--status-idle)'], asleep: ['Asleep', 'var(--status-idle)'], stopped: ['Stopped', 'var(--text-disabled)'] };
+const stateOf = a => (a.permRequests || []).length ? ['Awaiting approval', 'var(--status-attention)'] : STATE[a.state] || STATE.idle;
 const S = { state: null, proj: {}, route: { view: 'overview' }, compact: localStorage.db_compact === '1', agentFilter: localStorage.db_af || 'all', issueFilter: 'open', histProject: '' };
 
 // ---------------- utils ----------------
@@ -32,8 +34,8 @@ const pcolor = id => projById(id)?.color || 'var(--faint)';
 
 function ring(v, color, size = 54) {
   const r = size / 2 - 5, c = 2 * Math.PI * r;
-  return `<svg class="ring" width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#222736" stroke-width="6"/>
-    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${c * (v || 0)} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
+  return `<svg class="ring" width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" style="stroke:var(--border-default)" stroke-width="4"/>
+    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="butt" stroke-dasharray="${c * (v || 0)} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
     <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central">${Math.round((v || 0) * 100)}%</text></svg>`;
 }
 function stageBar(counts) {
@@ -51,9 +53,10 @@ function parseRoute() {
   if (h[0] === 'chat' && h[1]) return { view: 'chat', sid: h[1] };
   if (h[0] === 'run' && h[1]) return { view: 'run', id: h[1] };
   if (h[0] === 'assistant') return { view: 'assistant', sid: h[1] || null };
+  if (h[0] === 'workspace') return { view: 'workspace', id: h[1] || null };
   return { view: h[0] || 'overview' };
 }
-window.addEventListener('hashchange', () => { document.body.classList.remove('navopen'); S.route = parseRoute(); if (!isChatView()) closeChat(); render(true); });
+window.addEventListener('hashchange', () => { document.body.classList.remove('navopen'); $('#view').scrollTop = 0; S.route = parseRoute(); if (!isChatView()) closeChat(); render(true); });
 // The Assistant's conversation lives on the Assistant page; the chat engine serves both.
 const asTarget = () => S.route.view !== 'assistant' || S.route.sid === 'new' ? null : (S.route.sid || (S.state && S.state.assistantCurrent) || null);
 const isChatView = () => S.route.view === 'chat' || !!asTarget();
@@ -63,11 +66,11 @@ const chatSid = () => S.route.view === 'chat' ? S.route.sid : asTarget();
 async function poll() {
   try {
     S.state = await api('GET', '/api/state');
-    $('#live').classList.remove('down'); $('#live span').textContent = 'live';
+    $('#live').classList.remove('down'); $('#live span').textContent = 'Service operational'; $('#live').title = 'Connected to the Dandori server';
     if (S.route.view === 'project') await loadProject(S.route.id);
     if (S.route.view === 'pipeline' && pipePid()) await loadProject(pipePid());
     render();
-  } catch (e) { $('#live').classList.add('down'); $('#live span').textContent = 'offline'; }
+  } catch (e) { $('#live').classList.add('down'); $('#live span').textContent = 'Disconnected'; $('#live').title = 'Cannot reach the Dandori server. Retrying every few seconds.'; }
 }
 async function loadProject(id, force) {
   try { const prev = S.proj[id]; const next = await api('GET', `/api/projects/${id}${force ? '?git=force' : ''}`); S.proj[id] = next; trackBoardChanges(id, prev, next); } catch (e) { S.proj[id] = { error: e.message }; }
@@ -83,32 +86,92 @@ function render(force) {
   if (!force && document.querySelector('.dragging')) return;
   if (S.route.view === 'chat' && (S.state.assistant || []).includes(S.route.sid)) { location.replace(`#/assistant/${S.route.sid}`); return; }
   const v = S.route.view;
+  if (v === 'workspace') return renderWorkspace();
+  if (wsMounted) unmountWorkspace();
   const html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : viewOverview();
-  if (html !== lastHtml || force) { const y = scrollY; $('#view').innerHTML = html; lastHtml = html; if (!force) scrollTo(0, y); afterRender(); }
+  if (html !== lastHtml || force) { const vw = $('#view'); const y = vw.scrollTop; vw.innerHTML = html; lastHtml = html; if (!force) vw.scrollTop = y; afterRender(); }
 }
+// IDE mode: the workspace owns #view while its route is active (public/workspace.js).
+let wsMounted = null;
+function renderWorkspace() {
+  const vw = $('#view'); const pid = S.route.id || null;
+  if (!S.state.app?.ideMode || !window.WS) {
+    if (wsMounted) unmountWorkspace();
+    const html = `<div class="head"><div><h1>Workspace</h1><div class="sub">IDE mode</div></div></div><div class="empty"><b>${window.WS ? 'IDE mode is off' : 'The workspace is not available'}</b>${window.WS ? 'IDE mode adds a code editor, file explorer, terminal and search that are aware of your agents. Turn it on when you want it; everything else stays the same.' : 'This build does not include the workspace.'}
+      ${window.WS ? '<div style="margin-top:12px"><button class="btn pri" data-act="enableIde">Turn on IDE mode</button></div>' : ''}</div>`;
+    if (html !== lastHtml) { vw.innerHTML = html; lastHtml = html; }
+    return;
+  }
+  if (wsMounted && wsMounted.pid === pid) return;
+  if (wsMounted) unmountWorkspace();
+  vw.innerHTML = ''; lastHtml = ''; vw.classList.add('ws-full');
+  wsMounted = { pid }; try { WS.mount(vw, { projectId: pid }); } catch (e) { fail(e); }
+}
+function unmountWorkspace() { try { window.WS && WS.unmount(); } catch {} wsMounted = null; $('#view').classList.remove('ws-full'); $('#view').innerHTML = ''; lastHtml = ''; }
 
+// ---------------- shell ----------------
+const APPEAR_DEFAULT = { collapsed: false, density: 'normal', motion: 'system', accent: 'normal', theme: 'iron', grid: 'normal', scale: 100, board: 'expanded' };
+const appearance = () => ({ ...APPEAR_DEFAULT, ...(JSON.parse(localStorage.db_appearance || '{}')) });
+function setAppearance(patch) {
+  const a = { ...appearance(), ...patch }; localStorage.db_appearance = JSON.stringify(a); const h = document.documentElement;
+  h.classList.toggle('nav-collapsed', !!a.collapsed); h.classList.toggle('density-compact', a.density === 'compact');
+  h.classList.toggle('reduce-motion', a.motion === 'reduce'); h.classList.toggle('accent-low', a.accent === 'low'); h.classList.toggle('theme-graphite', a.theme === 'graphite');
+  h.classList.remove('grid-dense', 'grid-wide'); if (a.grid !== 'normal') h.classList.add('grid-' + a.grid);
+  h.style.zoom = a.scale && a.scale !== 100 ? a.scale / 100 : '';
+  return a;
+}
+const navClosed = () => JSON.parse(localStorage.db_navsec || '{}');
+function initShell() {
+  for (const a of $$('#mainNav a[data-ic]')) a.insertAdjacentHTML('afterbegin', ic(a.dataset.ic, 16));
+  $('#brandMark').innerHTML = BRAND.mark(18); $('#addProj').innerHTML = ic('plus', 14); $('#gear').innerHTML = ic('settings', 16);
+  $('#launchBtn').insertAdjacentHTML('afterbegin', ic('plus', 15)); $('#menuBtn').innerHTML = ic('list', 22); $('#mAssist').innerHTML = ic('message-square-text', 20);
+  $('#mtitle').innerHTML = BRAND.mark(16) + '<span>dandori</span>';
+  const setCollapseIcon = () => { const c = document.documentElement.classList.contains('nav-collapsed'); $('#collapseBtn').innerHTML = ic(c ? 'panel-left-open' : 'panel-left-close', 16); $('#collapseBtn').title = c ? 'Expand sidebar' : 'Collapse sidebar'; };
+  setCollapseIcon(); window.refreshCollapseIcon = setCollapseIcon;
+  $('#collapseBtn').addEventListener('click', () => { setAppearance({ collapsed: !appearance().collapsed }); setCollapseIcon(); });
+  for (const sec of $$('.navsec[data-sec]')) {
+    sec.insertAdjacentHTML('afterbegin', ic('chevron-down', 12, 'chev'));
+    const apply = () => { const closed = !!navClosed()[sec.dataset.sec]; sec.classList.toggle('closed', closed); sec.nextElementSibling.hidden = closed; };
+    apply();
+    sec.addEventListener('click', e => { if (e.target.closest('button')) return; const n = navClosed(); n[sec.dataset.sec] = !n[sec.dataset.sec]; localStorage.db_navsec = JSON.stringify(n); apply(); });
+  }
+  $('#cmdk').addEventListener('click', () => window.PALETTE && PALETTE.open());
+}
+const CRUMB = { overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Setup', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
+function renderCrumbs() {
+  const r = S.route; const parts = ['dandori'];
+  if (r.view === 'project') { const p = projById(r.id); parts.push(p ? p.name : r.id, (TABS.find(t => t[0] === r.tab) || [0, 'Overview'])[1]); }
+  else if (r.view === 'chat') { const a = S.state.agents.find(x => x.sessionId === r.sid); parts.push('Agents', a ? a.name : 'Conversation'); }
+  else parts.push(CRUMB[r.view] || r.view);
+  const html = parts.map((p, i) => i === parts.length - 1 ? `<b>${esc(p)}</b>` : esc(p)).join(ic('chevron-right', 12));
+  if ($('#crumbs').innerHTML !== html) $('#crumbs').innerHTML = html;
+}
 function renderNav() {
   const st = S.state;
   const navV = S.route.view === 'chat' && (st.assistant || []).includes(S.route.sid) ? 'assistant' : S.route.view;
   $$('#nav nav a[data-v]').forEach(a => a.classList.toggle('on', a.dataset.v === navV));
   $('#gear').classList.toggle('on', S.route.view === 'settings');
-  renderUsageNav();
+  const ide = !!st.app?.ideMode; $('#navWorkspace').hidden = !ide; $('#idebadge').hidden = !ide;
+  if (st.version) $('#ver').textContent = 'v' + st.version.replace(/\.0$/, '');
+  renderUsageNav(); renderCrumbs();
   const high = st.attention.filter(a => a.level === 'high').length;
   $('#navAttn').textContent = high || ''; $('#mAttn').textContent = high || '';
   const busy = st.agents.filter(a => a.state === 'working').length; const waiting = st.agents.filter(a => a.state === 'waiting').length;
-  $('#navBusy').textContent = busy || ''; $('#navBusy').title = `${busy} working, ${waiting} waiting`;
+  $('#navBusy').textContent = busy || ''; $('#navBusy').title = `${busy} working, ${waiting} awaiting input`;
   const su = st.setup; $('#navSetup').textContent = (!su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin) ? '!' : '';
-  const html = st.projects.map(p => `<a href="#/p/${p.id}" class="${S.route.view === 'project' && S.route.id === p.id ? 'on' : ''}"><i class="dotc" style="background:${p.color}"></i><span class="nm">${esc(p.name)}</span><span class="pc">${pct(p.metrics.completion)}</span></a>`).join('')
-    || `<div class="faint small" style="padding:4px 10px">No projects yet</div>`;
+  const html = st.projects.map(p => `<a href="#/p/${p.id}" class="${S.route.view === 'project' && S.route.id === p.id ? 'on' : ''}" style="--c:${p.color}" title="${esc(p.name)} · ${pct(p.metrics.completion)} complete"><i class="sq"></i><span class="nm">${esc(p.name)}</span><span class="pc">${pct(p.metrics.completion)}</span><span class="pbar"><i style="width:${Math.round(p.metrics.completion * 100)}%"></i></span></a>`).join('')
+    || `<div class="navempty">No projects yet</div>`;
   if ($('#projNav').innerHTML !== html) $('#projNav').innerHTML = html;
-  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId }));
+  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role }));
   const seen = new Set(live.map(x => x.sid));
   const stopped = (st.runs || []).filter(r => !r.alive && r.sessionId && !seen.has(r.sessionId) && (seen.add(r.sessionId) || true))
     .map(r => ({ sid: r.sessionId, name: r.name, state: 'stopped', at: r.endedAt || r.startedAt || 0, pc: r.projectId }));
-  const list = live.concat(stopped).sort((x, y) => y.at - x.at);
-  const ah = list.map(x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.state}" title="${esc(x.name)} — ${x.state === 'stopped' ? 'Stopped' : STATE[x.state][0]}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}">
-      <i class="adot" style="--c:${x.state === 'stopped' ? 'var(--faint)' : STATE[x.state][1]}"></i><span class="nm">${esc(x.name)}</span>${x.perm ? '<b class="pill">!</b>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
-    || '<div class="faint small" style="padding:4px 10px">No agents</div>';
+  // those needing the user first, then working, then the rest by recency
+  const rank = x => x.perm || x.state === 'waiting' ? 0 : x.state === 'working' ? 1 : x.state === 'idle' ? 2 : 3;
+  const list = live.concat(stopped).sort((x, y) => rank(x) - rank(y) || y.at - x.at);
+  const ah = list.map(x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}">
+      <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span>${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
+    || '<div class="navempty">No agents</div>';
   if ($('#agentNav').innerHTML !== ah) $('#agentNav').innerHTML = ah;
   document.title = (busy ? `(${busy}) ` : '') + 'Dandori';
 }
@@ -121,84 +184,104 @@ function viewOverview() {
   const totalRemaining = st.projects.reduce((a, p) => a + p.metrics.remaining, 0);
   const bugs = st.projects.reduce((a, p) => a + p.metrics.openBugs, 0);
   const conflicts = st.projects.reduce((a, p) => a + (p.git?.conflicts || 0), 0);
+  const needYou = ag.filter(a => a.state === 'waiting' || (a.permRequests || []).length).length;
+  const heavy = ag.filter(a => a.health?.suggestFresh && a.state !== 'asleep' && !a.replacedBy).length;
   if (!discoverCache) { discoverCache = []; api('GET', '/api/discover').then(d => { discoverCache = d; render(true); }).catch(() => {}); }
-  return `<div class="head"><div><h1>Overview</h1><div class="sub">${st.projects.length} projects · ${ag.length} agents running</div></div><div class="grow"></div>
-    <button class="btn" data-act="addProject">＋ Project</button><button class="btn pri" data-act="launch">＋ New agent</button></div>
+  return `<div class="head"><div><h1>Overview</h1><div class="sub">${st.projects.length} projects · ${ag.length} agents · ${st.attention.length} items need attention</div></div><div class="grow"></div>
+    <button class="btn" data-act="addProject">${ic('plus', 14)}Project</button><button class="btn pri" data-act="launch">${ic('plus', 14)}New agent</button></div>
   <div class="kpis">
-    <div class="kpi"><div class="v" style="color:var(--busy)">${cnt('working')}</div><div class="l">Working</div><div class="s">${cnt('waiting')} waiting · ${cnt('idle')} idle · ${cnt('asleep')} asleep</div></div>
-    <div class="kpi"><div class="v">${hrs(totalRemaining)}</div><div class="l">Estimated work left</div><div class="s">across all projects</div></div>
-    <div class="kpi"><div class="v" style="color:${bugs ? 'var(--err)' : 'inherit'}">${bugs}</div><div class="l">Open bugs</div><div class="s">${st.projects.reduce((a, p) => a + p.metrics.openDebt, 0)} debt items</div></div>
-    <div class="kpi"><div class="v" style="color:${conflicts ? 'var(--err)' : 'inherit'}">${conflicts}</div><div class="l">Merge conflicts</div><div class="s">between branches</div></div>
+    <div class="kpi"><div class="l">Working</div><div class="v ${cnt('working') ? 'work' : ''}">${cnt('working')}</div><div class="s">${cnt('idle')} idle · ${cnt('asleep')} asleep</div></div>
+    <div class="kpi"><div class="l">Need you</div><div class="v ${needYou ? 'attn' : ''}">${needYou}</div><div class="s">approvals and questions</div></div>
+    <div class="kpi"><div class="l">Handovers due</div><div class="v">${heavy}</div><div class="s">sessions getting heavy</div></div>
+    <div class="kpi"><div class="l">Work left</div><div class="v">${hrs(totalRemaining)}</div><div class="s">estimated, all projects</div></div>
+    <div class="kpi"><div class="l">Open bugs</div><div class="v ${bugs ? 'alert' : ''}">${bugs}</div><div class="s">${st.projects.reduce((a, p) => a + p.metrics.openDebt, 0)} debt items</div></div>
+    <div class="kpi"><div class="l">Conflicts</div><div class="v ${conflicts ? 'alert' : ''}">${conflicts}</div><div class="s">between branches</div></div>
   </div>
   <div class="ov2">
-    <div><h2>Projects</h2>
-      ${st.projects.length ? `<div class="col" style="gap:12px">${st.projects.map(projectCard).join('')}</div>` : `<div class="empty"><b>No projects yet</b>Add one with ＋ Project. A project is a repo (plus any other folders) that agents work in.</div>`}</div>
-    <div><h2>Agents <a class="act btn sm ghost" href="#/agents">Details →</a></h2>
-      ${ag.length ? `<div class="tiles">${ag.map(agentTile).join('')}</div>
-        <div class="legend" style="margin-top:10px">${Object.entries(STATE).map(([k, [l, c]]) => `<span><i style="background:${c};border-radius:50%"></i>${l} ${cnt(k)}</span>`).join('')}</div>`
-        : `<div class="empty"><b>No agents running</b></div>`}</div>
+    <div><h2>Projects <span class="cnt">${st.projects.length}</span></h2>
+      ${st.projects.length ? `<div class="plist">${st.projects.map(projectCard).join('')}</div>` : `<div class="empty"><b>No projects yet</b>Add one with Project. A project is a repo (plus any other folders) that agents work in.</div>`}</div>
+    <div><h2>Agents <span class="cnt">${ag.length}</span><a class="act btn sm ghost" href="#/agents">Monitoring${ic('arrow-right', 13)}</a></h2>
+      ${ag.length ? `<div class="tiles">${ag.slice().sort((x, y) => agentRank(x) - agentRank(y)).map(agentTile).join('')}</div>` : `<div class="empty"><b>No agents running</b>Start one with New agent.</div>`}
+      ${st.usage && st.usage.limits && st.usage.limits.length ? `<h2>Plan usage <span class="note2">measured</span></h2><div class="panel col">${st.usage.limits.map(gauge).join('')}</div>` : ''}</div>
   </div>
-  <h2>Needs attention <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">${st.attention.length || ''}</span></h2>
-  ${st.attention.length ? `<div class="attn">${st.attention.slice(0, 14).map(attnItem).join('')}</div>` : `<div class="empty"><b>All clear</b>Nothing needs you right now.</div>`}
-  ${discoverCache.length ? `<h2>Folders your agents have worked in</h2><div class="grid sm">${discoverCache.slice(0, 9).map(d => `<div class="panel col"><div class="row"><b style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.root.split(/[\\/]/).pop())}</b>${d.git ? '<span class="tag">git</span>' : ''}</div>
-     <div class="faint small" style="word-break:break-all">${esc(d.root)}</div><div class="muted small">${d.sessions} session${d.sessions > 1 ? 's' : ''} · last ${ago(d.lastAt)} ago</div>
+  <h2>Needs attention <span class="cnt">${st.attention.length || ''}</span></h2>
+  ${st.attention.length ? `<div class="attn">${st.attention.slice(0, 14).map(attnItem).join('')}</div>` : `<div class="empty small"><b>All clear</b>Nothing needs you right now.</div>`}
+  ${discoverCache.length ? `<h2>Folders your agents have worked in</h2><div class="grid sm">${discoverCache.slice(0, 9).map(d => `<div class="panel col"><div class="row"><b style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500">${esc(d.root.split(/[\\/]/).pop())}</b>${d.git ? '<span class="tag">git</span>' : ''}</div>
+     <div class="faint mono" style="word-break:break-all">${esc(d.root)}</div><div class="muted small">${d.sessions} session${d.sessions > 1 ? 's' : ''} · last ${ago(d.lastAt)} ago</div>
      <div><button class="btn sm" data-act="addProject" data-root="${esc(d.root)}">Add as project</button></div></div>`).join('')}</div>` : ''}`;
 }
-// Small agent tile for the overview grid
+// agents needing the user sort first, then working, idle, asleep
+const agentRank = a => (a.permRequests || []).length || a.state === 'waiting' ? 0 : a.state === 'working' ? 1 : a.state === 'idle' ? 2 : 3;
+function nowText(a) {
+  const t = a.lastTool;
+  if ((a.permRequests || []).length) return `Waiting for approval: ${a.permRequests[0].tool} ${a.permRequests[0].description || ''}`;
+  if (a.state === 'working') return t ? `${t.name} · ${t.detail}` : 'Thinking';
+  if (a.state === 'waiting') return 'Waiting for your answer';
+  if (a.state === 'asleep') return `Asleep ${ago(Math.max(a.statusSince || 0, a.lastActivity || 0))}`;
+  return t ? `Last: ${t.name} · ${t.detail}` : 'Idle';
+}
+// Small agent panel for the overview grid
 function agentTile(a) {
-  const [label, color] = STATE[a.state]; const t = a.lastTool;
-  const doing = a.state === 'working' ? (t ? `${t.name} · ${t.detail}` : 'Thinking…') : a.state === 'waiting' ? 'Waiting for your answer' : a.state === 'asleep' ? `Asleep ${ago(Math.max(a.statusSince || 0, a.lastActivity || 0))}` : (t ? `Last: ${t.name}` : 'Idle');
+  const [label, color] = stateOf(a);
   const ctx = Math.min(1, (a.context || 0) / 1e6);
-  const plan = a.plan && a.plan.length ? a.plan.filter(p => p.status === 'completed').length / a.plan.length : null;
-  return `<div class="tile ${a.state}" style="--c:${color};--pc:${a.projectId ? pcolor(a.projectId) : 'transparent'}" data-href="#/chat/${a.sessionId}" title="${esc(a.name)} — ${label}\n${esc(doing)}\nClick to open the conversation">
-    <div class="tn"><i></i><span>${esc(a.name)}</span></div>
-    <div class="td">${esc(doing)}</div>
-    <div class="tb"><span class="tl2" title="Context used">${'<b style="width:' + Math.round(ctx * 100) + '%;background:' + (ctx > .5 ? 'var(--err)' : ctx > .25 ? 'var(--warn)' : 'var(--faint)') + '"></b>'}</span>${plan != null ? `<span class="tl2" title="Plan progress"><b style="width:${Math.round(plan * 100)}%;background:var(--idle)"></b></span>` : ''}</div>
-    ${a.health.suggestFresh && a.state !== 'asleep' ? '<em title="Getting heavy — consider a fresh session">⟳</em>' : ''}
+  return `<div class="tile ${a.state}" style="--c:${color};--pc:${a.projectId ? pcolor(a.projectId) : 'transparent'}" data-href="#/chat/${a.sessionId}" title="${esc(a.name)}: ${label}. Click to open the conversation">
+    <i class="pcol"></i><div class="tn"><span>${esc(a.name)}</span><span class="state" style="--c:${color}">${label}</span></div>
+    <div class="td">${esc(nowText(a))}</div>
+    <div class="tb"><span title="Context in use (estimated against a 1M-token window)">CTX</span><span class="tl2"><b style="width:${Math.round(ctx * 100)}%;background:${ctx > .5 ? 'var(--status-error)' : ctx > .25 ? 'var(--status-attention)' : 'var(--text-tertiary)'}"></b></span><span>${a.context ? K(a.context) : '—'}</span></div>
   </div>`;
 }
 function attnItem(a) {
   const r = a.ref || {}; let acts = '';
   if (r.session) {
-    acts += `<button class="btn sm" data-act="message" data-sid="${r.session}">Message</button>`;
-    if (r.action === 'handoff') acts += `<button class="btn sm" data-act="handoff" data-sid="${r.session}">Fresh session</button>`;
+    acts += `<button class="btn sm ghost" data-act="message" data-sid="${r.session}" title="Send a message">${ic('mail', 14)}</button>`;
+    if (r.action === 'handoff') acts += `<button class="btn sm" data-act="handoff" data-sid="${r.session}">${ic('rotate-ccw', 13)}Fresh session</button>`;
     if (r.action === 'chat') acts += `<a class="btn sm pri" href="#/chat/${r.session}">Open chat</a>`;
-    if (r.action === 'perm') acts = `<button class="btn sm danger" data-act="attnPerm" data-kind="deny" data-run="${r.run}" data-req="${esc(r.req)}">Deny</button>${r.always ? `<button class="btn sm" data-act="attnPerm" data-kind="always" data-run="${r.run}" data-req="${esc(r.req)}">Always allow this command</button>` : ''}${r.mode !== 'auto' && r.mode !== 'bypassPermissions' ? `<button class="btn sm" data-act="attnPerm" data-kind="auto" data-run="${r.run}" data-req="${esc(r.req)}" title="Restart this agent in Auto mode so safe actions stop asking">Switch to Auto</button>` : ''}<button class="btn sm pri" data-act="attnPerm" data-kind="once" data-run="${r.run}" data-req="${esc(r.req)}">Allow</button><a class="btn sm ghost" href="#/chat/${r.session}" title="Open chat">↗</a>`;
+    if (r.action === 'perm') acts = `<button class="btn sm danger" data-act="attnPerm" data-kind="deny" data-run="${r.run}" data-req="${esc(r.req)}">Deny</button>${r.always ? `<button class="btn sm" data-act="attnPerm" data-kind="always" data-run="${r.run}" data-req="${esc(r.req)}">Always allow this command</button>` : ''}${r.mode !== 'auto' && r.mode !== 'bypassPermissions' ? `<button class="btn sm" data-act="attnPerm" data-kind="auto" data-run="${r.run}" data-req="${esc(r.req)}" title="Restart this agent in Auto mode so safe actions stop asking">Switch to Auto</button>` : ''}<button class="btn sm pri" data-act="attnPerm" data-kind="once" data-run="${r.run}" data-req="${esc(r.req)}">Allow</button><a class="btn sm ghost" href="#/chat/${r.session}" title="Open chat">${ic('external-link', 13)}</a>`;
   }
   if (r.project) acts += `<a class="btn sm" href="#/p/${r.project}/${r.tab || 'overview'}">Open</a>`;
   if (r.view) acts += `<a class="btn sm" href="#/${r.view}">Open</a>`;
-  acts += `<button class="btn sm ghost" data-act="dismiss" data-key="${esc(a.key)}" title="Dismiss">✕</button>`;
-  return `<div class="it"><i class="lv ${a.level}"></i><div class="tx">${esc(a.text)}</div><div class="acts">${acts}</div></div>`;
+  acts += `<button class="btn sm ghost" data-act="dismiss" data-key="${esc(a.key)}" title="Dismiss">${ic('x', 14)}</button>`;
+  return `<div class="it"><span class="lv ${a.level}">${{ high: 'Urgent', med: 'Review', low: 'Note' }[a.level] || a.level}</span><div class="tx">${esc(a.text)}</div><div class="acts">${acts}</div></div>`;
 }
 function projectCard(p) {
   const m = p.metrics; const ag = S.state.agents.filter(a => a.projectId === p.id);
-  return `<div class="panel pcard" style="--pc:${p.color}" data-href="#/p/${p.id}">
-    <div class="top">${ring(m.completion, p.color, 46)}<div style="min-width:0;flex:1"><div class="nm">${esc(p.name)}</div><div class="path" title="${esc(p.root)}">${esc(p.root || 'no folder')}</div></div></div>
+  return `<div class="prow" style="--c:${p.color}" data-href="#/p/${p.id}">
+    <i class="sq"></i><div style="min-width:0"><div class="nm">${esc(p.name)}</div><div class="path" title="${esc(p.root || '')}">${esc(p.root || 'no folder')}</div></div><div class="pv">${pct(m.completion)}</div>
     ${stageBar(m.counts)}
     <div class="facts"><span><b>${p.counts.tasks}</b> tasks</span><span><b>${hrs(m.remaining)}</b> left</span><span>ETA <b>${m.etaDays == null ? '—' : Math.ceil(m.etaDays) + ' d'}</b></span>
-      <span style="${m.openBugs ? 'color:var(--err)' : ''}"><b>${m.openBugs}</b> bugs</span><span><b>${m.openDebt}</b> debt</span>
-      ${p.git?.conflicts ? `<span style="color:var(--err)"><b>${p.git.conflicts}</b> conflicts</span>` : ''}${p.git?.error ? `<span class="faint" title="${esc(p.git.error)}">git unavailable</span>` : ''}</div>
-    <div class="avatars">${ag.map(a => `<span class="av ${a.state === 'working' ? 'busy' : ''}" title="${esc(a.name)} — ${STATE[a.state][0]}"><i style="background:${STATE[a.state][1]}"></i><span>${esc(a.name)}</span></span>`).join('') || '<span class="faint small">No agents on it</span>'}</div>
+      <span class="${m.openBugs ? 'alert' : ''}"><b>${m.openBugs}</b> bugs</span><span><b>${m.openDebt}</b> debt</span>
+      ${p.git?.conflicts ? `<span class="alert"><b>${p.git.conflicts}</b> conflicts</span>` : ''}${p.git?.error ? `<span class="faint" title="${esc(p.git.error)}">git unavailable</span>` : ''}</div>
+    ${ag.length ? `<div class="avatars">${ag.map(a => `<span class="av" title="${esc(a.name)}: ${stateOf(a)[0]}"><i style="background:${stateOf(a)[1]}"></i><span>${esc(a.name)}</span></span>`).join('')}</div>` : ''}
   </div>`;
 }
 
-// ================= AGENTS =================
+// ================= AGENTS: monitoring =================
 function viewAgents() {
-  const ag = S.state.agents; const f = S.agentFilter;
-  const list = ag.filter(a => f === 'all' || a.state === f);
-  const groups = new Map();
-  for (const a of list) { const k = a.projectId || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
-  const order = [...S.state.projects.map(p => p.id).filter(id => groups.has(id)), ...(groups.has('') ? [''] : [])];
-  const cnt = k => ag.filter(a => a.state === k).length;
-  return `<div class="head"><div><h1>Agents</h1><div class="sub">${cnt('working')} working · ${cnt('waiting')} waiting · ${cnt('idle')} idle · ${cnt('asleep')} asleep</div></div><div class="grow"></div>
-    <div class="row">${['all', 'working', 'waiting', 'idle', 'asleep'].map(k => `<button class="btn sm ${f === k ? '' : 'ghost'}" data-act="agentFilter" data-f="${k}">${k === 'all' ? 'All' : STATE[k][0]}</button>`).join('')}</div>
-    <button class="btn sm ghost" data-act="compact">${S.compact ? 'Detailed' : 'Compact'}</button>
-    <button class="btn pri" data-act="launch">＋ New agent</button></div>
-  ${list.length ? order.map(k => {
-    const p = projById(k);
-    return `<div class="group"><div class="gh"><i style="background:${p ? p.color : 'var(--faint)'}"></i>${p ? `<a href="#/p/${p.id}" style="text-decoration:none">${esc(p.name)}</a>` : 'Not in a project'} <span class="muted">${groups.get(k).length}</span></div>
-      <div class="grid ${S.compact ? 'compact' : ''}">${groups.get(k).map(agentCard).join('')}</div></div>`;
-  }).join('') + stoppedRuns() : stoppedRuns() + `<div class="empty"><b>${ag.length ? 'Nothing here' : 'No agents running'}</b>${ag.length ? 'No agents match this filter.' : 'Start one with ＋ New agent, or open a session in the Claude app.'}</div>`}`;
+  const ag = S.state.agents; const f = S.agentFilter; const ap = appearance();
+  const match = a => f === 'all' || (f === 'attention' ? agentRank(a) === 0 : a.state === f);
+  const list = ag.filter(match).sort((x, y) => agentRank(x) - agentRank(y) || (y.lastActivity || 0) - (x.lastActivity || 0));
+  const active = ag.filter(a => a.state === 'working' || a.state === 'waiting').length;
+  const byProject = localStorage.db_groupAgents !== '0';
+  const idx = new Map(ag.slice().sort((x, y) => (x.startedAt || 0) - (y.startedAt || 0)).map((a, i) => [a.sessionId, i + 1]));
+  const panels = arr => `<div class="mongrid ${S.compact ? 'compact' : ''}">${arr.map(a => agentCard(a, idx.get(a.sessionId))).join('')}</div>`;
+  let body;
+  if (!list.length) body = `<div class="empty"><b>${ag.length ? 'Nothing here' : 'No agents running'}</b>${ag.length ? 'No agents match this filter.' : 'Start one with New agent, or open a session in the Claude app.'}</div>`;
+  else if (byProject) {
+    const groups = new Map(); for (const a of list) { const k = a.projectId || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
+    const order = [...S.state.projects.map(p => p.id).filter(id => groups.has(id)), ...(groups.has('') ? [''] : [])];
+    body = order.map(k => { const p = projById(k); return `<div class="group"><div class="gh"><i class="sq" style="--c:${p ? p.color : 'var(--text-tertiary)'}"></i>${p ? `<a href="#/p/${p.id}">${esc(p.name)}</a>` : 'Not in a project'}<span class="cnt">${groups.get(k).length}</span></div>${panels(groups.get(k))}</div>`; }).join('');
+  } else body = panels(list);
+  const filters = [['all', 'All'], ['attention', 'Need you'], ['working', 'Working'], ['idle', 'Idle'], ['asleep', 'Asleep']];
+  return `<div class="head"><div><h1>Agents</h1><div class="sub">${active} ACTIVE / ${ag.length} TOTAL</div></div><div class="grow"></div>
+    <button class="btn pri" data-act="launch">${ic('plus', 14)}New agent</button></div>
+  <div class="monhead">
+    <div class="seg" role="group" aria-label="Filter by status">${filters.map(([k, l]) => `<button class="btn sm ${f === k ? 'on' : ''}" data-act="agentFilter" data-f="${k}">${l}${k !== 'all' ? ` <span class="num faint">${ag.filter(a => k === 'attention' ? agentRank(a) === 0 : a.state === k).length}</span>` : ''}</button>`).join('')}</div>
+    <div class="grow"></div>
+    <label class="chk"><input type="checkbox" data-act-change="groupAgents" ${byProject ? 'checked' : ''}> Group by project</label>
+    <div class="seg" role="group" aria-label="Panel density" title="Panel density">${[['dense', 'rows-3', 'Dense'], ['normal', 'layout-grid', 'Normal'], ['wide', 'columns-2', 'Wide']].map(([k, i, l]) => `<button class="btn sm ${ap.grid === k ? 'on' : ''}" data-act="gridDensity" data-g="${k}" title="${l} panels">${ic(i, 14)}</button>`).join('')}</div>
+    <button class="btn sm ghost" data-act="compact" title="Show or hide messages, plans and details">${S.compact ? 'Show details' : 'Hide details'}</button>
+  </div>
+  ${body}${stoppedRuns()}`;
 }
 
 // Auto-prod control: checkbox + interval (minutes). Only dashboard-launched agents can be woken.
@@ -213,52 +296,63 @@ function prodControl(sid, managed) {
 function stoppedRuns() {
   const runs = (S.state.runs || []).filter(r => !r.alive && r.sessionId).sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0)).slice(0, 12);
   if (!runs.length) return '';
-  return `<div class="group"><div class="gh"><i style="background:var(--faint)"></i>Stopped dashboard agents <span class="muted">— message one to resume its conversation</span></div>
-    <div class="grid sm">${runs.map(r => `<div class="panel row" style="padding:10px 14px;cursor:pointer" data-href="#/chat/${r.sessionId}"><div style="flex:1;min-width:0"><b>${esc(r.name)}</b>
-      <div class="faint small">${r.projectId ? esc(projById(r.projectId)?.name || r.projectId) + ' · ' : ''}stopped ${ago(r.endedAt)} ago${r.cost != null ? ' · $' + r.cost.toFixed(2) : ''}</div></div><span class="btn sm">Open chat</span><button class="btn sm ghost danger" data-act="forgetRun" data-run="${r.id}" data-name="${esc(r.name)}" title="Remove from the dashboard (the conversation stays on disk)">✕</button></div>`).join('')}</div></div>`;
+  return `<h2>Stopped Dandori agents <span class="note2">message one to resume its conversation</span></h2>
+    <div class="attn">${runs.map(r => `<div class="it" style="cursor:pointer" data-href="#/chat/${r.sessionId}"><span class="lv" style="color:var(--text-tertiary)">Stopped</span><div class="tx"><b style="font-weight:500">${esc(r.name)}</b>
+      <span class="faint mono" style="margin-left:8px">${r.projectId ? esc(projById(r.projectId)?.name || r.projectId) + ' · ' : ''}${ago(r.endedAt)} ago${r.cost != null ? ' · $' + r.cost.toFixed(2) : ''}</span></div><div class="acts"><span class="btn sm">Open chat</span><button class="btn sm ghost danger" data-act="forgetRun" data-run="${r.id}" data-name="${esc(r.name)}" title="Remove from Dandori (the conversation stays on disk)">${ic('x', 14)}</button></div></div>`).join('')}</div>`;
 }
-function agentCard(a) {
-  const st = a.state; const [label] = STATE[st]; const t = a.lastTool;
+// Control-room panel for one agent: identity, state, objective, current action, measurements, flags, actions.
+function agentCard(a, n) {
+  const [label, color] = stateOf(a); const t = a.lastTool;
+  const attn = agentRank(a) === 0;
+  const pj = projById(a.projectId);
+  const task = a.taskId && S.proj[a.projectId]?.board?.tasks.find(x => x.id === a.taskId);
+  const objective = task ? `<b>${esc(a.taskId)}</b>${esc(task.title)}` : a.taskId ? `<b>${esc(a.taskId)}</b>` : a.lastPrompt ? `<b>ASKED</b>${esc(a.lastPrompt)}` : '<span class="faint">No assignment recorded</span>';
   let nowLine;
-  if (st === 'working' && t) nowLine = `<span class="tool">${esc(t.name)}</span><span class="det">${esc(t.detail)}</span><span class="ago">${ago(t.at)}</span>`;
-  else if (st === 'working') nowLine = `<span class="tool">Thinking</span><span class="det">…</span>`;
-  else if (st === 'waiting') nowLine = `<span class="tool">Waiting</span><span class="det">for your answer</span><span class="ago">${ago(a.statusSince || a.lastActivity)}</span>`;
-  else nowLine = `<span class="tool">${label}</span><span class="det">${t ? 'last: ' + esc(t.name) + ' · ' + esc(t.detail) : 'waiting for you'}</span><span class="ago">${ago(Math.max(a.statusSince || 0, a.lastActivity || 0))}</span>`;
+  if ((a.permRequests || []).length) nowLine = `<span class="tool">Approve</span><span class="det">${esc(a.permRequests[0].tool)} · ${esc(a.permRequests[0].description || '')}</span>`;
+  else if (a.state === 'working' && t) nowLine = `<span class="tool">${esc(t.name)}</span><span class="det">${esc(t.detail)}</span><span class="ago">${ago(t.at)}</span>`;
+  else if (a.state === 'working') nowLine = `<span class="tool">Thinking</span><span class="det"></span>`;
+  else if (a.state === 'waiting') nowLine = `<span class="tool">Waiting</span><span class="det">for your answer</span><span class="ago">${ago(a.statusSince || a.lastActivity)}</span>`;
+  else nowLine = `<span class="tool">${label}</span><span class="det">${t ? 'last: ' + esc(t.name) + ' · ' + esc(t.detail) : 'no recent tool use'}</span><span class="ago">${ago(Math.max(a.statusSince || 0, a.lastActivity || 0))}</span>`;
   let plan = '';
   if (a.plan && a.plan.length) {
     const ci = a.plan.findIndex(p => p.status === 'in_progress'); const done = a.plan.filter(p => p.status === 'completed').length;
     plan = `<div class="plan"><div class="bar">${a.plan.map(p => `<span class="${p.status}"></span>`).join('')}</div>
-      <div class="step"><span class="faint">${ci >= 0 ? ci + 1 : done}/${a.plan.length}</span>${ci >= 0 ? `<b>${esc(a.plan[ci].content)}</b>` : done === a.plan.length ? 'All steps done' : 'Plan'}</div></div>`;
+      <div class="step"><span class="num faint">${ci >= 0 ? ci + 1 : done}/${a.plan.length}</span>${ci >= 0 ? `<b>${esc(a.plan[ci].content)}</b>` : done === a.plan.length ? 'All steps done' : 'Plan'}</div></div>`;
   }
+  const ctx = Math.min(1, (a.context || 0) / 1e6); const ctxCls = a.context > 500000 ? 'high' : a.context > 250000 ? 'med' : '';
   const chips = [];
-  if (a.context) chips.push(`<span class="hchip ${a.context > 500000 ? 'high' : a.context > 250000 ? 'med' : ''}" title="Context the agent re-reads every turn">${K(a.context)} ctx</span>`);
-  if (a.compactions) chips.push(`<span class="hchip ${a.compactions >= 3 ? 'med' : ''}">compacted ${a.compactions}×</span>`);
+  if (a.role === 'lead') chips.push(`<span class="hchip info" title="Project lead: assigns work and manages other agents">${ic('user-cog', 12)}Lead</span>`);
+  if (a.compactions) chips.push(`<span class="hchip ${a.compactions >= 3 ? 'med' : ''}" title="Times the conversation was compacted">compacted ${a.compactions}×</span>`);
   if (a.recentErrors >= 6) chips.push(`<span class="hchip med">${a.recentErrors}/20 tool errors</span>`);
-  if (a.subagents) chips.push(`<span class="hchip" style="color:var(--busy)">${a.subagents} subagent${a.subagents > 1 ? 's' : ''}</span>`);
-  if (a.worktree) chips.push(`<span class="hchip" title="${esc(a.cwd)}">⎇ ${esc(a.branch || a.worktree)}</span>`); else if (a.branch) chips.push(`<span class="hchip">⎇ ${esc(a.branch)}</span>`);
-  if (a.taskId) chips.push(`<span class="hchip" style="color:var(--info)">${esc(a.taskId)}</span>`);
-  if (a.inbox) chips.push(`<span class="hchip" style="color:var(--info)" title="Messages waiting for it">✉ ${a.inbox}</span>`);
-  if (a.managed) chips.push(`<span class="hchip" title="Launched from Dandori">Dandori</span>`);
-  if (a.replacedBy) chips.unshift(`<a class="hchip" style="color:var(--info)" href="#/chat/${a.replacedBy}">→ replaced by ${esc(a.replacedByName || 'a fresh session')}</a>`);
-  const fresh = a.health.suggestFresh && st !== 'asleep' && !a.replacedBy ? `<div class="fresh"><span>Getting heavy — a fresh session would be cheaper.</span><button class="btn sm" data-act="handoff" data-sid="${a.sessionId}">Fresh session</button></div>` : '';
-  return `<article class="acard ${st}">
-    <div class="top"><span class="dot"></span><div class="titles"><a class="name" href="#/chat/${a.sessionId}" title="Open the conversation">${esc(a.name)}</a>
-      <div class="proj" title="${esc(a.cwd)}">${esc(a.folder)}${a.model ? ' · ' + esc(modelName(a.model)) : ''}</div></div><span class="badge">${label}</span></div>
+  if (a.subagents) chips.push(`<span class="hchip">${a.subagents} subagent${a.subagents > 1 ? 's' : ''}</span>`);
+  if (a.worktree || a.branch) chips.push(`<span class="hchip" title="${esc(a.cwd)}">${ic('git-branch', 12)}${esc(a.branch || a.worktree)}</span>`);
+  if (a.inbox) chips.push(`<span class="hchip info" title="Messages waiting for it">${ic('mail', 12)}${a.inbox}</span>`);
+  if (a.replacedBy) chips.unshift(`<a class="hchip info" href="#/chat/${a.replacedBy}">${ic('arrow-right', 12)}replaced by ${esc(a.replacedByName || 'a fresh session')}</a>`);
+  const perm = (a.permRequests || []).length ? `<a class="flagrow perm" href="#/chat/${a.sessionId}"><b>Approval</b><span>${esc(a.permRequests[0].tool)} · ${esc(a.permRequests[0].description || '')}</span>${ic('arrow-right', 13)}</a>` : '';
+  const fresh = a.health.suggestFresh && a.state !== 'asleep' && !a.replacedBy ? `<div class="flagrow fresh" title="${esc(a.health.tips.map(x => x.text).join(' '))}"><b>Handover</b><span>Session is heavy; a fresh session would be cheaper</span><button class="btn sm" data-act="handoff" data-sid="${a.sessionId}">Fresh session</button></div>` : '';
+  return `<article class="apanel ${a.state} ${attn ? 'attn' : ''}" style="--c:${color}">
+    <div class="ah"><span class="ix">AGENT ${String(n || 0).padStart(2, '0')}</span><span class="state" style="--c:${color}">${label}</span></div>
+    <div><a class="an" href="#/chat/${a.sessionId}" title="Open the conversation">${esc(a.name)}</a><div class="ap" title="${esc(a.cwd)}">${pj ? esc(pj.name) + ' / ' : ''}${esc(a.folder)}</div></div>
+    <div class="obj">${objective}</div>
     <div class="now">${nowLine}</div>
+    <div class="amet">
+      <div title="Context in use, estimated against a 1M-token window"><span>Context</span><b>${a.context ? K(a.context) : '—'}</b><div class="cbar ${ctxCls}"><i style="width:${Math.round(ctx * 100)}%"></i></div></div>
+      <div><span>Session</span><b>${a.startedAt ? ago(a.startedAt) : '—'}</b></div>
+      <div><span>Last activity</span><b>${a.lastActivity ? ago(a.lastActivity) : '—'}</b></div>
+      <div title="${esc(a.model || 'unknown')}"><span>Model</span><b>${a.model ? esc(modelName(a.model)) : '—'}</b></div>
+    </div>
     ${plan}
     ${a.lastText ? `<div class="msg">${esc(a.lastText)}</div>` : ''}
-    ${a.lastPrompt ? `<div class="prompt">${esc(a.lastPrompt)}</div>` : ''}
     ${chips.length ? `<div class="health">${chips.join('')}</div>` : ''}
-    ${(a.permRequests || []).length ? `<a class="permban" href="#/chat/${a.sessionId}"><b>Needs permission</b><span>${esc(a.permRequests[0].tool)} · ${esc(a.permRequests[0].description || '')}</span><em>Review →</em></a>` : ''}
-    ${fresh}
+    ${perm}${fresh}
     <div class="afoot">${a.cost != null ? `<span>$${a.cost.toFixed(2)}</span>` : ''}${a.linesAdded || a.linesRemoved ? `<span><span class="add">+${a.linesAdded}</span> <span class="rem">−${a.linesRemoved}</span></span>` : ''}
-      <span>${a.turns} prompt${a.turns === 1 ? '' : 's'}</span><span>up ${ago(a.startedAt)}</span>
+      <span>${a.turns} prompt${a.turns === 1 ? '' : 's'}</span>${a.managed ? '<span title="Run by Dandori">managed</span>' : '<span title="Running in the Claude app">app</span>'}
       ${prodControl(a.sessionId, a.managed)}
-      <span class="acts"><button class="btn sm ghost" data-act="message" data-sid="${a.sessionId}" title="Send a message">✉</button>
-      <button class="btn sm ghost" data-act="move" data-sid="${a.sessionId}" title="Assign to a project">⇄</button>
-      <a class="btn sm ghost" href="#/chat/${a.sessionId}" title="Open the conversation">☰</a>
-      <button class="btn sm ghost" data-act="handoff" data-sid="${a.sessionId}" title="Fresh session from a handoff brief">⟳</button>
-      <button class="btn sm ghost danger" data-act="shutdown" data-sid="${a.sessionId}" title="Shut down">⏻</button></span></div>
+      <span class="acts"><button class="iconbtn" data-act="message" data-sid="${a.sessionId}" title="Send a message">${ic('mail', 15)}</button>
+      <button class="iconbtn" data-act="move" data-sid="${a.sessionId}" title="Assign to a project">${ic('arrow-right-left', 15)}</button>
+      <a class="iconbtn" href="#/chat/${a.sessionId}" title="Open the conversation">${ic('maximize-2', 15)}</a>
+      <button class="iconbtn" data-act="handoff" data-sid="${a.sessionId}" title="Fresh session from a handover brief">${ic('rotate-ccw', 15)}</button>
+      <button class="iconbtn danger" data-act="shutdown" data-sid="${a.sessionId}" title="Shut down">${ic('power', 15)}</button></span></div>
   </article>`;
 }
 
@@ -273,8 +367,8 @@ function viewProject() {
   const counts = { directives: b.directives.length, systems: b.systems.length, tasks: b.tasks.length, issues: m.openBugs + m.openDebt, git: d.git?.conflicts?.length || '', commits: '', activity: '' };
   const body = { pipeline: pipelineBody, overview: pOverview, directives: pDirectives, systems: pSystems, tasks: pTasks, issues: pIssues, git: pGit, commits: pCommits, activity: pActivity, settings: pSettings }[tab] || pOverview;
   return `<div class="head"><div class="row">${ring(m.completion, meta.color, 46)}<div><h1>${esc(meta.name)}</h1><div class="sub">${esc(meta.root || 'no folder')}${d.git && !d.git.error ? ` · base <b>${esc(d.git.base)}</b>` : ''}</div></div></div><div class="grow"></div>
-    <button class="btn" data-act="newItem" data-kind="task">＋ Task</button><button class="btn" data-act="newItem" data-kind="issue">＋ Bug / debt</button>
-    <button class="btn pri" data-act="launch" data-project="${id}">＋ Agent</button></div>
+    ${S.state.app?.ideMode && meta.root ? `<a class="btn" href="#/workspace/${id}" title="Open this project in the workspace">${ic('code', 14)}Workspace</a>` : ''}<button class="btn" data-act="newItem" data-kind="task">${ic('plus', 14)}Task</button><button class="btn" data-act="newItem" data-kind="issue">${ic('bug', 14)}Bug / debt</button>
+    <button class="btn pri" data-act="launch" data-project="${id}">${ic('plus', 14)}Agent</button></div>
   <div class="tabs">${TABS.map(([k, l]) => `<a href="#/p/${id}/${k}" class="${tab === k ? 'on' : ''}">${l}${counts[k] ? `<b>${counts[k]}</b>` : ''}</a>`).join('')}</div>
   ${body(d, meta)}`;
 }
@@ -283,21 +377,23 @@ function pOverview(d, meta) {
   const m = d.metrics; const b = d.board;
   const masters = b.directives.filter(x => !x.parentId);
   return `<div class="kpis">
-    <div class="kpi"><div class="v">${pct(m.completion)}</div><div class="l">Complete</div><div class="s">weighted by estimate</div></div>
-    <div class="kpi"><div class="v">${hrs(m.remaining)}</div><div class="l">Estimated work left</div><div class="s">${m.velocityPerDay ? hrs(m.velocityPerDay) + '/day lately' : 'no velocity yet'}</div></div>
-    <div class="kpi"><div class="v">${m.etaDays == null ? '—' : Math.ceil(m.etaDays) + ' d'}</div><div class="l">At current pace</div><div class="s">based on last 14 days</div></div>
-    <div class="kpi"><div class="v" style="color:${m.openBugs ? 'var(--err)' : 'inherit'}">${m.openBugs}</div><div class="l">Open bugs</div><div class="s">${m.openDebt} debt items</div></div>
-    <div class="kpi"><div class="v" style="color:${d.git?.conflicts?.length ? 'var(--err)' : 'inherit'}">${d.git?.conflicts?.length ?? '—'}</div><div class="l">Merge conflicts</div><div class="s">${d.git?.worktrees?.length ?? 0} worktrees</div></div>
+    <div class="kpi"><div class="l">Complete</div><div class="v">${pct(m.completion)}</div><div class="s">weighted by estimate</div></div>
+    <div class="kpi"><div class="l">Work left</div><div class="v">${hrs(m.remaining)}</div><div class="s">${m.velocityPerDay ? hrs(m.velocityPerDay) + '/day lately' : 'no velocity yet'}</div></div>
+    <div class="kpi"><div class="l">At current pace</div><div class="v">${m.etaDays == null ? '—' : Math.ceil(m.etaDays) + ' d'}</div><div class="s">based on last 14 days</div></div>
+    <div class="kpi"><div class="l">Open bugs</div><div class="v ${m.openBugs ? 'alert' : ''}">${m.openBugs}</div><div class="s">${m.openDebt} debt items</div></div>
+    <div class="kpi"><div class="l">Merge conflicts</div><div class="v ${d.git?.conflicts?.length ? 'alert' : ''}">${d.git?.conflicts?.length ?? '—'}</div><div class="s">${d.git?.worktrees?.length ?? 0} worktrees</div></div>
   </div>
+  ${typeof leadPanel === 'function' ? leadPanel(meta.id) : ''}
   <h2>Feature pipeline</h2>
-  <div class="panel col">${stageBar(m.counts)}${legend()}<div class="row wrap small muted">${STAGES.map(s => `<span><b style="color:var(--text)">${m.counts[s]}</b> ${STAGE_LABEL[s].toLowerCase()}</span>`).join(' · ')}</div></div>
+  <div class="panel col">${stageBar(m.counts)}${legend()}<div class="row wrap small muted">${STAGES.map(s => `<span><b class="num" style="color:var(--text-primary);font-weight:500">${m.counts[s]}</b> ${STAGE_LABEL[s].toLowerCase()}</span>`).join(' · ')}</div></div>
   <div class="split">
-    <div><h2>Systems <a class="act btn sm ghost" href="#/p/${meta.id}/systems">All →</a></h2>
+    <div><h2>Systems <a class="act btn sm ghost" href="#/p/${meta.id}/systems">All${ic('arrow-right', 13)}</a></h2>
       ${b.systems.length ? `<div class="panel col">${b.systems.map(s => sysRow(s, m)).join('')}</div>` : emptyBoard(meta)}
-      <h2>Directives <a class="act btn sm ghost" href="#/p/${meta.id}/directives">All →</a></h2>
-      ${masters.length ? `<div class="panel col">${masters.map(x => `<div class="row"><span class="id">${x.id}</span><b style="flex:1">${esc(x.title)}</b><span class="faint small">${b.directives.filter(y => y.parentId === x.id).length} sub</span></div>`).join('')}</div>` : `<div class="empty small">No directives yet.</div>`}
+      <h2>Directives <a class="act btn sm ghost" href="#/p/${meta.id}/directives">All${ic('arrow-right', 13)}</a></h2>
+      ${masters.length ? `<div class="panel col">${masters.map(x => `<div class="row"><span class="id">${x.id}</span><span style="flex:1;font-weight:500">${esc(x.title)}</span><span class="faint small">${b.directives.filter(y => y.parentId === x.id).length} sub</span></div>`).join('')}</div>` : `<div class="empty small">No directives yet.</div>`}
     </div>
-    <div><h2>Agents here</h2>${d.agents.length ? `<div class="col">${d.agents.map(a => `<div class="panel row" style="padding:10px 14px"><i class="dot" style="--c:${STATE[a.state][1]};margin:0"></i><div style="flex:1;min-width:0"><b>${esc(a.name)}</b><div class="faint small">${esc(a.worktree ? '⎇ ' + (a.branch || a.worktree) : a.folder)} · ${STATE[a.state][0]}${a.taskId ? ' · ' + esc(a.taskId) : ''}</div></div><a class="btn sm" href="#/chat/${a.sessionId}" title="Open the conversation">Open chat</a><button class="btn sm ghost" data-act="message" data-sid="${a.sessionId}" title="Quick message">✉</button><button class="btn sm ghost danger" data-act="shutdown" data-sid="${a.sessionId}" title="Shut down">⏻</button></div>`).join('')}</div>` : `<div class="empty small">No agents in this project right now.</div>`}
+    <div><h2>Agents here <span class="cnt">${d.agents.length}</span></h2>${d.agents.length ? `<div class="attn">${d.agents.map(a => `<div class="it"><i class="led" style="--c:${stateOf(a)[1]}"></i><div class="tx" style="min-width:0"><a href="#/chat/${a.sessionId}" style="text-decoration:none;font-weight:500">${esc(a.name)}</a>${a.role === 'lead' ? ' <span class="tag c" style="--c:var(--status-info)">Lead</span>' : ''}<div class="faint mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${a.worktree || a.branch ? esc(a.branch || a.worktree) : esc(a.folder)} · ${stateOf(a)[0]}${a.taskId ? ' · ' + esc(a.taskId) : ''}</div></div>
+      <div class="acts"><a class="btn sm" href="#/chat/${a.sessionId}">Open chat</a><button class="iconbtn" data-act="message" data-sid="${a.sessionId}" title="Quick message">${ic('mail', 15)}</button><button class="iconbtn danger" data-act="shutdown" data-sid="${a.sessionId}" title="Shut down">${ic('power', 15)}</button></div></div>`).join('')}</div>` : `<div class="empty small">No agents in this project right now.</div>`}
       <h2>Recent activity</h2><div class="panel">${timeline(d.board.events.slice(-12).reverse())}</div></div>
   </div>`;
 }
@@ -307,22 +403,22 @@ function emptyBoard(meta) {
 }
 function sysRow(s, m) {
   const x = m.systems[s.id];
-  return `<div class="row" style="cursor:pointer" data-act="editItem" data-id="${s.id}"><span class="id" style="width:28px">${s.id}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.name)}${x.blockedBy.length ? ' <span class="tag c" style="--c:var(--warn)">blocked</span>' : ''}</span>
-    <div style="width:140px">${stageBar(x.counts)}</div><span class="small muted" style="width:40px;text-align:right">${pct(x.completion)}</span></div>`;
+  return `<div class="sysrow" data-act="editItem" data-id="${s.id}"><span class="id">${s.id}</span><span class="nm">${esc(s.name)}${x.blockedBy.length ? ' <span class="tag c" style="--c:var(--status-blocked)">blocked</span>' : ''}</span>
+    ${stageBar(x.counts)}<span class="pv">${pct(x.completion)}</span></div>`;
 }
 
 function pDirectives(d, meta) {
   const b = d.board; const masters = b.directives.filter(x => !x.parentId);
   const orphans = b.directives.filter(x => x.parentId && !b.directives.some(y => y.id === x.parentId));
   return `<div class="row" style="margin-bottom:14px"><span class="muted">Master directives set the goals; subdirectives break them down. Systems link to the directive they serve.</span><div class="grow" style="flex:1"></div>
-    <button class="btn" data-act="import">Import from docs</button><button class="btn pri" data-act="newItem" data-kind="directive">＋ Master directive</button></div>
+    <button class="btn" data-act="import">Import from docs</button><button class="btn pri" data-act="newItem" data-kind="directive">${ic('plus', 14)}Master directive</button></div>
   ${masters.length ? `<div class="dtree">${masters.concat(orphans).map(x => {
     const subs = b.directives.filter(y => y.parentId === x.id);
     const sys = b.systems.filter(s => s.directiveId === x.id || subs.some(y => y.id === s.directiveId));
     const comp = sys.length ? sys.reduce((a, s) => a + d.metrics.systems[s.id].completion, 0) / sys.length : null;
     return `<div class="dir"><div class="dh" data-act="toggleDir" data-id="${x.id}"><span class="id">${x.id}</span><span class="t">${esc(x.title)}</span>
       ${comp != null ? `<span class="small muted">${pct(comp)} · ${sys.length} system${sys.length > 1 ? 's' : ''}</span>` : ''}<span class="tag">${esc(x.status)}</span>
-      <button class="btn sm ghost" data-act="newItem" data-kind="directive" data-parent="${x.id}">＋ Sub</button><button class="btn sm ghost" data-act="editItem" data-id="${x.id}">Edit</button></div>
+      <button class="btn sm ghost" data-act="newItem" data-kind="directive" data-parent="${x.id}" title="Add a subdirective">${ic('plus', 13)}Sub</button><button class="btn sm ghost" data-act="editItem" data-id="${x.id}">Edit</button></div>
       ${openDirs.has(x.id) && x.body ? `<div class="body">${esc(x.body)}</div>` : ''}
       ${subs.length ? `<div class="subs">${subs.map(y => `<div class="sub" data-act="editItem" data-id="${y.id}"><span class="id">${y.id}</span><span class="t">${esc(y.title)}</span>
         <span class="small faint">${b.systems.filter(s => s.directiveId === y.id).length || ''}</span><span class="tag">${esc(y.status)}</span></div>`).join('')}</div>` : ''}</div>`;
@@ -333,15 +429,15 @@ const openDirs = new Set();
 function pSystems(d, meta) {
   const b = d.board; const m = d.metrics;
   if (!b.systems.length) return emptyBoard(meta);
-  return `<div class="row" style="margin-bottom:12px"><span class="muted">Arrows point from a system to what it depends on. Amber = blocked by an unfinished dependency.</span><div style="flex:1"></div><button class="btn pri" data-act="newItem" data-kind="system">＋ System</button></div>
+  return `<div class="row" style="margin-bottom:12px"><span class="muted">Arrows point from a system to what it depends on. Copper = blocked by an unfinished dependency.</span><div style="flex:1"></div><button class="btn pri" data-act="newItem" data-kind="system">${ic('plus', 14)}System</button></div>
   <div class="graph">${depGraph(b, m)}</div>
   <h2>All systems</h2>
   <div class="panel" style="padding:4px 8px"><table class="t"><tr><th>System</th><th>Directive</th><th style="width:170px">Progress</th><th>Left</th><th>Depends on</th><th>Bugs / debt</th><th>Agents</th></tr>
   ${b.systems.map(s => { const x = m.systems[s.id]; const dir = b.directives.find(y => y.id === s.directiveId);
     const ags = d.agents.filter(a => b.tasks.some(t => t.systemId === s.id && t.assignee === a.sessionId));
-    return `<tr class="click" data-act="editItem" data-id="${s.id}"><td><span class="id">${s.id}</span> <b>${esc(s.name)}</b>${x.blockedBy.length ? ' <span class="tag c" style="--c:var(--warn)">blocked</span>' : ''}<div class="faint small">${esc(s.description || '').slice(0, 120)}</div></td>
+    return `<tr class="click" data-act="editItem" data-id="${s.id}"><td><span class="id">${s.id}</span> <b>${esc(s.name)}</b>${x.blockedBy.length ? ' <span class="tag c" style="--c:var(--status-blocked)">blocked</span>' : ''}<div class="faint small">${esc(s.description || '').slice(0, 120)}</div></td>
     <td class="small muted">${dir ? esc(dir.title) : '—'}</td><td>${stageBar(x.counts)}<div class="small faint" style="margin-top:4px">${pct(x.completion)} · ${x.taskCount} tasks</div></td><td class="small">${hrs(x.remaining)}</td>
-    <td class="small">${(s.dependsOn || []).map(dd => `<span class="tag" style="${x.blockedBy.includes(dd) ? 'color:var(--warn)' : ''}">${esc(b.systems.find(y => y.id === dd)?.name || dd)}</span>`).join(' ') || '—'}</td>
+    <td class="small">${(s.dependsOn || []).map(dd => `<span class="tag" style="${x.blockedBy.includes(dd) ? 'color:var(--status-blocked)' : ''}">${esc(b.systems.find(y => y.id === dd)?.name || dd)}</span>`).join(' ') || '—'}</td>
     <td class="small">${x.openBugs ? `<span style="color:var(--err)">${x.openBugs}</span>` : 0} / ${x.openDebt}</td><td class="small">${ags.map(a => esc(a.name)).join(', ') || '—'}</td></tr>`; }).join('')}</table></div>`;
 }
 function depGraph(b, m) {
@@ -358,40 +454,48 @@ function depGraph(b, m) {
   for (const s of sys) for (const dd of s.dependsOn || []) {
     if (!pos[dd]) continue; const a = pos[s.id], z = pos[dd]; const blocked = m.systems[s.id].blockedBy.includes(dd);
     const x1 = a.x, y1 = a.y + H / 2, x2 = z.x + W, y2 = z.y + H / 2, mx = (x1 + x2) / 2;
-    edges += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="${blocked ? '#d9b74a' : '#3a4152'}" stroke-width="1.6" marker-end="url(#arr${blocked ? 'b' : ''})"/>`;
+    edges += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" style="stroke:${blocked ? 'var(--status-blocked)' : 'var(--border-strong)'}" stroke-width="1.25" marker-end="url(#arr${blocked ? 'b' : ''})"/>`;
   }
   for (const s of sys) {
     const p = pos[s.id]; const x = m.systems[s.id]; const blocked = x.blockedBy.length; const c = x.completion;
-    const col = c >= .999 ? 'var(--s-validated)' : c >= .6 ? 'var(--s-implemented)' : c > 0 ? 'var(--s-in_progress)' : '#3a4152';
-    nodes += `<g class="gnode" data-act="editItem" data-id="${s.id}" transform="translate(${p.x},${p.y})"><rect class="bg" width="${W}" height="${H}" rx="10" fill="#171b25" stroke="${blocked ? '#d9b74a' : '#2c3242'}" stroke-width="1.4"/>
-      <text x="12" y="22" fill="#e6e8ee" font-size="13" font-weight="600">${esc(s.name.length > 24 ? s.name.slice(0, 23) + '…' : s.name)}</text>
-      <text x="${W - 12}" y="22" fill="#8a90a2" font-size="11.5" text-anchor="end">${pct(c)}</text>
-      <rect x="12" y="34" width="${W - 24}" height="5" rx="2.5" fill="#262b38"/><rect x="12" y="34" width="${(W - 24) * c}" height="5" rx="2.5" fill="${col}"/>
-      <text x="12" y="52" fill="#5a6072" font-size="10.5">${s.id} · ${x.taskCount} tasks${x.openBugs ? ` · ${x.openBugs} bugs` : ''}</text></g>`;
+    const col = c >= .999 ? 'var(--s-validated)' : c >= .6 ? 'var(--s-implemented)' : c > 0 ? 'var(--s-in_progress)' : 'var(--border-strong)';
+    nodes += `<g class="gnode" data-act="editItem" data-id="${s.id}" transform="translate(${p.x},${p.y})"><rect class="bg" width="${W}" height="${H}" rx="2" style="fill:var(--bg-secondary);stroke:${blocked ? 'var(--status-blocked)' : 'var(--border-default)'}" stroke-width="1"/>
+      <text x="12" y="22" style="fill:var(--text-primary)" font-size="13" font-weight="500">${esc(s.name.length > 24 ? s.name.slice(0, 23) + '…' : s.name)}</text>
+      <text x="${W - 12}" y="22" style="fill:var(--text-secondary);font-family:var(--font-mono)" font-size="11" text-anchor="end">${pct(c)}</text>
+      <rect x="12" y="34" width="${W - 24}" height="3" style="fill:var(--border-subtle)"/><rect x="12" y="34" width="${(W - 24) * c}" height="3" style="fill:${col}"/>
+      <text x="12" y="52" style="fill:var(--text-tertiary);font-family:var(--font-mono)" font-size="10">${s.id} · ${x.taskCount} tasks${x.openBugs ? ` · ${x.openBugs} bugs` : ''}</text></g>`;
   }
-  return `<svg width="${width}" height="${height}"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#3a4152"/></marker>
-    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#d9b74a"/></marker></defs>${edges}${nodes}</svg>`;
+  return `<svg width="${width}" height="${height}"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--border-strong)"/></marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--status-blocked)"/></marker></defs>${edges}${nodes}</svg>`;
 }
 
 function pTasks(d, meta) {
   const b = d.board; const sysName = id => b.systems.find(s => s.id === id)?.name;
   const agentName = sid => S.state.agents.find(a => a.sessionId === sid)?.name;
-  const filt = S.taskSystem || '';
-  const tasks = b.tasks.filter(t => !filt || t.systemId === filt);
-  return `<div class="row" style="margin-bottom:12px"><select data-act="taskSystem"><option value="">All systems</option>${b.systems.map(s => `<option value="${s.id}" ${filt === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-    <span class="muted small draghint">Drag cards between columns. Implemented = code in · Tested = tests pass · Validated = you've checked it.</span><div style="flex:1"></div><button class="btn pri" data-act="newItem" data-kind="task">＋ Task</button></div>
-  <div class="kanban">${STAGES.map(st => {
+  const filt = S.taskSystem || ''; const af = S.taskAgent || ''; const dense = appearance().board === 'compact';
+  const tasks = b.tasks.filter(t => (!filt || t.systemId === filt) && (!af || (af === '-' ? !t.assignee : t.assignee === af)));
+  const blockedSys = new Set(Object.entries(d.metrics.systems).filter(([, x]) => x.blockedBy.length).map(([k]) => k));
+  const assignees = [...new Set(b.tasks.map(t => t.assignee).filter(Boolean))];
+  return `<div class="boardbar"><select data-act="taskSystem" title="Filter by system"><option value="">All systems</option>${b.systems.map(s => `<option value="${s.id}" ${filt === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+    <select data-act="taskAgent" title="Filter by agent"><option value="">All agents</option><option value="-" ${af === '-' ? 'selected' : ''}>Unassigned</option>${assignees.map(sid => `<option value="${esc(sid)}" ${af === sid ? 'selected' : ''}>${esc(agentName(sid) || sid.slice(0, 8))}</option>`).join('')}</select>
+    <span class="muted small draghint">Drag cards between lanes. Implemented = code in · Tested = tests pass · Validated = you've checked it.</span><div style="flex:1"></div>
+    <div class="seg" title="Card density"><button class="btn sm ${dense ? '' : 'on'}" data-act="boardDensity" data-d="expanded">Expanded</button><button class="btn sm ${dense ? 'on' : ''}" data-act="boardDensity" data-d="compact">Compact</button></div>
+    <button class="btn pri" data-act="newItem" data-kind="task">${ic('plus', 14)}Task</button></div>
+  <div class="kanban ${dense ? 'board-compact' : ''}">${STAGES.map(st => {
     const col = tasks.filter(t => t.stage === st);
-    return `<div class="kcol" data-stage="${st}"><div class="kh"><i style="background:var(--s-${st})"></i>${STAGE_LABEL[st]}<span class="n">${col.length}${col.length ? ' · ' + hrs(col.reduce((a, t) => a + (t.estimate || 0), 0)) : ''}</span></div>
+    return `<div class="kcol" data-stage="${st}" style="--sc:var(--s-${st})"><div class="kh">${STAGE_LABEL[st]}<span class="n">${col.length}${col.length ? ' · ' + hrs(col.reduce((a, t) => a + (t.estimate || 0), 0)) : ''}</span></div><div class="kcards">
       ${col.map(t => { const commits = d.commitsByTask[t.id] || []; const live = t.assignee && S.state.agents.find(a => a.sessionId === t.assignee);
-        return `<div class="task ${S.flash === t.id ? 'flash' : (S.flashes && S.flashes[t.id] > Date.now()) ? 'aflash' : ''}" draggable="true" data-task="${t.id}" data-act="editItem" data-id="${t.id}"><div class="t">${esc(t.title)}</div>
-        <div class="meta"><span class="id">${t.id}</span>${t.systemId ? `<span class="tag" title="${esc(sysName(t.systemId) || t.systemId)}">${esc(sysName(t.systemId) || t.systemId)}</span>` : ''}<span>${hrs(t.estimate)}</span>
-        ${commits.length ? `<span title="${esc(commits.map(c => c.short + ' ' + c.subject).join('\n'))}">◆ ${commits.length}</span>` : ''}
-        ${t.assignee ? `<span class="av ${live?.state === 'working' ? 'busy' : ''}" title="${live ? 'running' : 'not running'}"><i style="background:${live ? STATE[live.state][1] : 'var(--faint)'}"></i><span>${esc(agentName(t.assignee) || t.assignee.slice(0, 8))}</span></span>` : ''}
-        ${b.issues.some(i => i.taskId === t.id && i.status === 'open') ? '<span style="color:var(--err)">● bug</span>' : ''}</div>
-        ${st === 'todo' || (st === 'in_progress' && !live) ? `<div><button class="btn sm" data-act="dispatch" data-task="${t.id}">▶ Dispatch agent</button></div>` : ''}
-        ${st === 'tested' ? `<div><button class="btn sm" data-act="validate" data-task="${t.id}">✓ Validate</button></div>` : ''}</div>`; }).join('')}
-    </div>`;
+        const blocked = t.systemId && blockedSys.has(t.systemId) && st !== 'validated'; const needsYou = st === 'tested'; const bug = b.issues.some(i => i.taskId === t.id && i.status === 'open');
+        return `<div class="task ${blocked ? 'blocked' : ''} ${needsYou ? 'needsyou' : ''} ${S.flash === t.id ? 'flash' : (S.flashes && S.flashes[t.id] > Date.now()) ? 'aflash' : ''}" draggable="true" data-task="${t.id}" data-act="editItem" data-id="${t.id}">
+        <div class="t">${esc(t.title)}</div>
+        ${blocked ? `<div class="flagline" title="Its system depends on unfinished work">Blocked by dependency</div>` : needsYou ? '<div class="flagline">Needs your validation</div>' : ''}
+        <div class="meta"><span class="id">${t.id}</span>${t.assignee ? `<span class="av" title="${live ? 'running' : 'not running'}"><i style="background:${live ? stateOf(live)[1] : 'var(--text-disabled)'}"></i><span>${esc(agentName(t.assignee) || t.assignee.slice(0, 8))}</span></span>` : '<span class="faint">unassigned</span>'}
+          ${t.systemId ? `<span class="tag" title="${esc(sysName(t.systemId) || t.systemId)}">${esc(sysName(t.systemId) || t.systemId)}</span>` : ''}<span class="est">${hrs(t.estimate)}</span>
+          ${commits.length ? `<span title="${esc(commits.map(c => c.short + ' ' + c.subject).join('\n'))}">${ic('git-commit-horizontal', 13)}${commits.length}</span>` : ''}
+          ${bug ? `<span style="color:var(--status-error)" title="Has an open bug">${ic('bug', 13)}bug</span>` : ''}</div>
+        ${st === 'todo' || (st === 'in_progress' && !live) ? `<div class="tacts"><button class="btn sm" data-act="dispatch" data-task="${t.id}">${ic('play', 12)}Dispatch agent</button></div>` : ''}
+        ${st === 'tested' ? `<div class="tacts"><button class="btn sm" data-act="validate" data-task="${t.id}">${ic('check', 13)}Validate</button></div>` : ''}</div>`; }).join('')}
+    </div></div>`;
   }).join('')}</div>`;
 }
 
@@ -407,7 +511,7 @@ function pIssues(d, meta) {
       : `<div class="empty small">No ${f === 'all' ? '' : f} ${kind === 'bug' ? 'bugs' : 'debt items'}.</div>`;
   };
   return `<div class="row" style="margin-bottom:6px">${['open', 'closed', 'all'].map(k => `<button class="btn sm ${f === k ? '' : 'ghost'}" data-act="issueFilter" data-f="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}
-    <span class="muted small">Agents with the Dandori tools report these as they find them.</span><div style="flex:1"></div><button class="btn pri" data-act="newItem" data-kind="issue">＋ Report</button></div>
+    <span class="muted small">Agents with the Dandori tools report these as they find them.</span><div style="flex:1"></div><button class="btn pri" data-act="newItem" data-kind="issue">${ic('plus', 14)}Report</button></div>
   <h2>Known bugs</h2>${table('bug')}<h2>Technical debt</h2>${table('debt')}`;
 }
 
@@ -417,10 +521,10 @@ function pGit(d, meta) {
   const agentsIn = wt => S.state.agents.filter(a => a.cwd && a.cwd.toLowerCase().replace(/[\\/]+$/, '') === wt.path.toLowerCase().replace(/[\\/]+$/, ''));
   const claims = Object.entries(d.fileClaims || {});
   return `<div class="row" style="margin-bottom:12px"><span class="muted">${g.worktrees.length} worktrees · base <b>${esc(g.base)}</b> · checked ${ago(g.at)} ago</span><div style="flex:1"></div>
-    <button class="btn" data-act="refreshGit">↻ Re-check</button><button class="btn pri" data-act="launch" data-project="${meta.id}" data-worktree="new">＋ Agent in new worktree</button></div>
+    <button class="btn" data-act="refreshGit">${ic('refresh-cw', 14)}Re-check</button><button class="btn pri" data-act="launch" data-project="${meta.id}" data-worktree="new">${ic('git-branch', 14)}Agent in new worktree</button></div>
   <h2>Integration conflicts</h2>
-  ${g.conflicts.length ? `<div class="col">${g.conflicts.map(c => `<div class="panel" style="border-color:color-mix(in srgb,var(--err) 40%,var(--line))"><div class="row"><b style="color:var(--err)">✕ ${esc(c.b)}</b><span class="muted">won't merge cleanly into</span><b>${esc(c.a)}</b></div>
-    <div class="mono faint" style="margin-top:6px">${c.files.map(esc).join('<br>')}</div></div>`).join('')}</div>` : `<div class="panel muted">✓ Every branch merges cleanly into ${esc(g.base)} and with each other.</div>`}
+  ${g.conflicts.length ? `<div class="col">${g.conflicts.map(c => `<div class="panel" style="border-left:2px solid var(--status-error)"><div class="row"><b style="color:var(--status-error);font-weight:500">${ic('git-merge', 14)} ${esc(c.b)}</b><span class="muted">won't merge cleanly into</span><b>${esc(c.a)}</b></div>
+    <div class="mono faint" style="margin-top:6px">${c.files.map(esc).join('<br>')}</div></div>`).join('')}</div>` : `<div class="panel muted">${ic('check', 14)} Every branch merges cleanly into ${esc(g.base)} and with each other.</div>`}
   ${g.overlaps.length ? `<h2>Overlapping work <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">same file changed in several worktrees — likely future conflicts</span></h2>
     <div class="panel" style="padding:4px 8px"><table class="t"><tr><th>File</th><th>Changed in</th></tr>${g.overlaps.slice(0, 40).map(o => `<tr><td class="mono">${esc(o.file)}</td><td>${o.worktrees.map(w => `<span class="tag">${esc(w)}</span>`).join(' ')}</td></tr>`).join('')}</table></div>` : ''}
   <h2>Worktrees &amp; agents</h2>
@@ -429,10 +533,10 @@ function pGit(d, meta) {
     return `<tr><td><b>${esc(w.branch || (w.detached ? 'detached' : '?'))}</b>${w.prunable ? ' <span class="tag">missing</span>' : ''}<div class="faint small mono">${esc(w.path)}</div></td>
     <td>${ags.map(a => `<span class="av ${a.state === 'working' ? 'busy' : ''}"><i style="background:${STATE[a.state][1]}"></i><span>${esc(a.name)}</span></span>`).join(' ') || '<span class="faint small">none</span>'}</td>
     <td class="small">${w.branch === g.base ? '<span class="faint">base</span>' : `<span class="add">↑${w.ahead}</span> <span class="${w.behind > 20 ? 'rem' : 'faint'}">↓${w.behind}</span>`}<div class="faint small">${w.changed.length} files changed</div></td>
-    <td class="small">${w.dirty.length ? `<span style="color:var(--warn)" title="${esc(w.dirty.slice(0, 30).map(x => x.code + ' ' + x.file).join('\n'))}">${w.dirty.length} files</span>` : '<span class="faint">clean</span>'}</td>
+    <td class="small">${w.dirty.length ? `<span style="color:var(--status-attention)" title="${esc(w.dirty.slice(0, 30).map(x => x.code + ' ' + x.file).join('\n'))}">${w.dirty.length} files</span>` : '<span class="faint">clean</span>'}</td>
     <td class="small">${w.lastCommit ? `<span class="mono">${esc(w.lastCommit.hash)}</span> ${esc(w.lastCommit.subject.slice(0, 60))}<div class="faint">${ago(w.lastCommit.at)} ago</div>` : ''}</td>
-    <td class="small">${tr ? (tr.running ? '<span style="color:var(--busy)">running…</span>' : `<span style="color:${tr.code === 0 ? 'var(--idle)' : 'var(--err)'}" data-act="testOut" data-path="${esc(w.path)}" title="Show output">${tr.code === 0 ? '✓ passed' : '✕ failed'}</span> <span class="faint">${ago(tr.ended)} ago</span>`) : ''}
-      ${meta.testCommand ? ` <button class="btn sm ghost" data-act="runTests" data-path="${esc(w.path)}">▶ Run</button>` : ''}</td></tr>`; }).join('')}</table></div>
+    <td class="small">${tr ? (tr.running ? '<span style="color:var(--status-working)">running…</span>' : `<span style="color:${tr.code === 0 ? 'var(--status-success)' : 'var(--status-error)'};cursor:pointer" data-act="testOut" data-path="${esc(w.path)}" title="Show output">${tr.code === 0 ? 'passed' : 'failed'}</span> <span class="faint">${ago(tr.ended)} ago</span>`) : ''}
+      ${meta.testCommand ? ` <button class="btn sm ghost" data-act="runTests" data-path="${esc(w.path)}" title="Run the test command here">${ic('play', 12)}Run</button>` : ''}</td></tr>`; }).join('')}</table></div>
   ${!meta.testCommand ? `<div class="faint small" style="margin-top:8px">Set a test command in <a href="#/p/${meta.id}/settings">Settings</a> to run tests per worktree from here.</div>` : ''}
   <h2>File claims <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">agents reserve files before editing so they don't collide</span></h2>
   ${claims.length ? `<div class="panel" style="padding:4px 8px"><table class="t"><tr><th>File</th><th>Claimed by</th><th>Note</th><th></th></tr>${claims.map(([f, c]) => `<tr><td class="mono">${esc(f)}</td><td>${esc(c.name)} <span class="faint small">${ago(c.at)} ago</span></td><td class="small muted">${esc(c.note)}</td><td><button class="btn sm ghost" data-act="releaseClaim" data-file="${esc(f)}">Release</button></td></tr>`).join('')}</table></div>` : `<div class="faint small">No files claimed.</div>`}`;
@@ -513,11 +617,11 @@ function pipelineBody(d, meta) {
   const stations = STAGES.map((s, i) => {
     const col = tasks.filter(t => t.stage === s);
     const agents = [...new Set(col.map(t => t.assignee).filter(Boolean))].map(agentsBy).filter(Boolean);
-    const chips = col.slice(0, 7).map(t => { const sy = sysOf(t.systemId); return `<div class="pchip" data-goto="${meta.id}" data-id="${t.id}" title="${esc(t.title)}${sy ? ' · ' + esc(sy.name) : ''}"><i style="background:${sy ? `hsl(${[...sy.id].reduce((a, c) => a + c.charCodeAt(0) * 47, 0) % 360} 55% 60%)` : 'var(--faint)'}"></i>${esc(t.title)}</div>`; }).join('');
+    const chips = col.slice(0, 7).map(t => { const sy = sysOf(t.systemId); return `<div class="pchip" data-goto="${meta.id}" data-id="${t.id}" title="${esc(t.title)}${sy ? ' · ' + esc(sy.name) : ''}"><i style="background:var(--s-${s})"></i>${esc(t.title)}</div>`; }).join('');
     return `<div class="station ${s} ${s === bottleneck && wip(s) > 0 ? 'neck' : ''}" style="--sc:var(--s-${s})">
       ${s === bottleneck && wip(s) > 0 ? '<div class="necktag">Bottleneck</div>' : ''}
       <div class="sh"><span>${STAGE_LABEL[s]}</span><b>${col.length}</b></div>
-      <div class="sm"><span>${hrs(col.reduce((a, t) => a + (t.estimate || 0), 0))} of work</span><span title="Average time tasks spend here">⏱ ${dur(st.avgDwell[s])}</span></div>
+      <div class="sm"><span>${hrs(col.reduce((a, t) => a + (t.estimate || 0), 0))} of work</span><span title="Average time tasks spend here">${ic('clock', 11)} ${dur(st.avgDwell[s])}</span></div>
       ${agents.length ? `<div class="sag">${agents.map(a => `<span class="av ${a.state === 'working' ? 'busy' : ''}"><i style="background:${STATE[a.state][1]}"></i><span>${esc(a.name)}</span></span>`).join('')}</div>` : ''}
       <div class="chips">${chips || '<span class="faint small">empty</span>'}${col.length > 7 ? `<span class="faint small">+${col.length - 7} more</span>` : ''}</div>
     </div>${i < STAGES.length - 1 ? `<div class="pipe ${S.state.agents.some(a => a.projectId === meta.id && a.state === 'working') ? 'flow' : ''}"><span></span></div>` : ''}`;
@@ -526,7 +630,7 @@ function pipelineBody(d, meta) {
   const W = 1000, H = 54; const xs = STAGES.map((_, i) => i * (W / (STAGES.length - 1)));
   const hgt = i => Math.max(3, (st.reached[i] / total) * (H - 6));
   const top = xs.map((x, i) => `${x},${H / 2 - hgt(i) / 2}`).join(' '); const bot = xs.slice().reverse().map((x, j) => { const i = STAGES.length - 1 - j; return `${x},${H / 2 + hgt(i) / 2}`; }).join(' ');
-  const funnel = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="funnel"><defs><linearGradient id="fg" x1="0" x2="1">${STAGES.map((s, i) => `<stop offset="${i / (STAGES.length - 1)}" stop-color="${getComputedStyle(document.documentElement).getPropertyValue('--s-' + s).trim() || '#888'}"/>`).join('')}</linearGradient></defs><polygon points="${top} ${bot}" fill="url(#fg)" opacity=".55"/></svg>
+  const funnel = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="funnel"><defs><linearGradient id="fg" x1="0" x2="1">${STAGES.map((s, i) => `<stop offset="${i / (STAGES.length - 1)}" stop-color="${getComputedStyle(document.documentElement).getPropertyValue('--s-' + s).trim() || '#888'}"/>`).join('')}</linearGradient></defs><polygon points="${top} ${bot}" fill="url(#fg)" opacity=".35"/></svg>
     <div class="funnel-l">${STAGES.map((s, i) => `<span>${st.reached[i]} reached ${STAGE_LABEL[s].toLowerCase()}</span>`).join('')}</div>`;
   // throughput: tasks reaching "implemented" per day, last 14 days
   const days = [...Array(14)].map((_, i) => { const dd = new Date(Date.now() - (13 - i) * 86400000); return dd.toISOString().slice(0, 10); });
@@ -539,8 +643,8 @@ function pipelineBody(d, meta) {
     <div class="kpis" style="margin-top:12px">
       <div class="kpi"><div class="l">Implemented, last 14 days</div><div class="v">${sum14}</div>${thr}</div>
       <div class="kpi"><div class="l">Average task cycle</div><div class="v">${dur(['in_progress', 'implemented', 'tested'].reduce((a, s) => a + (st.avgDwell[s] || 0), 0) || null)}</div><div class="s">in progress → validated</div></div>
-      <div class="kpi"><div class="l">Waiting on you</div><div class="v" style="color:${tasks.filter(t => t.stage === 'tested').length ? 'var(--s-tested)' : 'inherit'}">${tasks.filter(t => t.stage === 'tested').length}</div><div class="s">tested, needs validation</div></div>
-      <div class="kpi"><div class="l">Blocked systems</div><div class="v" style="color:${Object.values(d.metrics.systems).filter(x => x.blockedBy.length).length ? 'var(--warn)' : 'inherit'}">${Object.values(d.metrics.systems).filter(x => x.blockedBy.length).length}</div><div class="s">waiting on dependencies</div></div>
+      <div class="kpi"><div class="l">Waiting on you</div><div class="v" class="${tasks.filter(t => t.stage === 'tested').length ? 'attn' : ''}">${tasks.filter(t => t.stage === 'tested').length}</div><div class="s">tested, needs validation</div></div>
+      <div class="kpi"><div class="l">Blocked systems</div><div class="v" style="color:${Object.values(d.metrics.systems).filter(x => x.blockedBy.length).length ? 'var(--status-blocked)' : 'inherit'}">${Object.values(d.metrics.systems).filter(x => x.blockedBy.length).length}</div><div class="s">waiting on dependencies</div></div>
     </div>`
     : `<div class="panel"><div class="stations">${stations}</div></div><div class="faint small" style="margin-top:8px">No tasks yet — add some on the Tasks tab, or have an agent map the project.</div>`}
   <h2>Delivery pipeline <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">each worktree's path to merging into ${esc(d.git?.base || 'main')}</span></h2>
@@ -568,7 +672,7 @@ function deliveryPipeline(d, meta) {
     const blockers = [!w.ahead && 'nothing committed', w.dirty.length && 'unsaved changes', conflict && 'conflicts', !tr && 'tests not run', tr && (tr.running ? 'tests running' : tr.code !== 0 && 'tests failing')].filter(Boolean);
     const s7 = ready ? step('ok', 'Ready to merge') : step('na', blockers[0] || 'not ready', 'Blocked by: ' + blockers.join(', '));
     return `<div class="dprow"><span class="dpb"><b>${esc(w.branch || 'detached')}</b><small class="mono faint">${esc(w.path.split(/[\\/]/).slice(-2).join('/'))}</small>
-      ${meta.testCommand ? `<button class="btn sm ghost" data-act="runTests" data-project="${meta.id}" data-path="${esc(w.path)}" title="Run tests here">▶ tests</button>` : ''}</span>${s1}${s2}${s3}${s4}${s5}${s6}${s7}</div>`;
+      ${meta.testCommand ? `<button class="btn sm ghost" data-act="runTests" data-project="${meta.id}" data-path="${esc(w.path)}" title="Run tests here">${ic('play', 12)}Tests</button>` : ''}</span>${s1}${s2}${s3}${s4}${s5}${s6}${s7}</div>`;
   }).join('')}</div>`;
 }
 
@@ -580,7 +684,7 @@ const C = { attach: [], sid: null, items: [], start: 0, end: 0, results: {}, ope
 function md(src) {
   // small, safe markdown: everything is escaped first
   const blocks = []; let text = String(src || '').replace(/\r/g, '');
-  text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => { blocks.push(`<pre class="code">${esc(code.replace(/\n$/, ''))}</pre>`); return `\u0000${blocks.length - 1}\u0000`; });
+  text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => { blocks.push(`<pre class="code">${esc(code.replace(/\n$/, ''))}${copyBtn()}</pre>`); return `\u0000${blocks.length - 1}\u0000`; });
   const inline = s => esc(s)
     .replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`)
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
@@ -620,7 +724,7 @@ function viewChat() {
   return `<div class="chat"><div class="chead" id="chead"></div>
     <div class="clog" id="clog"><div class="muted" style="padding:40px;text-align:center">Loading conversation…</div></div>
     <div class="cfoot"><div id="cperms"></div><div id="cplan"></div><div class="cstatus" id="cstatus"></div><div class="csug" id="csug"></div>
-      <form class="cin" data-form="chat"><div class="catt" id="catt"></div><textarea name="text" rows="1" placeholder="Message this agent…  (Enter to send, Shift+Enter for a new line; paste or drop images)"></textarea>
+      <form class="cin" data-form="chat"><div class="catt" id="catt"></div><textarea name="text" rows="1" placeholder="Enter instruction…" aria-label="Instruction"></textarea>
       <input type="file" id="cfile" accept="image/*" multiple hidden>
       <div class="cbtns" id="cbtns"></div></form><div class="cnote" id="cnote"></div></div></div>`;
 }
@@ -662,35 +766,46 @@ function currentPlan(items) {
   return plan;
 }
 
+const hms = t => t ? new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '';
+const durTxt = ms => ms == null || ms < 0 ? '' : ms < 1000 ? ms + 'ms' : ms < 60000 ? (ms / 1000).toFixed(1) + 's' : Math.round(ms / 60000) + 'm';
 function toolLine(t) {
   const r = C.results[t.id]; const open = C.open.has(t.id);
   const st = !r ? 'run' : r.error ? 'err' : 'ok';
-  return `<div class="tline ${st} ${open ? 'open' : ''}" data-act="toggleTool" data-id="${t.id}"><div class="th"><i></i><b>${esc(t.name)}</b><span>${esc(t.detail)}</span><em>${open ? '⌃' : '›'}</em></div>${r && r.images && r.images.length ? imgs(r.images, 'tim') : ''}
-    ${open ? `<div class="tbody"><div class="tl3">Input</div><pre>${esc(t.input)}</pre>${r ? `<div class="tl3">${r.error ? 'Error' : 'Result'}</div><pre class="${r.error ? 'e' : ''}">${esc(r.text || '(empty)')}</pre>` : '<div class="tl3">Running…</div>'}</div>` : ''}</div>`;
+  const d = r && r.at && t.at ? durTxt(r.at - t.at) : '';
+  return `<div class="tline ${st} ${open ? 'open' : ''}" data-act="toggleTool" data-id="${t.id}"><div class="th"><i></i><b>${esc(t.name)}</b><span title="${esc(t.detail)}">${esc(t.detail)}</span><em>${d}</em><em class="st">${st === 'run' ? 'running' : st === 'err' ? 'error' : ''}</em></div>${r && r.images && r.images.length ? imgs(r.images, 'tim') : ''}
+    ${open ? `<div class="xbody"><div class="tl3">Input</div><pre>${esc(t.input)}${copyBtn()}</pre>${r ? `<div class="tl3">${r.error ? 'Error' : 'Output'}</div><pre class="${r.error ? 'e' : ''}">${esc(r.text || '(empty)')}${copyBtn()}</pre>` : '<div class="tl3">Running</div>'}</div>` : ''}</div>`;
+}
+const copyBtn = () => `<button type="button" class="iconbtn copybtn" data-act="copyPre" title="Copy">${ic('copy', 13)}</button>`;
+// A group of consecutive tool runs is one execution panel; long groups collapse to the latest steps.
+function xpanel(g) {
+  const res = g.map(t => C.results[t.id]); const running = res.some(r => !r); const errs = res.filter(r => r && r.error).length;
+  const st = running ? 'run' : errs ? 'err' : 'ok';
+  const label = running ? 'Executing' : errs ? `${errs} error${errs > 1 ? 's' : ''}` : 'Completed';
+  const key = 'g:' + g[0].id; const showAll = C.open.has(key);
+  const shown = g.length > 5 && !showAll ? g.slice(-3) : g;
+  return `<div class="je"><div class="jm"><span class="jw">EXEC</span><span class="jt">${hms(g[0].at)}</span></div><div class="xpanel">
+    <div class="xhead" data-act="toggleTool" data-id="${key}" title="${showAll ? 'Collapse' : 'Show all steps'}">${ic('terminal', 13)}<span>${g.length} step${g.length > 1 ? 's' : ''}</span><span class="xs ${st}">${label}</span></div>
+    ${g.length > 5 && !showAll ? `<div class="xmore" data-act="toggleTool" data-id="${key}">${ic('chevron-right', 12)} ${g.length - 3} earlier steps</div>` : ''}${shown.map(toolLine).join('')}</div></div>`;
 }
 
 function drawChatLog(scrollToEnd) {
   const log = $('#clog'); if (!log) return;
   const atBottom = scrollToEnd || log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   const html = []; let group = [];
-  const flush = () => {
-    if (!group.length) return;
-    const g = group; group = [];
-    if (g.length > 5 && !C.open.has('g:' + g[0].id)) html.push(`<div class="tgroup"><div class="tmore" data-act="toggleTool" data-id="g:${g[0].id}">› ${g.length - 3} earlier steps</div>${g.slice(-3).map(toolLine).join('')}</div>`);
-    else html.push(`<div class="tgroup">${g.map(toolLine).join('')}</div>`);
-  };
-  if (C.start > 0) html.push(`<div class="cearly"><button class="btn sm ghost" data-act="chatEarlier">Load earlier messages</button></div>`);
+  const flush = () => { if (group.length) { html.push(xpanel(group)); group = []; } };
+  const who = S.route.view === 'assistant' ? 'ASSIST' : 'AGENT';
+  if (C.start > 0) html.push(`<div class="cearly"><button class="btn sm ghost" data-act="chatEarlier">Load earlier entries</button></div>`);
   for (const it of C.items) {
     if (it.kind === 'tool') { group.push(it); continue; }
     if (it.kind === 'plan') continue;
     flush();
-    if (it.kind === 'user') html.push(`<div class="mu">${imgs(it.images)}${it.text ? `<div class="bubble">${esc(it.text).replace(/\n/g, '<br>')}</div>` : ''}<div class="mt2">${fmtDate(it.at)}</div></div>`);
-    else if (it.kind === 'assistant') html.push(`<div class="ma">${md(it.text)}${imgs(it.images)}</div>`);
+    if (it.kind === 'user') html.push(`<div class="je user"><div class="jm"><span class="jw">YOU</span><span class="jt">${hms(it.at)}</span></div><div>${it.text ? `<div class="jb">${esc(it.text)}</div>` : ''}${imgs(it.images)}</div></div>`);
+    else if (it.kind === 'assistant') html.push(`<div class="je"><div class="jm"><span class="jw">${who}</span><span class="jt">${hms(it.at)}</span></div><div class="ma">${md(it.text)}${imgs(it.images)}</div></div>`);
     else if (it.kind === 'divider') html.push(`<div class="cdiv"><span>${esc(it.text)}</span></div>`);
   }
   flush();
-  for (const p of C.pending) html.push(`<div class="mu pending">${imgs(p.images)}${p.text ? `<div class="bubble">${esc(p.text).replace(/\n/g, '<br>')}</div>` : ''}<div class="mt2">${p.how === 'inbox' ? (p.delivered ? 'Delivered' : 'Queued — delivered at its next step') : 'Sending…'}</div></div>`);
-  if (!C.items.length && !C.pending.length) html.push(`<div class="muted" style="padding:40px;text-align:center">No messages yet.</div>`);
+  for (const p of C.pending) html.push(`<div class="je user pending"><div class="jm"><span class="jw">YOU</span><span class="jt">${p.how === 'inbox' ? (p.delivered ? 'delivered' : 'queued') : 'sending'}</span></div><div>${p.text ? `<div class="jb">${esc(p.text)}</div>` : ''}${imgs(p.images)}${p.how === 'inbox' && !p.delivered ? '<div class="faint small" style="margin-top:4px">Queued: delivered at its next step</div>' : ''}</div></div>`);
+  if (!C.items.length && !C.pending.length) html.push(`<div class="empty small"><b>No entries yet</b>Send an instruction to begin.</div>`);
   log.innerHTML = html.join('');
   if (atBottom) log.scrollTop = log.scrollHeight;
 }
@@ -702,29 +817,32 @@ function drawChatChrome() {
   const [label, color] = STATE[state] || ['Stopped', 'var(--faint)'];
   const name = a?.name || run?.name || 'Session';
   const pid = a?.projectId || run?.projectId;
-  if (S.route.view === 'assistant') {
-    const conv = (asList || []).find(c => c.sessionId === C.sid);
-    const ahead = `<span class="aicon sm">✦</span><div class="ct"><b>Assistant</b><span class="faint small">${esc(conv ? conv.title : 'Conversation')}${a?.model ? ' · ' + esc(modelName(a.model)) : ''}${(a?.cost ?? run?.cost) != null ? ' · $' + (a?.cost ?? run?.cost).toFixed(2) : ''}</span></div>
-      <span class="badge" style="--c:${color}">${label}</span>
-      ${managed ? `<select id="ceffort" title="Reasoning effort. Applies right away.">${effortOpts(run.effort)}</select>
-        <label class="chk small" title="${esc(ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}> ultracode</label>` : ''}
+  const isAs = S.route.view === 'assistant';
+  const conv = isAs ? (asList || []).find(c => c.sessionId === C.sid) : null;
+  const perms0 = managed && run.alive ? (run.pending || []) : [];
+  const [lbl, col] = perms0.length ? ['Awaiting approval', 'var(--status-attention)'] : [label, color];
+  const meta = [pid && !isAs ? `<a href="#/p/${pid}">${esc(projById(pid)?.name || pid)}</a>` : '', isAs ? esc(conv ? conv.title : 'Conversation') : `<span title="${esc(a?.cwd || run?.cwd || '')}">${esc(a?.cwd || run?.cwd || '')}</span>`,
+    a?.model ? esc(modelName(a.model)) : '', a?.context ? K(a.context) + ' context' : '', (a?.cost ?? run?.cost) != null ? '$' + (a?.cost ?? run?.cost).toFixed(2) : ''].filter(Boolean).join(' · ');
+  const row = isAs ? `<div class="crow"><span class="aicon">${ic('message-square-text', 15)}</span><div class="ct"><b>Assistant</b><span>${meta}</span></div><span class="state" style="--c:${col}">${lbl}</span>
       <select id="ashist" title="Earlier conversations"><option value="">History…</option>${(asList || []).map(c => `<option value="${c.sessionId}" ${c.sessionId === C.sid ? 'disabled' : ''}>${esc(c.title)} · ${ago(c.lastActivity)}</option>`).join('')}</select>
-      <button type="button" class="btn sm pri" data-act="asNew">＋ New chat</button>`;
-    if (!$('#chead').contains(document.activeElement) && $('#chead').innerHTML !== ahead) $('#chead').innerHTML = ahead;
-    const ta = $('.cin textarea'); if (ta && !ta.dataset.as) { ta.dataset.as = 1; ta.placeholder = 'Ask anything…  (Enter to send, Shift+Enter for a new line)'; }
-  }
-  const head = `<a class="btn sm ghost" href="#/agents">←</a><i class="cdot ${state}" style="--c:${color}"></i>
-    <div class="ct"><b>${esc(name)}</b><span class="faint small">${pid ? `<a href="#/p/${pid}">${esc(projById(pid)?.name || pid)}</a> · ` : ''}${esc(a?.cwd || run?.cwd || '')}${a?.model ? ' · ' + esc(modelName(a.model)) : ''}${a?.context ? ' · ' + K(a.context) + ' context' : ''}${(a?.cost ?? run?.cost) != null ? ' · $' + (a?.cost ?? run?.cost).toFixed(2) : ''}</span></div>
-    <span class="badge" style="--c:${color}">${label}</span>
-    ${managed ? `<select id="cperm" title="Permissions — changing them restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${{ acceptEdits: 'Edit files', auto: 'Auto', plan: 'Plan only', bypassPermissions: 'Bypass (risky)' }[m]}</option>`).join('')}</select>
-      <label class="chk small"><input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}> read-only</label>
-      <select id="ceffort" title="Reasoning effort. Changes apply right away, without a restart.">${effortOpts(run.effort)}</select>
-      <label class="chk small" title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}> ultracode</label>` : ''}
-    ${managed ? `<button class="btn sm ghost" data-act="addFolder" title="${esc((run.addDirs || []).length ? 'Extra folders: ' + run.addDirs.join(', ') : 'Give this agent access to another folder')}">＋ Folder${(run.addDirs || []).length ? ` (${run.addDirs.length})` : ''}</button>` : ''}
-    ${prodControl(C.sid, managed)}
-    ${a && a.health.suggestFresh ? `<button class="btn sm" data-act="handoff" data-sid="${C.sid}">⟳ Fresh session</button>` : ''}
-    ${a ? `<button class="btn sm ghost danger" data-act="shutdown" data-sid="${C.sid}" title="Shut down">⏻</button>` : managed && !run.alive ? `<button class="btn sm ghost danger" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from the dashboard">✕ Forget</button>` : ''}`;
-  if (S.route.view !== 'assistant' && !$('#chead').contains(document.activeElement) && $('#chead').innerHTML !== head) $('#chead').innerHTML = head;
+      <button type="button" class="btn sm pri" data-act="asNew">${ic('plus', 13)}New chat</button></div>`
+    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div>
+      ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
+      ${a && a.health.suggestFresh ? `<button class="btn sm" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
+      ${a ? `<button class="iconbtn danger" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}</div>`;
+  const PERM = { acceptEdits: 'Edit files', auto: 'Auto', plan: 'Plan only', bypassPermissions: 'Bypass all checks' };
+  const strip = managed ? `<div class="strip">
+      ${!isAs ? `<span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
+      ${run.permissionMode === 'bypassPermissions' ? `<span class="riskflag" title="This agent runs every action without asking">${ic('shield-alert', 12)}No permission checks</span>` : ''}
+      <label class="chk" title="Can read and use board tools, but file-editing tools are disabled"><input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}>Read-only</label><span class="sep"></span>` : ''}
+      <span class="sl">Effort</span><select id="ceffort" title="Reasoning effort. Applies right away, without a restart.">${effortOpts(run.effort)}</select>
+      <label class="chk" title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>Ultracode</label>
+      ${!isAs ? `<span class="sep"></span>${prodControl(C.sid, managed)}<button class="btn sm ghost" data-act="addFolder" title="${esc((run.addDirs || []).length ? 'Extra folders: ' + run.addDirs.join(', ') : 'Give this agent access to another folder')}">${ic('folder-plus', 13)}Folder${(run.addDirs || []).length ? ` (${run.addDirs.length})` : ''}</button>` : ''}
+    </div>` : (!isAs && a ? `<div class="strip"><span class="sl">Claude app session</span><span class="faint small">Settings are controlled in the Claude app.</span><span class="sep"></span>${prodControl(C.sid, false)}</div>` : '');
+  const head = row + strip;
+  if (!$('#chead').contains(document.activeElement) && $('#chead').innerHTML !== head) $('#chead').innerHTML = head;
+  if (isAs) { const ta = $('.cin textarea'); if (ta && !ta.dataset.as) { ta.dataset.as = 1; ta.placeholder = 'Ask anything…'; } }
+
   // status line
   const t = a?.lastTool;
   let status = '';
@@ -737,7 +855,7 @@ function drawChatChrome() {
   $('#cstatus').innerHTML = status;
   // pinned plan
   const plan = currentPlan(C.items);
-  const icon = { completed: '✓', in_progress: '▸', pending: '○' };
+  const icon = { completed: ic('check', 12), in_progress: ic('chevron-right', 12), pending: ic('circle', 9) };
   const ph = plan ? `<div class="cplan">${plan.map(p => `<div class="${p.status}"><i>${icon[p.status] || '○'}</i>${esc(p.content)}</div>`).join('')}</div>` : '';
   if ($('#cplan').innerHTML !== ph) $('#cplan').innerHTML = ph;
   // permission requests waiting on you
@@ -759,7 +877,7 @@ function drawChatChrome() {
   if (cp && !typing && cp.dataset.key !== permKey) { cp.innerHTML = permHtml; cp.dataset.key = permKey; }
   maybeSuggest(state, perms.length > 0);
   // buttons + note
-  const btns = `<button type="button" class="btn sm ghost" data-act="chatAttach" title="Attach images">📎</button>${managed && run.alive && run.busy ? `<button type="button" class="btn sm" data-act="chatInterrupt">Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost" data-act="chatStop">Stop</button>` : ''}<button class="btn pri">Send</button>`;
+  const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button class="btn sm pri">${ic('send', 13)}Send</button>`;
   if ($('#cbtns').innerHTML !== btns) $('#cbtns').innerHTML = btns;
   $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Setup so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
 }
@@ -774,7 +892,7 @@ async function chatSend(text, images = []) {
 function imgs(list, cls = 'cim') { return list && list.length ? `<div class="${cls}">${list.map(u => `<img src="${esc(u)}" data-act="viewImg" alt="image">`).join('')}</div>` : ''; }
 function drawAttach() {
   const el = $('#catt'); if (!el) return;
-  el.innerHTML = C.attach.map((a, i) => `<span class="att"><img src="${a.url}"><button type="button" data-act="unattach" data-i="${i}" title="Remove">✕</button></span>`).join('');
+  el.innerHTML = C.attach.map((a, i) => `<span class="att"><img src="${a.url}"><button type="button" data-act="unattach" data-i="${i}" title="Remove">${ic('x', 11)}</button></span>`).join('');
 }
 async function addImages(files) {
   for (const file of files) {
@@ -834,7 +952,7 @@ function drawSuggest() {
   const el = $('#csug'); const ta = $('form[data-form=chat] textarea'); if (!el || !ta) return;
   const s = C.sug;
   el.innerHTML = s && s.options && s.options.length ? s.options.map(o => `<button type="button" class="sugbtn" data-act="useSug" data-text="${esc(o)}">${esc(o)}</button>`).join('') : '';
-  ta.placeholder = s && s.next ? `${s.next}   ⇥ Tab` : 'Message this agent…  (Enter to send, Shift+Enter for a new line; paste or drop images)';
+  ta.placeholder = s && s.next ? `${s.next}   (Tab to fill)` : (S.route.view === 'assistant' ? 'Ask anything…' : 'Enter instruction…');
 }
 async function permAnswer(el, body) {
   const run = C.data?.run; if (!run) return; el.blur();
@@ -867,7 +985,7 @@ function viewHistory() {
   const end = new Date(); end.setHours(0, 0, 0, 0); const start = new Date(end); start.setDate(start.getDate() - 7 * 20 - end.getDay());
   const max = Math.max(1, ...Object.values(days)); let cells = '';
   for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) { const k = d.toISOString().slice(0, 10); const v = days[k] || 0;
-    cells += `<i title="${k}: ${Math.round(v)} activity" style="${v ? `background:color-mix(in srgb, var(--accent) ${15 + 85 * Math.sqrt(v / max)}%, #1a1e28)` : ''}"></i>`; }
+    cells += `<i title="${k}: ${Math.round(v)} activity" style="${v ? `background:color-mix(in srgb, var(--accent-primary) ${15 + 85 * Math.sqrt(v / max)}%, var(--bg-surface))` : ''}"></i>`; }
   // lanes: last 30 days of session spans
   const t0 = Date.now() - 30 * 86400000; const span = Date.now() - t0;
   const recent = sessions.filter(s => s.lastAt > t0).slice(0, 30);
@@ -891,7 +1009,7 @@ const clipTxt = (s, n) => !s ? '' : s.length > n ? s.slice(0, n - 1) + '…' : s
 function viewSetup() {
   const su = S.state.setup; const bin = su.claude.bin; const q = s => `"${s}"`;
   const hookCfg = JSON.stringify({ hooks: Object.fromEntries(['PostToolUse', 'UserPromptSubmit', 'Stop'].map(e => [e, [{ hooks: [{ type: 'command', command: su.hookCommand || `"${su.node}" "${su.hookPath}"` }] }]])) }, null, 2);
-  const step = (ok, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? '✓' : '!'}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
+  const step = (ok, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : ic('circle-alert', 12)}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
   return `<div class="head"><div><h1>Setup</h1><div class="sub">Three optional integrations. The dashboard works without them; each one unlocks more control.</div></div></div>
   <div class="panel setup">
   ${step(!!bin && su.claude.auth.ok !== false, 'Launch agents from the dashboard', bin ? `Using the Claude Code CLI at <span class="mono">${esc(bin)}</span>.
@@ -902,7 +1020,7 @@ function viewSetup() {
   ${step(su.hookInstalled, 'Message running Claude app sessions', `Lets messages you send from the dashboard reach a Claude app session mid-task (after its next tool call, or when it tries to finish). Add this to <span class="mono">~/.claude/settings.json</span> (merge with any hooks you already have):
      <pre>${esc(hookCfg)}</pre>Without it, messages wait in the agent's inbox until it checks with the dandori inbox tool. Sessions that are idle only see messages once they next run.`)}
   </div>
-  <h2>Agent host</h2><div class="panel row"><div style="flex:1"><b>${su.claude.host && su.claude.host.up ? '✓ Running' : '! Not running'}</b>${su.claude.host && su.claude.host.pid ? ` <span class="faint small">pid ${su.claude.host.pid} · v${su.claude.host.version}</span>` : ''}
+  <h2>Agent host</h2><div class="panel row"><div style="flex:1"><b style="font-weight:500">${su.claude.host && su.claude.host.up ? 'Running' : 'Not running'}</b>${su.claude.host && su.claude.host.pid ? ` <span class="faint small">pid ${su.claude.host.pid} · v${su.claude.host.version}</span>` : ''}
     <div class="muted small">Dashboard-launched agents run in this separate background process, so restarting the dashboard doesn't interrupt them. It starts automatically.${su.claude.host && su.claude.host.version && su.claude.host.version < su.claude.host.latest ? ' <b style="color:var(--warn)">An update is ready: restart the host when no agents are running.</b>' : ''}</div></div>
     ${su.claude.host && su.claude.host.version < su.claude.host.latest ? '<button class="btn" data-act="restartHost">Restart host</button>' : ''}</div>
   <h2>About</h2><div class="panel muted small">Board data lives in <span class="mono">${esc(su.dataDir)}</span>. Everything stays on this machine; the server only accepts requests from localhost.</div>`;
@@ -925,10 +1043,10 @@ function viewAssistant() {
   }
   if (Date.now() - asAt > 4000) { asAt = Date.now(); api('GET', '/api/assistant').then(r => { asList = r.conversations; render(); }).catch(() => {}); }
   const draft = $('#asText') ? $('#asText').value : '';
-  const st = { working: 'var(--busy)', waiting: 'var(--info)', idle: 'var(--idle)', asleep: '#a77bdb', stopped: 'var(--faint)' };
+  const st = { working: 'var(--status-working)', waiting: 'var(--status-attention)', idle: 'var(--status-idle)', asleep: 'var(--status-idle)', stopped: 'var(--text-disabled)' };
   const conv = asList || [];
   return `<div class="assist">
-    <div class="ahead"><div class="aicon">✦</div><h1>Assistant</h1><div class="sub">A regular Claude chat that can see all of Dandori: every project, agent, task, bug and your usage. Ask about your work or anything else.</div></div>
+    <div class="ahead"><div class="aicon">${ic('message-square-text', 16)}</div><h1>Assistant</h1><div class="sub">A regular Claude chat that can see all of Dandori: every project, agent, task, bug and your usage. Ask about your work or anything else.</div></div>
     <form class="acompose" data-form="assistant">
       <textarea id="asText" name="text" rows="3" placeholder="Ask anything… e.g. “What are my agents doing right now?” or “Which project is closest to done?”">${esc(draft)}</textarea>
       <div class="arow"><select name="model" title="Model"><option value="">Default model</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select><select name="effort" title="Reasoning effort">${effortOpts(agentDefaults().effort)}</select><label class="chk small" title="${esc(ULTRA_HINT)}"><input type="checkbox" name="ultracode" ${agentDefaults().ultracode ? 'checked' : ''}> Ultracode</label><span class="faint small">Enter to send · Shift+Enter for a new line</span><button class="btn pri">Ask</button></div>
@@ -948,12 +1066,14 @@ const resetIn = t => {
 };
 // The sidebar shows the 5-hour window and the all-models week; model-specific weekly caps are on the Settings page.
 const mainLimits = u => (u?.limits || []).filter(l => l.group === 'session' || l.key === 'weekly_all');
+// compact rectangular gauge: label · bar · measured percent, reset time beneath
+const gauge = l => `<div class="gauge ${l.level}" title="${esc(l.label)}: ${Math.round(l.percent)}% used (measured by Anthropic)${l.resetsAt ? ' · resets ' + fmtDate(l.resetsAt) : ''}"><span>${esc(l.label)}</span><span class="gt"><i style="width:${Math.min(100, l.percent)}%"></i></span><span class="gv">${Math.round(l.percent)}%</span>${l.resetsAt ? `<span class="gr">${resetIn(l.resetsAt)}</span>` : ''}</div>`;
 function renderUsageNav() {
   const el = $('#usage'); const st = S.state; const u = st.usage;
   if (!st.app?.usage.show || !u) { el.hidden = true; return; }
   const ls = mainLimits(u);
-  const html = ls.length ? ls.map(l => `<div class="ur ${l.level}"><div class="top"><span>${esc(l.label)}</span><b>${Math.round(l.percent)}%</b></div><div class="bar"><span style="width:${Math.min(100, l.percent)}%"></span></div><div class="rs">${resetIn(l.resetsAt)}</div></div>`).join('')
-    : `<div class="err">Usage: ${esc(u.error || 'not available')}</div>`;
+  const html = ls.length ? ls.map(gauge).join('') + (u.stale ? `<div class="uerr" title="${esc(u.stale)}">Last refresh failed; showing earlier figures</div>` : '')
+    : `<div class="uerr">Usage unavailable: ${esc(u.error || 'no data')}</div>`;
   if (el.innerHTML !== html) el.innerHTML = html;
   el.hidden = false;
 }
@@ -984,16 +1104,31 @@ function viewSettings() {
   <h2>Claude usage</h2><div class="panel">
     ${srow('Show usage in the sidebar', 'Your 5-hour and weekly plan usage, read from the Claude account Claude Code is logged in with.', sw('usage.show', a.usage.show))}
     ${srow('Refresh every', '', `<select data-set="usage.refreshMin" data-num="1" ${a.usage.show ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30].map(m => `<option value="${m}" ${a.usage.refreshMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select>`, 'sub ' + (a.usage.show ? '' : 'off'))}
-    ${a.usage.show ? `<div class="ubig">${u && u.limits.length ? u.limits.map(l => `<div class="ur ${l.level}"><div class="top"><span class="muted">${esc(l.label)}</span><b>${Math.round(l.percent)}%</b></div><div class="bar"><span style="width:${Math.min(100, l.percent)}%"></span></div><div class="faint small">${l.resetsAt ? resetIn(l.resetsAt) + ' · ' + fmtDate(l.resetsAt) : ''}</div></div>`).join('') : `<div class="muted small">${esc(u?.error || 'Loading…')}</div>`}</div>
+    ${a.usage.show ? `<div class="ubig">${u && u.limits.length ? u.limits.map(l => `<div class="gauge ${l.level}"><div class="top"><span>${esc(l.label)}</span><span class="gv">${Math.round(l.percent)}%</span></div><span class="gt"><i style="width:${Math.min(100, l.percent)}%"></i></span><span class="gr">${l.resetsAt ? resetIn(l.resetsAt) + ' · ' + fmtDate(l.resetsAt) : ''}</span></div>`).join('') : `<div class="muted small">${esc(u?.error || 'Loading…')}</div>`}</div>
       <div class="srow"><div class="lbl faint small">${u ? `Updated ${ago(u.at)} ago${u.plan ? ' · ' + esc(u.plan) + ' plan' : ''}${u.stale ? ' · last refresh failed: ' + esc(u.stale) : ''}` : ''}</div><button class="btn sm" data-act="refreshUsage">Refresh now</button></div>` : ''}
   </div>
   <h2>New agents</h2><div class="panel">
     ${srow('Default effort', 'Reasoning effort that new agents and Assistant chats start with. Higher effort is more thorough and uses more of your plan. You can change it per agent from its chat page.', `<select data-set="agentDefaults.effort">${effortOpts(a.agentDefaults.effort)}</select>`)}
     ${srow('Ultracode by default', esc(ULTRA_HINT), sw('agentDefaults.ultracode', a.agentDefaults.ultracode))}
   </div>
+  <h2>Workspace</h2><div class="panel">
+    ${srow('IDE mode', 'Adds a Workspace: code editor (Monaco), file explorer with git status and agent presence, terminals, search and quick open, and sending code to an agent. Off by default; turning it off hides it again and changes nothing else.', sw('ideMode', !!a.ideMode))}
+  </div>
+  <h2>Appearance <span class="note2">this device</span></h2><div class="panel">
+    ${srow('Interface scale', 'Scales the whole interface. Your system display scaling still applies.', `<select data-appear="scale">${[85, 90, 100, 110, 125, 150].map(v => `<option value="${v}" ${appearance().scale === v ? 'selected' : ''}>${v}%</option>`).join('')}</select>`)}
+    ${srow('Density', 'Compact uses slightly smaller controls and text to fit more on screen.', `<select data-appear="density"><option value="normal" ${appearance().density === 'normal' ? 'selected' : ''}>Normal</option><option value="compact" ${appearance().density === 'compact' ? 'selected' : ''}>Compact</option></select>`)}
+    ${srow('Theme', 'Iron is the standard warm dark palette; Graphite is a cooler neutral variant.', `<select data-appear="theme"><option value="iron" ${appearance().theme !== 'graphite' ? 'selected' : ''}>Iron</option><option value="graphite" ${appearance().theme === 'graphite' ? 'selected' : ''}>Graphite</option></select>`)}
+    ${srow('Accent intensity', 'How strong the vermilion accent is.', `<select data-appear="accent"><option value="normal" ${appearance().accent !== 'low' ? 'selected' : ''}>Standard</option><option value="low" ${appearance().accent === 'low' ? 'selected' : ''}>Subdued</option></select>`)}
+    ${srow('Motion', 'Follow the system setting, or turn interface animation off.', `<select data-appear="motion"><option value="system" ${appearance().motion !== 'reduce' ? 'selected' : ''}>Follow system</option><option value="reduce" ${appearance().motion === 'reduce' ? 'selected' : ''}>Reduced</option></select>`)}
+    ${srow('Agent grid density', 'Panel size on the Agents page.', `<select data-appear="grid">${[['dense', 'Dense'], ['normal', 'Normal'], ['wide', 'Wide']].map(([k, l]) => `<option value="${k}" ${appearance().grid === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${srow('Board cards', 'Expanded cards show system, actions and flags; compact cards show title, agent and estimate.', `<select data-appear="board"><option value="expanded" ${appearance().board !== 'compact' ? 'selected' : ''}>Expanded</option><option value="compact" ${appearance().board === 'compact' ? 'selected' : ''}>Compact</option></select>`)}
+    ${srow('Sidebar', 'Collapse the sidebar to icons. Also available from the button beside the logo.', `<select data-appear="collapsed"><option value="0" ${!appearance().collapsed ? 'selected' : ''}>Expanded</option><option value="1" ${appearance().collapsed ? 'selected' : ''}>Icons only</option></select>`)}
+  </div>
   <h2>Chat</h2><div class="panel">
     ${srow('Reply suggestions', 'Clickable answers when an agent asks you something, and a Tab-to-fill prediction in the message box. Made by a quick Haiku call each time an agent finishes a turn (about $0.001 each).', sw('suggestions', S.state.settings?.suggestions !== false))}
-  </div></div>`;
+  </div>
+  <h2>About</h2><div class="panel"><div class="about">${BRAND.mark(28)}<div style="flex:1"><div style="font-weight:500;font-size:15px">Dandori <span class="num faint" style="font-size:12px">v${esc(S.state.version || '')}</span></div><div class="muted small">A control room for supervising a team of Claude Code agents.</div><div class="faint small" style="margin-top:4px">Free software under the GNU Affero General Public License v3.0 · <a href="https://github.com/Felstitch/Dandori" target="_blank" rel="noopener">source</a></div></div>${BRAND.kanji(26, 'var(--text-secondary)')}</div></div>
+  </div>`;
 }
 // ---------- phone & remote access (managed only from the PC) ----------
 let rs = null, rsAt = 0, rsBusy = false;
@@ -1097,7 +1232,7 @@ function itemModal(kind, item, extra = {}) {
     <form class="form" data-form="item" data-kind="${kind}" data-id="${item.id || ''}">${f}
     ${!isNew && item.parentId !== undefined ? '' : ''}${extra.parentId ? `<input type="hidden" name="parentId" value="${extra.parentId}">` : ''}
     <div class="acts">${!isNew ? `<button type="button" class="btn danger left" data-act="deleteItem" data-id="${item.id}">Delete</button>` : ''}
-      ${kind === 'task' && !isNew ? `<button type="button" class="btn" data-act="dispatch" data-task="${item.id}">▶ Dispatch agent</button>` : ''}
+      ${kind === 'task' && !isNew ? `<button type="button" class="btn" data-act="dispatch" data-task="${item.id}">${ic('play', 13)}Dispatch agent</button>` : ''}
       <button type="button" class="btn" data-act="closeModal">Cancel</button><button class="btn pri">${isNew ? 'Create' : 'Save'}</button></div></form>`, kind === 'task' || kind === 'directive');
   // remember what's open so it can follow changes agents make while you look at it
   S.openItem = isNew ? null : { pid, kind, id: item.id, sig: itemSig(item), dirty: false };
@@ -1203,7 +1338,7 @@ async function refreshDrawer() {
     if (!$('#dperm').matches(':focus')) { $('#dperm').value = r.permissionMode; $('#dro').checked = !!r.readOnly; }
     $('#drawer .t').innerHTML = `${esc(r.name)} <span class="faint small" style="font-weight:400">${r.alive ? (r.busy ? 'working' : 'idle') : 'ended'} · ${esc(r.cwd)}</span>`;
     const log = $('#dlog'); const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-    log.innerHTML = r.log.map(l => `<div class="l ${l.kind}">${esc(l.kind === 'tool' ? '› ' + l.text : l.text)}</div>`).join('');
+    log.innerHTML = r.log.map(l => `<div class="l ${l.kind}">${esc(l.kind === 'tool' ? '> ' + l.text : l.text)}</div>`).join('');
     if (atBottom) log.scrollTop = log.scrollHeight;
   } catch (e) { clearInterval(drawerTimer); }
 }
@@ -1293,6 +1428,11 @@ const ACT = {
   async dismiss(el) { await api('POST', '/api/dismiss', { key: el.dataset.key }).catch(fail); poll(); },
   agentFilter(el) { S.agentFilter = localStorage.db_af = el.dataset.f; render(true); },
   issueFilter(el) { S.issueFilter = el.dataset.f; render(true); },
+  gridDensity(el) { setAppearance({ grid: el.dataset.g }); render(true); },
+  boardDensity(el) { setAppearance({ board: el.dataset.d }); render(true); },
+  async enableIde() { await saveSetting('ideMode', true); wsMounted = null; render(true); },
+  chatExpand() { const f = $('.cin'); if (f) { f.classList.toggle('expanded'); f.querySelector('textarea').focus(); } },
+  copyPre(el, e) { e.stopPropagation(); const pre = el.closest('pre'); const txt = [...pre.childNodes].filter(n => n !== el).map(n => n.textContent).join(''); navigator.clipboard.writeText(txt).then(() => toast('Copied'), fail); },
   compact() { S.compact = !S.compact; localStorage.db_compact = S.compact ? '1' : '0'; render(true); },
   newItem(el) { if (!curProject()) return; itemModal(el.dataset.kind, null, el.dataset.parent ? { parentId: el.dataset.parent } : {}); },
   editItem(el) {
@@ -1334,6 +1474,9 @@ document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.set) return saveSetting(el.dataset.set, el.type === 'checkbox' ? el.checked : el.dataset.num ? Number(el.value) : el.value);
   if (el.dataset.act === 'taskSystem') { S.taskSystem = el.value; render(true); }
+  if (el.dataset.act === 'taskAgent') { S.taskAgent = el.value; render(true); }
+  if (el.dataset.actChange === 'groupAgents') { localStorage.db_groupAgents = el.checked ? '1' : '0'; render(true); }
+  if (el.dataset.appear) { const k = el.dataset.appear; setAppearance({ [k]: k === 'scale' ? Number(el.value) : k === 'collapsed' ? el.value === '1' : el.value }); toast('Appearance updated'); render(true); return; }
   if (el.dataset.prod) { api('POST', `/api/sessions/${el.dataset.prod}/prod`, { enabled: el.checked }).then(() => { toast(el.checked ? 'Auto-prod on' : 'Auto-prod off'); poll(); }).catch(fail); }
   if (el.dataset.prodmin) { api('POST', `/api/sessions/${el.dataset.prodmin}/prod`, { minutes: el.value }).then(() => { toast(`Interval set to ${el.value} min`); poll(); }).catch(fail); }
   if (el.dataset.actChange === 'remoteToggle') {
@@ -1453,6 +1596,7 @@ function syncAnimations() {
 }
 
 S.route = parseRoute();
+initShell();
 poll(); setInterval(poll, 2500);
 setInterval(() => { if (S.state) render(); }, 1000);
 

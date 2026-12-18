@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Dandori</title>
-<meta name="theme-color" content="#0d0f14">
+<meta name="theme-color" content="#101110">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -12,41 +12,68 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dandori">
+<script>
+  window.__errs = []; window.addEventListener("error", function (e) { window.__errs.push((e.message || "error") + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno); });
+  // apply appearance preferences before first paint (no flash of the wrong density or sidebar)
+  (function () { try {
+    var a = JSON.parse(localStorage.db_appearance || '{}'), h = document.documentElement;
+    if (a.collapsed) h.classList.add('nav-collapsed');
+    if (a.density === 'compact') h.classList.add('density-compact');
+    if (a.motion === 'reduce') h.classList.add('reduce-motion');
+    if (a.accent === 'low') h.classList.add('accent-low');
+    if (a.theme === 'graphite') h.classList.add('theme-graphite');
+    if (a.grid && a.grid !== 'normal') h.classList.add('grid-' + a.grid);
+    if (a.scale && a.scale !== 100) h.style.zoom = a.scale / 100;
+    if (/Electron/.test(navigator.userAgent)) h.classList.add('app-chrome');
+  } catch (e) {} })();
+</script>
+<link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/workspace.css">
 </head>
 <body>
-<header id="mbar"><button id="menuBtn" aria-label="Menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <a class="mtitle" href="#/">Dandori</a><b class="pill" id="mAttn"></b><a class="mbtn" href="#/assistant" aria-label="Assistant">✦</a></header>
+<header id="topbar">
+  <div class="crumbs" id="crumbs"></div>
+  <button class="cmdk" id="cmdk" title="Command palette (Ctrl+Shift+P)"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></button>
+  <a class="idebadge" id="idebadge" href="#/workspace" title="IDE mode is on: open the workspace" hidden>IDE</a>
+</header>
+<header id="mbar"><button id="menuBtn" aria-label="Menu"></button>
+  <a class="mtitle" href="#/" id="mtitle">dandori</a><b class="pill" id="mAttn"></b><a class="mbtn" href="#/assistant" aria-label="Assistant" id="mAssist"></a></header>
 <div id="navback"></div>
 <aside id="nav">
-  <div class="brand">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-    Dandori
+  <div class="brand"><span id="brandMark"></span><a class="wm" href="#/">dandori</a><span class="ver" id="ver"></span>
+    <button class="iconbtn collapse" id="collapseBtn" title="Collapse sidebar"></button></div>
+  <div class="navscroll">
+    <nav id="mainNav">
+      <a href="#/" data-v="overview" data-ic="layout-dashboard"><span class="nm">Overview</span><b class="pill" id="navAttn"></b></a>
+      <a href="#/assistant" data-v="assistant" data-ic="message-square-text"><span class="nm">Assistant</span></a>
+      <a href="#/agents" data-v="agents" data-ic="bot"><span class="nm">Agents</span><b class="pill busy" id="navBusy"></b></a>
+      <a href="#/workspace" data-v="workspace" data-ic="code" id="navWorkspace" hidden><span class="nm">Workspace</span></a>
+      <a href="#/pipeline" data-v="pipeline" data-ic="workflow"><span class="nm">Pipeline</span></a>
+      <a href="#/history" data-v="history" data-ic="history"><span class="nm">History</span></a>
+      <a href="#/setup" data-v="setup" data-ic="plug"><span class="nm">Setup</span><b class="pill warn" id="navSetup"></b></a>
+    </nav>
+    <div class="navsec" data-sec="projects"><span>Projects</span><button class="mini" id="addProj" title="Add project"></button></div>
+    <nav id="projNav" class="projnav"></nav>
+    <div class="navsec" data-sec="agents"><span>Agents</span></div>
+    <nav id="agentNav" class="agentnav"></nav>
   </div>
-  <nav>
-    <a href="#/" data-v="overview"><span>◎</span>Overview <b class="pill" id="navAttn"></b></a>
-    <a href="#/assistant" data-v="assistant"><span>✦</span>Assistant</a>
-    <a href="#/agents" data-v="agents"><span>◉</span>Agents <b class="pill busy" id="navBusy"></b></a>
-    <a href="#/pipeline" data-v="pipeline"><span>⇶</span>Pipeline</a>
-    <a href="#/history" data-v="history"><span>≋</span>History</a>
-    <a href="#/setup" data-v="setup"><span>⚙</span>Setup <b class="pill warn" id="navSetup"></b></a>
-  </nav>
-  <div class="navsec">Projects <button class="mini" id="addProj" title="Add project">+</button></div>
-  <nav id="projNav"></nav>
-  <div class="navsec">Agents</div>
-  <nav id="agentNav" class="agentnav"></nav>
-  <div class="spacer"></div>
-  <a class="usage" id="usage" href="#/settings" title="Claude plan usage · click for settings" hidden></a>
-  <button class="launch" id="launchBtn">＋ New agent</button>
   <div class="navfoot">
-    <div class="live" id="live"><i></i><span>live</span></div>
-    <a class="gear" id="gear" href="#/settings" title="Settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
+    <a class="usage" id="usage" href="#/settings" title="Claude plan usage. Click for settings" hidden></a>
+    <button class="launch" id="launchBtn" title="Start a new agent"><span>New agent</span></button>
+    <div class="svcrow"><div class="live" id="live"><i></i><span>Connecting</span></div><a class="gear" id="gear" href="#/settings" title="Settings"></a></div>
   </div>
 </aside>
 <main id="view"></main>
 <div id="modal" hidden></div>
 <div id="drawer" hidden></div>
-<div id="toast"></div>
+<div id="palette" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/icons.js"></script>
+<script src="/brand.js"></script>
 <script src="/app.js"></script>
+<script src="/workspace.js"></script>
+<script src="/lead.js"></script>
+<script src="/palette.js"></script>
 </body>
 </html>

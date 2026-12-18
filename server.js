@@ -15,10 +15,12 @@ const runner = require('./lib/runner');
 const { nodeRuntime, hookCommand } = require('./lib/node-runtime');
 const usage = require('./lib/usage');
 const remote = require('./lib/remote');
+const APP_VERSION = require('./package.json').version;
+const plugins = {}; // feature modules, loaded near the end of this file
 
 // ---------------- app settings (desktop app behaviour, notifications, usage meter) ----------------
 const APP_DEFAULTS = {
-  closeToTray: true, launchAtStartup: false, startHidden: true,
+  closeToTray: true, launchAtStartup: false, startHidden: true, ideMode: false,
   notify: { enabled: true, onlyWhenAway: true, needsYou: true, finished: true, problems: true, usage: true, sound: true },
   usage: { show: true, refreshMin: 5 },
   agentDefaults: { effort: '', ultracode: false },
@@ -30,7 +32,7 @@ function appSettings() {
 }
 function saveAppSettings(b) {
   const cur = appSettings(); const pick = (src, def) => Object.fromEntries(Object.keys(def).filter(k => src && src[k] !== undefined).map(k => [k, typeof def[k] === 'number' ? Math.max(1, Math.min(60, Number(src[k]) || def[k])) : !!src[k]]));
-  const next = { ...cur, ...pick(b, { closeToTray: true, launchAtStartup: true, startHidden: true }),
+  const next = { ...cur, ...pick(b, { closeToTray: true, launchAtStartup: true, startHidden: true, ideMode: true }),
     notify: { ...cur.notify, ...pick(b.notify, APP_DEFAULTS.notify) }, usage: { ...cur.usage, ...pick(b.usage, APP_DEFAULTS.usage) },
     agentDefaults: { ...cur.agentDefaults, ...(b.agentDefaults && b.agentDefaults.effort !== undefined ? { effort: EFFORTS.includes(b.agentDefaults.effort) ? b.agentDefaults.effort : '' } : {}), ...(b.agentDefaults && b.agentDefaults.ultracode !== undefined ? { ultracode: !!b.agentDefaults.ultracode } : {}) } };
   delete next.suggestions; G().appSettings = next;
@@ -198,6 +200,7 @@ function agentTool({ tool, args = {}, agent, project, cwd }) {
   // map run ids to their session ids
   const run = liveRuns().find(r => r.id === agent);
   const me = (run && run.sessionId) || agent || ('agent@' + path.basename(cwd || '?'));
+  if (plugins.lead && plugins.lead.TOOLS && plugins.lead.TOOLS[tool]) return plugins.lead.tool(tool, args, { me, run, agent, project, cwd }); // before the Assistant's: project-scoped
   if (ASSISTANT_TOOLS[tool]) return ASSISTANT_TOOLS[tool](args);
   const pid = args.project ? findProjectId(args.project) : resolveProject(project, cwd, me);
   if (args.project && !pid) return { error: `No project matches "${args.project}". Projects: ${G().projects.map(p => `${p.name} (${p.id})`).join(', ')}` };
@@ -287,7 +290,7 @@ async function discover() {
 const routes = [];
 const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
-route('GET', '/api/state', (q, b, u, req) => ({ client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 route('POST', '/api/projects', async (q, b) => {
@@ -614,7 +617,7 @@ route('GET', '/api/assistant', () => {
 });
 route('POST', '/api/assistant/current', (q, b) => { const a = assistantStore(); a.current = b.sessionId && a.sessions[b.sessionId] ? b.sessionId : null; store.saveGlobal(); return { current: a.current }; });
 route('DELETE', '/api/assistant/:sid', ({ sid }) => { const a = assistantStore(); if (a.current === sid) a.current = null; delete a.sessions[sid]; store.saveGlobal(); return { ok: true }; });
-route('POST', '/api/tool', (q, b) => { const r = agentTool(b); return r && r.error ? Promise.reject(new Error(r.error)) : { result: r }; });
+route('POST', '/api/tool', async (q, b) => { const r = await agentTool(b); return r && r.error ? Promise.reject(new Error(r.error)) : { result: r }; });
 route('GET', '/api/setup', () => setupStatus());
 
 // ---------- remote access: pairing page and PC-only management ----------
@@ -654,7 +657,7 @@ route('POST', '/api/remote/pair', async () => {
 });
 route('DELETE', '/api/remote/devices/:id', ({ id }) => { remote.revoke(id); return { ok: true }; });
 
-const MIME = { '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const MIME = { '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const cls = remote.classify(req);
@@ -684,16 +687,45 @@ const server = http.createServer(async (req, res) => {
         const params = Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
         const out = await r.fn(params, b, url, req);
         return send(res, 200, out ?? { ok: true });
-      } catch (e) { return send(res, 400, { error: e.message }); }
+      } catch (e) { return send(res, e.status || 400, { error: e.message }); }
     }
     return send(res, 404, { error: 'Not found' });
   }
+  // bundled third-party front-end libraries (fonts, editor, terminal), served read-only from node_modules
+  const vend = /^\/vendor\/(fontsource|monaco|xterm|xterm-fit)\/(.+)$/.exec(url.pathname);
+  if (vend) {
+    const base = { fontsource: '@fontsource', monaco: 'monaco-editor/min', xterm: '@xterm/xterm', 'xterm-fit': '@xterm/addon-fit' }[vend[1]];
+    const root = path.join(path.dirname(require.resolve('qrcode/package.json')), '..', ...base.split('/'));
+    const vf = path.normalize(path.join(root, decodeURIComponent(vend[2])));
+    if (!vf.startsWith(root) || !fs.existsSync(vf) || fs.statSync(vf).isDirectory()) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(vf)] || 'application/octet-stream', 'Cache-Control': 'max-age=604800' });
+    return fs.createReadStream(vf).pipe(res);
+  }
   let f = path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname));
-  if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(PUBLIC, 'index.html');
+  if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) {
+    if (path.extname(url.pathname)) { res.writeHead(404); return res.end(); } // a missing asset is a 404, not the app page
+    f = path.join(PUBLIC, 'index.html');
+  }
   res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
   fs.createReadStream(f).pipe(res);
 });
 // Started directly (node server.js) or loaded by the desktop app (electron/main.js), which waits on `ready`.
+// ---------- feature modules (lib/ide.js: IDE workspace; lib/lead.js: project Lead agents) ----------
+// Each exports attach(ctx). They register routes with ctx.route and may handle WebSocket upgrades on ctx.server
+// (call ctx.authorizeUpgrade(req) first). A module that fails to load is reported and skipped.
+function authorizeUpgrade(req) {
+  const cls = remote.classify(req);
+  if (cls.local) { const o = req.headers.origin; return !o || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o) ? { ok: true, remote: false } : { ok: false }; }
+  const ok = remote.remoteAllowed(req, cls); if (!ok.ok) return { ok: false };
+  const device = remote.deviceFor(req); return device ? { ok: true, remote: true, device } : { ok: false };
+}
+const pluginCtx = { route, server, store, G, projMeta, PORT, DATA_DIR: store.DATA_DIR, runner, agents, gitlib, remote, appSettings,
+  liveAgents, liveRuns, agentList, runList, refreshGit, gitCache, taskBrief, isAssistantSession, authorizeUpgrade, invalidateAgents: () => { agentCache.at = 0; } };
+for (const name of ['ide', 'lead']) {
+  try { plugins[name] = require('./lib/' + name); if (plugins[name].attach) plugins[name].attach(pluginCtx); }
+  catch (e) { if (e.code !== 'MODULE_NOT_FOUND' || !String(e.message).includes('lib' + path.sep + name) && !String(e.message).includes('lib/' + name)) console.error(`Module ${name} failed to load:`, e.message); plugins[name] = null; }
+}
+
 const ready = new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(PORT, '127.0.0.1', () => { server.off('error', reject); console.log(`Dandori running at http://localhost:${PORT}  (data in ${store.DATA_DIR})`); resolve(PORT); });
