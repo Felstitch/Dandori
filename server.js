@@ -1,0 +1,702 @@
+// Dandori — local development management dashboard for Claude agents.
+// Run:  node server.js   then open http://localhost:4317
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { spawn } = require('child_process');
+
+const PORT = Number(process.env.PORT) || 4317;
+process.env.PORT = String(PORT);
+const store = require('./lib/store');
+const gitlib = require('./lib/git');
+const agents = require('./lib/agents');
+const runner = require('./lib/runner');
+const { nodeRuntime, hookCommand } = require('./lib/node-runtime');
+const usage = require('./lib/usage');
+const remote = require('./lib/remote');
+
+// ---------------- app settings (desktop app behaviour, notifications, usage meter) ----------------
+const APP_DEFAULTS = {
+  closeToTray: true, launchAtStartup: false, startHidden: true,
+  notify: { enabled: true, onlyWhenAway: true, needsYou: true, finished: true, problems: true, usage: true, sound: true },
+  usage: { show: true, refreshMin: 5 },
+  agentDefaults: { effort: '', ultracode: false },
+};
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+function appSettings() {
+  const s = G().appSettings || {};
+  return { ...APP_DEFAULTS, ...s, notify: { ...APP_DEFAULTS.notify, ...(s.notify || {}) }, usage: { ...APP_DEFAULTS.usage, ...(s.usage || {}) }, agentDefaults: { ...APP_DEFAULTS.agentDefaults, ...(s.agentDefaults || {}) }, suggestions: G().suggestions !== false };
+}
+function saveAppSettings(b) {
+  const cur = appSettings(); const pick = (src, def) => Object.fromEntries(Object.keys(def).filter(k => src && src[k] !== undefined).map(k => [k, typeof def[k] === 'number' ? Math.max(1, Math.min(60, Number(src[k]) || def[k])) : !!src[k]]));
+  const next = { ...cur, ...pick(b, { closeToTray: true, launchAtStartup: true, startHidden: true }),
+    notify: { ...cur.notify, ...pick(b.notify, APP_DEFAULTS.notify) }, usage: { ...cur.usage, ...pick(b.usage, APP_DEFAULTS.usage) },
+    agentDefaults: { ...cur.agentDefaults, ...(b.agentDefaults && b.agentDefaults.effort !== undefined ? { effort: EFFORTS.includes(b.agentDefaults.effort) ? b.agentDefaults.effort : '' } : {}), ...(b.agentDefaults && b.agentDefaults.ultracode !== undefined ? { ultracode: !!b.agentDefaults.ultracode } : {}) } };
+  delete next.suggestions; G().appSettings = next;
+  if (b.suggestions !== undefined) G().suggestions = !!b.suggestions;
+  store.saveGlobal(); return appSettings();
+}
+const usageNow = () => appSettings().usage.show ? usage.get(appSettings().usage.refreshMin * 60000) : null;
+
+const PUBLIC = path.join(__dirname, 'public');
+
+// Agent-side scripts live in a stable folder (~/.dandori/bin) so Claude's settings never point
+// into wherever this app happens to be unpacked. Refreshed on every start.
+const BIN = path.join(store.DATA_DIR, 'bin');
+const HOOK_PATH = path.join(BIN, 'inbox-hook.js');
+const MCP_PATH = path.join(BIN, 'board-mcp.js');
+fs.mkdirSync(BIN, { recursive: true });
+fs.copyFileSync(path.join(__dirname, 'hooks', 'inbox-hook.js'), HOOK_PATH);
+fs.copyFileSync(path.join(__dirname, 'mcp', 'board-mcp.js'), MCP_PATH);
+const G = () => store.global;
+const projMeta = id => G().projects.find(p => p.id === id);
+
+// ---------------- helpers ----------------
+function send(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); }
+function body(req) {
+  return new Promise((resolve, reject) => {
+    let d = ''; req.on('data', c => { d += c; if (d.length > 60e6) req.destroy(); });
+    req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch (e) { reject(new Error('Bad JSON')); } });
+  });
+}
+const liveRuns = () => runner.list();
+let agentCache = { at: 0, data: [] };
+function liveAgents() {
+  if (Date.now() - agentCache.at < 1500) return agentCache.data;
+  agentCache = { at: Date.now(), data: agents.liveAgents(liveRuns()) };
+  return agentCache.data;
+}
+
+function projectSummary(meta) {
+  const p = store.getProject(meta.id); const m = store.metrics(p);
+  const snap = gitCache[meta.id];
+  return { ...meta, metrics: { completion: m.completion, remaining: m.remaining, etaDays: m.etaDays, counts: m.counts, openBugs: m.openBugs, openDebt: m.openDebt, criticalBugs: m.criticalBugs, velocityPerDay: m.velocityPerDay },
+    counts: { directives: p.directives.length, systems: p.systems.length, tasks: p.tasks.length },
+    git: snap && !snap.error ? { conflicts: snap.conflicts.length, overlaps: snap.overlaps.length, worktrees: snap.worktrees.length, base: snap.base } : snap ? { error: snap.error } : null };
+}
+
+// git snapshots refreshed in the background so the overview stays fast
+const gitCache = {};
+async function refreshGit(id, force) { const meta = projMeta(id); if (!meta) return null; gitCache[id] = await gitlib.snapshot(meta, { force }); return gitCache[id]; }
+setInterval(() => { for (const p of G().projects) refreshGit(p.id).catch(() => {}); }, 20000).unref();
+setTimeout(() => { for (const p of G().projects) refreshGit(p.id).catch(() => {}); }, 100);
+
+// ---------------- attention feed ----------------
+function attention() {
+  const items = []; const live = liveAgents(); const dis = G().dismissed;
+  const add = (key, level, text, ref) => { if (!dis[key]) items.push({ key, level, text, ref }); };
+  for (const a of live) {
+    if (isAssistantSession(a.sessionId)) { for (const p of a.permRequests || []) add('perm:' + p.requestId, 'high', `The Assistant is asking permission: ${p.tool} ${p.description}`.trim(), { view: 'assistant' }); continue; }
+    for (const p of a.permRequests || []) add('perm:' + p.requestId, 'high', p.toolName === 'AskUserQuestion' ? `${a.name} asks: ${(p.input?.questions || [])[0]?.question || 'a question'}` : `${a.name} is asking permission: ${p.tool} ${p.description}`.trim(),
+      { session: a.sessionId, action: p.toolName === 'AskUserQuestion' ? 'chat' : 'perm', run: a.runId, req: p.requestId, always: (p.suggestions || []).length > 0, mode: a.permissionMode });
+    if ((a.permRequests || []).length) {}
+    else if (a.state === 'waiting') add('needs:' + a.sessionId + ':' + (a.lastActivity || 0), 'high', `${a.name} is waiting on your answer.`, { session: a.sessionId, action: 'chat' });
+    if (a.state === 'asleep') continue;
+    if (a.health.suggestFresh) add('fresh:' + a.sessionId + ':' + a.compactions, 'med', `${a.name} is getting heavy — ${a.health.tips.map(t => t.text.replace(/\.$/, '')).join('; ')}. Consider a fresh session with a handoff brief.`, { session: a.sessionId, action: 'handoff' });
+    for (const t of a.health.tips) if (/Stuck|going in circles/.test(t.text)) add('stuck:' + a.sessionId + ':' + t.text, 'high', `${a.name}: ${t.text}`, { session: a.sessionId });
+  }
+  for (const meta of G().projects) {
+    const p = store.getProject(meta.id); const m = store.metrics(p); const snap = gitCache[meta.id];
+    if (snap && !snap.error) {
+      for (const c of snap.conflicts) add(`conflict:${meta.id}:${c.a}:${c.b}:${c.files.join(',')}`, 'high', `${meta.name}: ${c.b} conflicts with ${c.a} in ${c.files.slice(0, 3).join(', ')}${c.files.length > 3 ? ` +${c.files.length - 3}` : ''}.`, { project: meta.id, tab: 'git' });
+      if (snap.overlaps.length) add(`overlap:${meta.id}:${snap.overlaps.map(o => o.file).join(',')}`, 'med', `${meta.name}: ${snap.overlaps.length} file${snap.overlaps.length > 1 ? 's are' : ' is'} being changed in more than one worktree.`, { project: meta.id, tab: 'git' });
+    }
+    for (const s of p.systems) {
+      const blk = m.systems[s.id].blockedBy; const active = p.tasks.some(t => t.systemId === s.id && t.stage === 'in_progress');
+      if (blk.length && active) add(`blocked:${meta.id}:${s.id}:${blk.join(',')}`, 'med', `${meta.name}: ${s.name} has work in progress but depends on unfinished ${blk.map(b => p.systems.find(x => x.id === b)?.name || b).join(', ')}.`, { project: meta.id, tab: 'systems' });
+    }
+    const liveIds = new Set(live.map(a => a.sessionId));
+    for (const t of p.tasks) {
+      if (t.stage === 'in_progress' && t.assignee && !liveIds.has(t.assignee) && Date.now() - t.updated > 3600000)
+        add(`stale:${meta.id}:${t.id}:${t.assignee}`, 'low', `${meta.name}: ${t.id} "${t.title}" is in progress but its agent is no longer running.`, { project: meta.id, tab: 'tasks', item: t.id });
+      if (t.stage === 'implemented' && Date.now() - t.updated > 3 * 86400000)
+        add(`untested:${meta.id}:${t.id}`, 'low', `${meta.name}: ${t.id} "${t.title}" was implemented ${Math.floor((Date.now() - t.updated) / 86400000)} days ago and isn't tested yet.`, { project: meta.id, tab: 'tasks', item: t.id });
+      if (t.stage === 'tested') add(`validate:${meta.id}:${t.id}:${t.updated}`, 'low', `${meta.name}: ${t.id} "${t.title}" is tested and awaiting your validation.`, { project: meta.id, tab: 'tasks', item: t.id });
+    }
+    for (const i of p.issues) if (i.status === 'open' && i.kind === 'bug' && i.severity === 'critical') add(`crit:${meta.id}:${i.id}`, 'high', `${meta.name}: critical bug ${i.id} — ${i.title}`, { project: meta.id, tab: 'issues', item: i.id });
+  }
+  const unassigned = live.filter(a => !a.projectId && !isAssistantSession(a.sessionId));
+  if (unassigned.length) add('unassigned:' + unassigned.map(a => a.sessionId).join(','), 'low', `${unassigned.length} running session${unassigned.length > 1 ? 's aren\'t' : ' isn\'t'} in any project yet: ${unassigned.map(a => a.name).join(', ')}.`, { view: 'agents' });
+  const rank = { high: 0, med: 1, low: 2 };
+  return items.sort((a, b) => rank[a.level] - rank[b.level]);
+}
+
+// ---------------- task brief ----------------
+function taskBrief(projectId, taskId) {
+  const meta = projMeta(projectId); const p = store.getProject(projectId);
+  const t = p.tasks.find(x => x.id === taskId); if (!t) throw new Error('No such task');
+  const s = p.systems.find(x => x.id === t.systemId);
+  const d = s && p.directives.find(x => x.id === s.directiveId);
+  const master = d && d.parentId ? p.directives.find(x => x.id === d.parentId) : null;
+  const deps = s ? (s.dependsOn || []).map(id => p.systems.find(x => x.id === id)).filter(Boolean) : [];
+  const m = store.metrics(p);
+  const issues = p.issues.filter(i => i.status === 'open' && (i.taskId === t.id || (s && i.systemId === s.id)));
+  const L = [`# Task ${t.id}: ${t.title}`, '', t.description || '(no description)', ''];
+  if (s) L.push(`## System: ${s.name} (${s.id})`, s.description || '', `Completion ${Math.round(m.systems[s.id].completion * 100)}%.`, '');
+  if (deps.length) L.push('## Depends on', ...deps.map(x => `- ${x.name} (${x.id}) — ${Math.round(m.systems[x.id].completion * 100)}% complete${m.systems[x.id].completion < 0.6 ? ' ⚠ not finished; build against its intended interface' : ''}`), '');
+  if (master) L.push(`## Master directive: ${master.title}`, '');
+  if (d) L.push(`## Directive: ${d.title}`, (d.body || '').slice(0, 2500), '');
+  if (issues.length) L.push('## Open bugs/debt in this area', ...issues.map(i => `- ${i.id} [${i.kind}/${i.severity}] ${i.title}`), '');
+  if (t.notes) L.push('## Notes so far', t.notes, '');
+  L.push('## How to work', `- Commit with "${t.id}: ..." in the message.`, '- Use the dandori tools: update_task as you reach implemented / tested; report_issue for anything broken you notice; claim_files before editing shared files.', '- When done, summarise what changed, how it was tested, and anything left for the user to validate.');
+  return L.join('\n');
+}
+
+// ---------------- tests ----------------
+const testRuns = {}; // key projectId|path -> {running, code, output, at}
+function runTests(projectId, cwd) {
+  const meta = projMeta(projectId); if (!meta.testCommand) throw new Error('Set a test command for this project first.');
+  const key = projectId + '|' + cwd; if (testRuns[key]?.running) return testRuns[key];
+  const tr = testRuns[key] = { running: true, at: Date.now(), output: '', code: null, cwd };
+  const proc = spawn(meta.testCommand, { cwd, shell: true, windowsHide: true });
+  const cap = d => { tr.output = (tr.output + d.toString()).slice(-20000); };
+  proc.stdout.on('data', cap); proc.stderr.on('data', cap);
+  proc.on('exit', code => {
+    tr.running = false; tr.code = code; tr.ended = Date.now();
+    const p = store.getProject(projectId);
+    store.logEvent(p, 'tests', `Tests ${code === 0 ? 'passed' : 'FAILED'} in ${path.basename(cwd)} (${Math.round((tr.ended - tr.at) / 1000)}s)`, 'dandori'); store.saveProject(p);
+  });
+  proc.on('error', e => { tr.running = false; tr.code = -1; tr.output += '\n' + e.message; });
+  return tr;
+}
+
+// ---------------- agent tool calls (from the MCP server) ----------------
+function resolveProject(projectHint, cwd, agent) {
+  if (projectHint && projMeta(projectHint)) return projectHint;
+  if (agent && G().sessionProject[agent]) return G().sessionProject[agent];
+  return agents.projectFor(agent || '', cwd);
+}
+// ---------------- assistant: cross-project read tools ----------------
+const findProjectId = hint => { const h = String(hint).toLowerCase(); const p = G().projects.find(x => x.id.toLowerCase() === h || x.name.toLowerCase() === h) || G().projects.find(x => x.name.toLowerCase().includes(h)); return p ? p.id : null; };
+const findSession = hint => { const h = String(hint).toLowerCase(); const all = liveAgents(); return all.find(a => a.sessionId === hint || a.runId === hint) || all.find(a => a.name.toLowerCase() === h) || all.find(a => a.name.toLowerCase().includes(h)) || null; };
+const ASSISTANT_TOOLS = {
+  dandori_state: () => ({
+    projects: G().projects.map(meta => { const s = projectSummary(meta); return { id: s.id, name: s.name, root: s.root, completion: pct0(s.metrics.completion), remainingHours: Math.round(s.metrics.remaining), etaDays: s.metrics.etaDays, tasks: s.metrics.counts, openBugs: s.metrics.openBugs, openDebt: s.metrics.openDebt, criticalBugs: s.metrics.criticalBugs, git: s.git }; }),
+    agents: liveAgents().filter(a => !isAssistantSession(a.sessionId)).map(a => ({ sessionId: a.sessionId, name: a.name, state: a.state, project: (projMeta(a.projectId) || {}).name || null, folder: a.cwd, branch: a.branch, worktree: a.worktree, task: a.taskId, model: a.model, lastActivity: a.lastActivity ? new Date(a.lastActivity).toISOString() : null, current: a.current || a.lastTool || null, waitingOnUser: (a.permRequests || []).length > 0 || a.state === 'waiting', costUsd: a.cost })),
+    stoppedDashboardAgents: liveRuns().filter(r => !r.alive && r.sessionId).slice(-10).map(r => ({ name: r.name, sessionId: r.sessionId, endedAt: r.endedAt ? new Date(r.endedAt).toISOString() : null })),
+    needsAttention: attention().slice(0, 40).map(a => ({ level: a.level, text: a.text })),
+    claudeUsage: (() => { const u = usage.get(5 * 60000); return u ? (u.error ? { error: u.error } : u.limits.map(l => ({ limit: l.label, percentUsed: Math.round(l.percent), resetsAt: l.resetsAt ? new Date(l.resetsAt).toISOString() : null }))) : 'loading'; })(),
+    now: new Date().toISOString(),
+  }),
+  read_agent: ({ agent, limit }) => {
+    const a = findSession(agent || ''); const sid = a ? a.sessionId : agent;
+    let feed; try { feed = agents.chatItems(sid); } catch (e) { return { error: `No conversation found for "${agent}". Use dandori_state to see agent names.` }; }
+    const n = Math.min(Number(limit) || 30, 120);
+    const lines = feed.items.filter(i => ['user', 'assistant', 'tool', 'divider'].includes(i.kind)).slice(-n).map(i =>
+      i.kind === 'tool' ? `  [tool] ${i.name} ${i.detail || ''}` : i.kind === 'divider' ? `--- ${i.text} ---` : `${i.kind === 'user' ? 'USER' : 'AGENT'}: ${(i.text || '').slice(0, 2500)}`);
+    return `Agent: ${a ? a.name + ' (' + a.state + ')' : sid}\n\n` + lines.join('\n');
+  },
+};
+// The Assistant is its own page, not an agent: keep it out of agent lists.
+const isAssistantRun = r => !!(G().assistant && ((G().assistant.runs || {})[r.id] || (r.sessionId && isAssistantSession(r.sessionId)) || (r.cwd && path.resolve(r.cwd).toLowerCase() === ASSIST_DIR.toLowerCase())));
+const agentList = () => liveAgents().filter(a => !isAssistantSession(a.sessionId) && !(a.runId && isAssistantRun({ id: a.runId, sessionId: a.sessionId })));
+const runList = () => liveRuns().filter(r => !isAssistantRun(r));
+const pct0 = x => Math.round((x || 0) * 100) + '%';
+const isAssistantSession = sid => !!(G().assistant && G().assistant.sessions && G().assistant.sessions[sid]);
+function agentTool({ tool, args = {}, agent, project, cwd }) {
+  // map run ids to their session ids
+  const run = liveRuns().find(r => r.id === agent);
+  const me = (run && run.sessionId) || agent || ('agent@' + path.basename(cwd || '?'));
+  if (ASSISTANT_TOOLS[tool]) return ASSISTANT_TOOLS[tool](args);
+  const pid = args.project ? findProjectId(args.project) : resolveProject(project, cwd, me);
+  if (args.project && !pid) return { error: `No project matches "${args.project}". Projects: ${G().projects.map(p => `${p.name} (${p.id})`).join(', ')}` };
+  if (tool === 'inbox') { const msgs = store.takeInbox(me).concat(run ? store.takeInbox(run.id) : []); return msgs.length ? msgs.map(m => `- ${m.text}`).join('\n') : 'No messages.'; }
+  if (!pid) return { error: `This folder (${cwd}) isn't part of any Dandori project. Ask the user to add it on the dashboard.` };
+  const p = store.getProject(pid); const meta = projMeta(pid); const by = run ? run.name : me.slice(0, 8);
+  const m = store.metrics(p);
+  switch (tool) {
+    case 'overview': {
+      const snap = gitCache[pid];
+      return {
+        project: meta.name, root: meta.root, completion: Math.round(m.completion * 100) + '%', remainingHours: Math.round(m.remaining), tasks: m.counts,
+        directives: p.directives.map(d => ({ id: d.id, title: d.title, parent: d.parentId, status: d.status })),
+        systems: p.systems.map(s => ({ id: s.id, name: s.name, completion: Math.round(m.systems[s.id].completion * 100) + '%', dependsOn: s.dependsOn, blockedBy: m.systems[s.id].blockedBy })),
+        openIssues: p.issues.filter(i => i.status === 'open').map(i => `${i.id} [${i.kind}/${i.severity}] ${i.title}`),
+        mergeConflicts: snap && !snap.error ? snap.conflicts : 'unknown',
+        fileClaims: G().fileClaims[pid] || {},
+      };
+    }
+    case 'list_tasks': return p.tasks.filter(t => (!args.stage || t.stage === args.stage) && (!args.systemId || t.systemId === args.systemId) && (!args.mine || t.assignee === me))
+      .map(t => ({ id: t.id, title: t.title, stage: t.stage, system: t.systemId, assignee: t.assignee, estimate: t.estimate }));
+    case 'get_item': { const f = store.findItem(p, args.id); if (!f) return { error: 'No such item' }; return f.kind === 'task' ? taskBrief(pid, args.id) + '\n\n' + JSON.stringify(f.item, null, 1) : f.item; }
+    case 'claim_task': {
+      const t = p.tasks.find(x => x.id === args.id); if (!t) return { error: 'No such task' };
+      if (t.assignee && t.assignee !== me && liveAgents().some(a => a.sessionId === t.assignee)) return { error: `${t.id} is already assigned to a running agent (${t.assignee}). Pick another task.` };
+      G().sessionNotes[me] = { ...(G().sessionNotes[me] || {}), taskId: t.id }; store.saveGlobal();
+      return store.updateItem(pid, t.id, { assignee: me, stage: t.stage === 'todo' ? 'in_progress' : t.stage }, by);
+    }
+    case 'update_task': {
+      if (args.stage === 'validated') return { error: 'Only the user can mark a task validated.' };
+      return store.updateItem(pid, args.id, { stage: args.stage, appendNote: args.note, addCommits: args.commits, estimate: args.estimate }, by);
+    }
+    case 'create_task': return store.createItem(pid, 'task', { title: args.title, description: args.description, systemId: args.systemId, estimate: args.estimate ?? 2 }, by);
+    case 'report_issue': return store.createItem(pid, 'issue', { kind: args.kind, severity: args.severity || 'medium', title: args.title, body: args.body, systemId: args.systemId, files: args.files || [] }, by);
+    case 'resolve_issue': return store.updateItem(pid, args.id, { status: args.status || 'fixed', appendNote: args.note }, by);
+    case 'add_system': return store.createItem(pid, 'system', { name: args.name, description: args.description, directiveId: args.directiveId, dependsOn: args.dependsOn || [] }, by);
+    case 'add_directive': return store.createItem(pid, 'directive', { title: args.title, body: args.body, parentId: args.parentId || null }, by);
+    case 'claim_files': {
+      const claims = (G().fileClaims[pid] ||= {}); const live = new Set(liveAgents().map(a => a.sessionId)); const taken = [];
+      for (const f of args.files || []) {
+        const key = f.replace(/\\/g, '/'); const c = claims[key];
+        if (c && c.by !== me && live.has(c.by)) taken.push(`${key} (claimed by ${c.name}: ${c.note || 'no note'})`);
+        else claims[key] = { by: me, name: by, at: Date.now(), note: args.note || '' };
+      }
+      store.saveGlobal();
+      return taken.length ? { claimed: (args.files || []).length - taken.length, alreadyClaimed: taken } : 'All files claimed.';
+    }
+    case 'release_files': {
+      const claims = G().fileClaims[pid] || {};
+      for (const [k, c] of Object.entries(claims)) if (c.by === me && (!args.files || args.files.map(f => f.replace(/\\/g, '/')).includes(k))) delete claims[k];
+      store.saveGlobal(); return 'Released.';
+    }
+    case 'log': store.logEvent(p, 'agent.log', args.text, by); store.saveProject(p); return 'Logged.';
+  }
+  return { error: 'Unknown tool ' + tool };
+}
+
+// ---------------- setup status ----------------
+function setupStatus() {
+  const home = os.homedir();
+  let settings = ''; try { settings = fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'); } catch {}
+  let cj = ''; try { cj = fs.readFileSync(path.join(home, '.claude.json'), 'utf8'); } catch {}
+  return {
+    claude: runner.status(), hookInstalled: settings.includes('inbox-hook.js'), mcpInstalled: /"(dandori|devboard)"\s*:/.test(cj),
+    hookPath: HOOK_PATH, mcpPath: MCP_PATH, node: nodeRuntime().command, nodeEnv: nodeRuntime().env, hookCommand: hookCommand(BIN, HOOK_PATH), dataDir: store.DATA_DIR,
+    app: process.versions.electron ? 'electron' : 'node',
+  };
+}
+
+// ---------------- discovery ----------------
+async function discover() {
+  const roots = new Map();
+  for (const h of agents.history()) {
+    if (!h.cwd || /scratch-workspaces/.test(h.cwd) || path.resolve(h.cwd).toLowerCase().startsWith(os.tmpdir().toLowerCase())) continue;
+    if (!fs.existsSync(h.cwd)) continue;
+    const info = await gitlib.repoInfo(h.cwd);
+    const root = info ? info.mainRoot : h.cwd;
+    const r = roots.get(root) || { root, git: !!info, sessions: 0, lastAt: 0 };
+    r.sessions++; r.lastAt = Math.max(r.lastAt, h.lastAt); roots.set(root, r);
+  }
+  const norm = s => path.resolve(s).toLowerCase();
+  const known = new Set(G().projects.flatMap(p => [p.root, ...(p.extraRoots || [])]).filter(Boolean).map(norm));
+  return [...roots.values()].filter(r => !known.has(norm(r.root))).sort((a, b) => b.lastAt - a.lastAt);
+}
+
+// ---------------- router ----------------
+const routes = [];
+const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
+
+route('GET', '/api/state', (q, b, u, req) => ({ client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
+route('GET', '/api/discover', () => discover());
+route('POST', '/api/projects', async (q, b) => {
+  if (!b.name) throw new Error('Name required');
+  if (b.root && !fs.existsSync(b.root)) throw new Error('Folder not found: ' + b.root);
+  const meta = store.addProject(b); refreshGit(meta.id).catch(() => {}); return meta;
+});
+route('GET', '/api/projects/:id', async ({ id }, b, url) => {
+  const meta = projMeta(id); if (!meta) throw new Error('No such project');
+  const p = store.getProject(id);
+  const snap = url.searchParams.get('git') === 'force' ? await refreshGit(id, true) : (gitCache[id] || await refreshGit(id));
+  // link commits to tasks: explicit hashes or "T12" in the subject
+  const byTask = {};
+  if (snap && !snap.error) for (const c of snap.commits) for (const t of c.tasks) (byTask[t] ||= []).push(c);
+  for (const t of p.tasks) for (const h of t.commits || []) { const c = snap?.commits?.find(x => x.hash.startsWith(h) || x.short === h); if (c && !(byTask[t.id] || []).includes(c)) (byTask[t.id] ||= []).push(c); }
+  const tests = Object.fromEntries(Object.entries(testRuns).filter(([k]) => k.startsWith(id + '|')).map(([k, v]) => [k.split('|')[1], { ...v, output: v.output.slice(-6000) }]));
+  return { meta, board: p, metrics: store.metrics(p), git: snap, commitsByTask: byTask, agents: liveAgents().filter(a => a.projectId === id), fileClaims: G().fileClaims[id] || {}, tests };
+});
+route('PATCH', '/api/projects/:id', ({ id }, b) => store.updateProjectMeta(id, b));
+route('DELETE', '/api/projects/:id', ({ id }) => { store.removeProject(id); return { ok: true }; });
+route('POST', '/api/projects/:id/items', ({ id }, b) => store.createItem(id, b.kind, b, 'you'));
+route('PATCH', '/api/projects/:id/items/:item', ({ id, item }, b) => store.updateItem(id, item, b, 'you'));
+route('DELETE', '/api/projects/:id/items/:item', ({ id, item }) => { store.deleteItem(id, item, 'you'); return { ok: true }; });
+route('GET', '/api/projects/:id/docs', ({ id }) => {
+  const meta = projMeta(id); if (!meta?.root) return [];
+  const out = []; const walk = (dir, depth) => {
+    let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === 'target') continue;
+      const f = path.join(dir, e.name);
+      if (e.isDirectory() && depth < 2) walk(f, depth + 1);
+      else if (e.isFile() && /\.md$/i.test(e.name)) out.push({ path: f, rel: path.relative(meta.root, f), size: fs.statSync(f).size, directive: /directive|roadmap|plan|tasks|agents|design/i.test(e.name) });
+    }
+  };
+  walk(meta.root, 0); return out.sort((a, b) => b.directive - a.directive || a.rel.localeCompare(b.rel));
+});
+route('POST', '/api/projects/:id/import', ({ id }, b) => store.importMarkdown(id, b.file, 'you'));
+route('GET', '/api/projects/:id/brief/:task', ({ id, task }) => ({ brief: taskBrief(id, task) }));
+route('POST', '/api/projects/:id/tests', ({ id }, b) => { const tr = runTests(id, b.cwd || projMeta(id).root); return { ...tr, output: '' }; });
+route('POST', '/api/projects/:id/claims/clear', ({ id }, b) => { const c = G().fileClaims[id] || {}; if (b.file) delete c[b.file]; else G().fileClaims[id] = {}; store.saveGlobal(); return { ok: true }; });
+
+route('GET', '/api/history', async () => {
+  const hist = agents.history().filter(h => !isAssistantSession(h.sessionId) && !(h.cwd && path.resolve(h.cwd).toLowerCase() === ASSIST_DIR.toLowerCase()));
+  const commits = {};
+  for (const meta of G().projects) { const s = gitCache[meta.id]; if (s && !s.error) commits[meta.id] = s.commits.map(c => ({ at: c.at, subject: c.subject, short: c.short, tasks: c.tasks })); }
+  const events = {}; for (const meta of G().projects) events[meta.id] = store.getProject(meta.id).events.slice(-300);
+  return { sessions: hist, commits, events, projects: G().projects };
+});
+
+route('POST', '/api/sessions/:sid/project', ({ sid }, b) => {
+  if (b.projectId) G().sessionProject[sid] = b.projectId; else delete G().sessionProject[sid];
+  if (b.note) store.pushInbox(sid, b.note, 'dashboard');
+  store.saveGlobal(); agentCache.at = 0; return { ok: true };
+});
+route('POST', '/api/sessions/:sid/meta', ({ sid }, b) => { G().sessionNotes[sid] = { ...(G().sessionNotes[sid] || {}), ...b }; store.saveGlobal(); agentCache.at = 0; return { ok: true }; });
+route('POST', '/api/sessions/:sid/message', async ({ sid }, b) => {
+  const images = (b.images || []).filter(i => i && i.data).slice(0, 8);
+  if (!b.text && !images.length) throw new Error('Empty message');
+  // Dashboard-launched agent: send directly, or resume it if its process has ended.
+  const runsFor = liveRuns().filter(r => r.sessionId === sid);
+  const run = runsFor.find(r => r.alive) || runsFor.sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
+  if (run) { const r = await runner.send(run.id, b.text || '', images); agentCache.at = 0; return { delivered: run.alive ? 'now' : 'resumed', runId: r.id }; }
+  // A conversation that isn't running anywhere (e.g. a Claude app session after the app closed):
+  // continue it here, in the agent host, from where it left off.
+  if (!liveAgents().some(a => a.sessionId === sid)) {
+    const info = agents.sessionInfo(sid); if (!info) throw new Error('No transcript for this conversation.');
+    if (!info.cwd || !fs.existsSync(info.cwd)) throw new Error(`Its folder no longer exists: ${info.cwd || 'unknown'}`);
+    const mode = ['auto', 'acceptEdits', 'bypassPermissions', 'plan'].includes(info.permissionMode) ? info.permissionMode : 'auto';
+    const r = await runner.start({ name: info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, permissionMode: mode, prompt: b.text || '', promptImages: images, ...(isAssistantSession(sid) ? assistantRunOpts() : {}) });
+    agentCache.at = 0; return { delivered: 'continued', runId: r.id };
+  }
+  // Claude app sessions only take text through the hook: save images and point the agent at the files.
+  let text = b.text || '';
+  if (images.length) {
+    const dir = path.join(store.DATA_DIR, 'uploads'); fs.mkdirSync(dir, { recursive: true });
+    for (const im of images) {
+      const ext = (im.type || 'image/png').split('/')[1].replace(/[^a-z0-9]/g, '') || 'png';
+      const file = path.join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`);
+      fs.writeFileSync(file, Buffer.from(im.data, 'base64'));
+      text += `${text ? '\n' : ''}[The user attached an image: ${file} — open it with the Read tool to see it]`;
+    }
+  }
+  store.pushInbox(sid, text, 'dashboard'); agentCache.at = 0;
+  return { delivered: setupStatus().hookInstalled ? 'queued' : 'queued-no-hook' };
+});
+// Move an idle Claude app session into Dandori: end the app's idle process (its conversation is
+// saved on disk), then resume the same conversation in the agent host with any queued messages.
+route('POST', '/api/sessions/:sid/takeover', async ({ sid }) => {
+  agentCache.at = 0;
+  const a = liveAgents().find(x => x.sessionId === sid);
+  if (!a) throw new Error('That session is not running anywhere; just send it a message to continue it here.');
+  if (a.managed) throw new Error('Dandori already runs this agent.');
+  if (a.state === 'working') throw new Error('It is working right now. Wait until it is idle, so its current step is not cut off.');
+  if (!a.pid || a.pid === process.pid) throw new Error('Could not find its process.');
+  const info = agents.sessionInfo(sid); if (!info || !info.cwd || !fs.existsSync(info.cwd)) throw new Error('Its folder or conversation could not be found.');
+  await new Promise(res => process.platform === 'win32' ? require('child_process').execFile('taskkill', ['/pid', String(a.pid), '/T', '/F'], { windowsHide: true }, () => res()) : (() => { try { process.kill(a.pid, 'SIGTERM'); } catch {} res(); })());
+  for (let i = 0; i < 40; i++) { try { process.kill(a.pid, 0); } catch (e) { if (e.code !== 'EPERM') break; } await new Promise(r => setTimeout(r, 150)); }
+  const queued = store.takeInbox(sid); store.saveGlobal();
+  const prompt = queued.length ? (queued.length === 1 ? queued[0].text : 'Messages from the user, sent while you were idle:\n' + queued.map(m => '- ' + m.text).join('\n')) : '';
+  const mode = ['auto', 'acceptEdits', 'bypassPermissions', 'plan', 'default'].includes(info.permissionMode) ? info.permissionMode : 'auto';
+  const r = await runner.start({ name: a.name || info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, permissionMode: mode, prompt, ...(isAssistantSession(sid) ? assistantRunOpts() : {}) });
+  agentCache.at = 0; return { runId: r.id, delivered: queued.length };
+});
+function retireSession(oldSid, newSid) {
+  G().sessionNotes[oldSid] = { ...(G().sessionNotes[oldSid] || {}), replacedBy: newSid, retired: Date.now() }; store.saveGlobal();
+  if (G().prods && G().prods[oldSid]) G().prods[oldSid].enabled = false; // don't keep prodding a retired agent
+  const oldRun = liveRuns().find(r => r.sessionId === oldSid && r.alive);
+  if (oldRun) return runner.stop(oldRun.id);
+  const old = liveAgents().find(a => a.sessionId === oldSid);
+  if (old && old.pid && old.pid !== process.pid) {
+    if (process.platform === 'win32') require('child_process').execFile('taskkill', ['/pid', String(old.pid), '/T', '/F'], { windowsHide: true }, () => {});
+    else try { process.kill(old.pid, 'SIGTERM'); } catch {}
+  }
+  agentCache.at = 0;
+}
+route('POST', '/api/sessions/:sid/shutdown', ({ sid }) => {
+  // Ends the agent's process. Its conversation stays on disk and can be resumed later.
+  const run = liveRuns().find(r => r.sessionId === sid && r.alive);
+  if (run) { runner.stop(run.id); agentCache.at = 0; return { ok: true }; }
+  const a = liveAgents().find(x => x.sessionId === sid);
+  if (!a || !a.pid) throw new Error('That agent is not running.');
+  if (a.pid === process.pid) throw new Error('Refusing to stop the dashboard itself.');
+  const { execFile } = require('child_process');
+  return new Promise((resolve, reject) => {
+    const done = err => { agentCache.at = 0; err ? reject(new Error('Could not stop it: ' + err.message)) : resolve({ ok: true }); };
+    if (process.platform === 'win32') execFile('taskkill', ['/pid', String(a.pid), '/T', '/F'], { windowsHide: true }, done);
+    else { try { process.kill(a.pid, 'SIGTERM'); done(); } catch (e) { done(e); } }
+  });
+});
+route('GET', '/api/sessions/:sid/chat', ({ sid }, b, url) => {
+  const q = url.searchParams;
+  const feed = agents.chatItems(sid, { after: q.get('after'), before: q.get('before') });
+  const runsFor = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0));
+  return { ...feed, file: undefined, agent: liveAgents().find(a => a.sessionId === sid) || null, run: runsFor.find(r => r.alive) || runsFor[0] || null,
+    inbox: (G().inbox[sid] || []).length, hookInstalled: setupStatus().hookInstalled };
+});
+// ---------- auto-prod: nudge idle agents to look for work on the board ----------
+const PROD_TEXT = mins => `[Dandori auto-prod] You've been idle for about ${mins} minutes. Check the project board with the dandori tools: your own in-progress tasks first, then tasks in "todo" (list_tasks), and open bugs. If there is work in this project you can do now, claim it and do it, keeping the board updated as you go. If there is nothing suitable for you, reply with one line that starts with NO_WORK: and the reason, then stop.`;
+function prodState(sid) { return (G().prods ||= {})[sid] || null; }
+function boardVersion(pid) { const p = pid && store.getProject(pid); return p ? p.events.length + ':' + (p.events.slice(-1)[0]?.at || 0) : '0'; }
+function prodTick() {
+  const prods = G().prods || {}; let dirty = false;
+  for (const [sid, pr] of Object.entries(prods)) {
+    if (!pr.enabled) continue;
+    const run = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
+    if (!run) continue; // only dashboard-launched agents can be woken
+    const a = liveAgents().find(x => x.sessionId === sid);
+    if (run.alive && run.busy) continue;
+    if (a && a.state === 'waiting') continue; // it asked you something; don't talk over it
+    // paused after "NO_WORK" until the board changes
+    if (pr.pausedAt && pr.pausedAt === boardVersion(run.projectId)) continue;
+    if (pr.pausedAt) { pr.pausedAt = null; dirty = true; }
+    const idleSince = Math.max(run.statusSince || 0, a?.lastActivity || 0, pr.lastAt || 0);
+    const mins = Math.max(1, Number(pr.minutes) || 30);
+    if (Date.now() - idleSince < mins * 60000) continue;
+    try { runner.send(run.id, PROD_TEXT(mins)).catch(() => {}); pr.lastAt = Date.now(); pr.count = (pr.count || 0) + 1; dirty = true;
+      if (run.projectId) { const p = store.getProject(run.projectId); store.logEvent(p, 'agent.prod', `Auto-prodded ${run.name}`, 'dandori'); store.saveProject(p); }
+    } catch {}
+  }
+  // after a prod, look for the agent's NO_WORK reply and pause until the board changes
+  for (const [sid, pr] of Object.entries(prods)) {
+    if (!pr.enabled || !pr.lastAt || pr.pausedAt) continue;
+    const a = liveAgents().find(x => x.sessionId === sid);
+    const run = liveRuns().find(r => r.sessionId === sid);
+    if (a && a.state !== 'working' && a.lastText && /NO_WORK:/i.test(a.lastText) && (a.lastActivity || 0) >= pr.lastAt) {
+      pr.pausedAt = boardVersion(run?.projectId); pr.pausedReason = a.lastText.replace(/^.*NO_WORK:\s*/is, '').slice(0, 200); dirty = true;
+    }
+  }
+  if (dirty) store.saveGlobal();
+}
+setInterval(prodTick, 30000).unref();
+route('POST', '/api/sessions/:sid/prod', ({ sid }, b) => {
+  const prods = (G().prods ||= {});
+  const pr = prods[sid] || (prods[sid] = { enabled: false, minutes: 30 });
+  if (b.enabled !== undefined) { pr.enabled = !!b.enabled; if (pr.enabled) { pr.pausedAt = null; pr.lastAt = Date.now(); } }
+  if (b.minutes !== undefined) { const m = Number(b.minutes); pr.minutes = Math.min(24 * 60, Math.max(1, Math.round(Number.isFinite(m) ? m : 30))); }
+  store.saveGlobal(); agentCache.at = 0; return pr;
+});
+// ---------- reply suggestions (clickable answers + Tab autofill), made by a quick Haiku call ----------
+const SUGGEST_DIR = path.join(store.DATA_DIR, 'suggest'); fs.mkdirSync(SUGGEST_DIR, { recursive: true });
+const sugCache = new Map(); const sugRunning = new Map();
+function makeSuggestions(userText, agentText) {
+  const bin = runner.findClaude(); if (!bin) return Promise.resolve({ options: [], next: '' });
+  const prompt = `You suggest replies for a person chatting with an AI coding agent. Reply with ONLY a JSON object: {"options": [...], "next": "..."}.
+- options: if the agent's last message ends by asking the person something (a question or a choice), give 2-3 short replies they would likely click, each under 45 characters, most likely first. Otherwise [].
+- next: the single most likely next message the person would type, under 100 characters, in their voice; "" if unclear.
+
+THE PERSON'S LAST MESSAGE:
+${String(userText).slice(-1500)}
+
+THE AGENT'S LAST MESSAGE:
+${String(agentText).slice(-3500)}`;
+  return new Promise(resolve => {
+    const p = spawn(bin, ['-p', '--model', 'haiku', '--output-format', 'json', '--no-session-persistence', '--tools', '', '--strict-mcp-config'], { cwd: SUGGEST_DIR, windowsHide: true });
+    let out = ''; const timer = setTimeout(() => { try { p.kill(); } catch {} }, 30000);
+    p.stdout.on('data', d => out += d); p.stdin.end(prompt);
+    p.on('close', () => {
+      clearTimeout(timer);
+      try {
+        const r = JSON.parse(out); const m = String(r.result || '').match(/\{[\s\S]*\}/); const j = m ? JSON.parse(m[0]) : {};
+        resolve({ options: (Array.isArray(j.options) ? j.options : []).filter(x => typeof x === 'string' && x.trim()).slice(0, 3).map(x => x.trim().slice(0, 60)),
+          next: typeof j.next === 'string' ? j.next.trim().slice(0, 140) : '', cost: r.total_cost_usd });
+      } catch { resolve({ options: [], next: '' }); }
+    });
+    p.on('error', () => { clearTimeout(timer); resolve({ options: [], next: '' }); });
+  });
+}
+route('GET', '/api/sessions/:sid/suggest', ({ sid }) => {
+  if (G().suggestions === false) return { off: true, options: [], next: '' };
+  const items = agents.chatItems(sid, {}).items.filter(i => (i.kind === 'user' && i.text) || i.kind === 'assistant');
+  const lastA = [...items].reverse().find(i => i.kind === 'assistant'); if (!lastA) return { options: [], next: '' };
+  const idx = items.lastIndexOf(lastA); const lastU = items.slice(0, idx).reverse().find(i => i.kind === 'user');
+  const key = sid + ':' + lastA.at + ':' + lastA.text.length;
+  if (sugCache.has(key)) return { key, ...sugCache.get(key) };
+  if (!sugRunning.has(key)) sugRunning.set(key, makeSuggestions(lastU ? lastU.text : '', lastA.text).then(r => { sugCache.set(key, r); sugRunning.delete(key); if (sugCache.size > 300) sugCache.delete(sugCache.keys().next().value); return r; }));
+  return sugRunning.get(key).then(r => ({ key, ...r }));
+});
+route('GET', '/api/app-settings', () => appSettings());
+route('POST', '/api/app-settings', (q, b) => saveAppSettings(b));
+route('GET', '/api/usage', () => usage.refreshNow());
+// Light feed for the desktop app's tray and notifications.
+route('GET', '/api/notify-feed', () => ({ settings: appSettings(), usage: usageNow(), attention: attention().filter(a => a.level === 'high'),
+  agents: agentList().map(a => ({ sessionId: a.sessionId, name: a.name, state: a.state, runId: a.runId || null })),
+  runs: runList().map(r => ({ id: r.id, name: r.name, alive: r.alive, sessionId: r.sessionId, exitCode: r.exitCode ?? null })) }));
+route('POST', '/api/settings', (q, b) => { if (b.suggestions !== undefined) G().suggestions = !!b.suggestions; store.saveGlobal(); return { suggestions: G().suggestions !== false }; });
+route('DELETE', '/api/sessions/:sid/inbox', ({ sid }) => { store.takeInbox(sid); agentCache.at = 0; return { ok: true }; });
+route('GET', '/api/sessions/:sid/handoff', ({ sid }) => ({ brief: agents.handoffBrief(sid) }));
+route('GET', '/api/inbox/:sid', ({ sid }, b, url) => ({ messages: url.searchParams.get('take') ? store.takeInbox(sid) : (G().inbox[sid] || []) }));
+route('POST', '/api/dismiss', (q, b) => { G().dismissed[b.key] = Date.now(); store.saveGlobal(); return { ok: true }; });
+
+route('POST', '/api/runs', async (q, b) => {
+  const meta = b.projectId ? projMeta(b.projectId) : null;
+  let cwd = b.cwd || meta?.root; let branch = null;
+  if (!cwd) throw new Error('Pick a project or folder');
+  if (b.worktree === 'new') {
+    if (!meta?.root) throw new Error('New worktrees need a project with a git folder');
+    const snap = gitCache[meta.id] || await refreshGit(meta.id);
+    const wt = await gitlib.addWorktree(snap.root || meta.root, b.name || 'agent', b.baseRef || snap.base || 'HEAD');
+    cwd = wt.path; branch = wt.branch; refreshGit(meta.id, true).catch(() => {});
+  }
+  let prompt = b.prompt || '';
+  if (b.taskId && meta) prompt = taskBrief(meta.id, b.taskId) + (prompt ? '\n\n## Extra instructions\n' + prompt : '');
+  if (b.handoffFrom) prompt = agents.handoffBrief(b.handoffFrom) + (prompt ? '\n\n## Extra instructions\n' + prompt : '');
+  if (!prompt) throw new Error('Give the agent something to do');
+  const run = await runner.start({ name: b.name || (b.taskId ? b.taskId : 'Agent'), projectId: b.projectId, taskId: b.taskId, cwd, branch, prompt, model: b.model, effort: b.effort, ultracode: !!b.ultracode, permissionMode: b.permissionMode, readOnly: !!b.readOnly, handoffFrom: b.handoffFrom || null, addDirs: (b.addDirs || []).filter(d => d && fs.existsSync(d)) });
+  if (b.handoffFrom) {
+    G().sessionNotes[b.handoffFrom] = { ...(G().sessionNotes[b.handoffFrom] || {}), replacedByName: run.name }; store.saveGlobal();
+    // A fresh session replaces the old one: retire the old agent as soon as the new one is
+    // actually running (has a session), so a failed launch never leaves you with neither.
+    const oldSid = b.handoffFrom; const t0 = Date.now();
+    const waitAndRetire = setInterval(() => {
+      const now = liveRuns().find(r => r.id === run.id) || liveRuns().find(r => r.name === run.name && r.startedAt >= run.startedAt);
+      if (Date.now() - t0 > 120000 || (now && !now.alive && !now.sessionId)) return clearInterval(waitAndRetire); // launch failed: keep the old one
+      if (!now || !now.sessionId) return;
+      clearInterval(waitAndRetire);
+      retireSession(oldSid, now.sessionId);
+    }, 1000);
+  }
+  agentCache.at = 0;
+  return { id: run.id, cwd, branch };
+});
+route('GET', '/api/runs/:id', ({ id }) => runner.get(id));
+route('POST', '/api/runs/:id/message', async ({ id }, b) => ({ id: (await runner.send(id, b.text)).id }));
+route('POST', '/api/runs/:id/reconfigure', async ({ id }, b) => {
+  for (const d of b.addDirs || []) if (!fs.existsSync(d)) throw new Error('Folder not found: ' + d);
+  await runner.reconfigure(id, { permissionMode: b.permissionMode, readOnly: b.readOnly, addDirs: b.addDirs });
+  agentCache.at = 0;
+  return b.text ? { id: (await runner.send(id, b.text)).id } : { id };
+});
+route('POST', '/api/runs/:id/permission', async ({ id }, b) => { const r = await runner.respond(id, b.requestId, b); agentCache.at = 0; return r; });
+route('DELETE', '/api/runs/:id', async ({ id }) => { const r = await runner.forget(id); agentCache.at = 0; return r; });
+route('POST', '/api/runs/:id/stop', async ({ id }) => { await runner.stop(id); return { ok: true }; });
+route('POST', '/api/host/restart', async () => runner.restartHost());
+route('POST', '/api/runs/:id/flags', async ({ id }, b) => { const r = await runner.setFlags(id, { effort: b.effort, ultracode: b.ultracode }); agentCache.at = 0; return r; });
+route('POST', '/api/runs/:id/interrupt', ({ id }) => { runner.interrupt(id); return { ok: true }; });
+// ---------------- assistant conversations ----------------
+const ASSIST_DIR = path.join(store.DATA_DIR, 'assistant');
+function assistantPrompt() {
+  return [
+    'You are the Dandori Assistant: a general-purpose Claude chat inside Dandori, the user\'s local dashboard for managing their Claude Code agents and projects.',
+    'Talk with the user like a normal Claude conversation. Questions can be about their projects and agents or about anything else at all.',
+    'You can see everything in Dandori through the dandori tools:',
+    '- dandori_state: all projects with progress, every running agent and what it is doing, the "needs attention" feed, and Claude plan usage. Call it whenever the question touches their work.',
+    '- read_agent: the recent conversation of any agent, by name or session id.',
+    '- overview, list_tasks, get_item: a project\'s board (directives, systems, tasks, bugs); pass project (name or id).',
+    'You can also read the project folders directly: ' + G().projects.filter(p => p.root).map(p => `${p.name} at ${p.root}`).join('; ') + '.',
+    'Only change the board or files when the user asks you to; when you do, say what you changed. You are not one of the project agents, so don\'t claim tasks or files.',
+    'Keep answers concise and conversational.',
+  ].join('\n');
+}
+function assistantRunOpts() {
+  const roots = [...new Set(G().projects.flatMap(p => [p.root, ...(p.extraRoots || [])]).filter(r => r && fs.existsSync(r)))];
+  return { projectId: null, addDirs: [...roots, store.DATA_DIR], systemPrompt: assistantPrompt(), role: 'assistant' };
+}
+function assistantList() {
+  const a = assistantStore(); let changed = false;
+  // learn each conversation's session id once the CLI has reported it
+  for (const r of liveRuns()) if (a.runs[r.id] && r.sessionId && !a.sessions[r.sessionId]) { a.sessions[r.sessionId] = { title: a.runs[r.id].title, startedAt: a.runs[r.id].startedAt }; changed = true; }
+  if (changed) store.saveGlobal();
+  return a.sessions;
+}
+function assistantStore() { const a = (G().assistant ||= { sessions: {}, runs: {} }); a.sessions ||= {}; a.runs ||= {}; return a; }
+route('POST', '/api/assistant', async (q, b) => {
+  const images = (b.images || []).filter(im => im && im.data);
+  if (!(b.text || '').trim() && !images.length) throw new Error('Type a message');
+  fs.mkdirSync(ASSIST_DIR, { recursive: true });
+  const title = (b.text || 'Image').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const run = await runner.start({ name: 'Assistant: ' + title, cwd: ASSIST_DIR, prompt: b.text || '', promptImages: images, permissionMode: 'default', model: b.model || '', effort: b.effort || '', ultracode: !!b.ultracode, ...assistantRunOpts() });
+  const a = assistantStore(); a.runs[run.id] = { title, startedAt: Date.now() }; store.saveGlobal();
+  // wait for the conversation's session id so the page can show it right away
+  for (let i = 0; i < 60; i++) {
+    const r = liveRuns().find(x => x.id === run.id);
+    if (r && r.sessionId) { assistantList(); a.current = r.sessionId; store.saveGlobal(); return { id: run.id, sessionId: r.sessionId }; }
+    if (r && !r.alive) break;
+    await new Promise(res => setTimeout(res, 500));
+  }
+  return { id: run.id, sessionId: null };
+});
+route('GET', '/api/assistant', () => {
+  const a = { sessions: assistantList() };
+  const live = new Map(liveAgents().map(x => [x.sessionId, x]));
+  return { conversations: Object.entries(a.sessions).map(([sid, s]) => { const ag = live.get(sid); return { sessionId: sid, title: s.title, startedAt: s.startedAt, state: ag ? ag.state : 'stopped', lastActivity: ag ? ag.lastActivity : s.startedAt }; })
+    .sort((x, y) => (y.lastActivity || 0) - (x.lastActivity || 0)) };
+});
+route('POST', '/api/assistant/current', (q, b) => { const a = assistantStore(); a.current = b.sessionId && a.sessions[b.sessionId] ? b.sessionId : null; store.saveGlobal(); return { current: a.current }; });
+route('DELETE', '/api/assistant/:sid', ({ sid }) => { const a = assistantStore(); if (a.current === sid) a.current = null; delete a.sessions[sid]; store.saveGlobal(); return { ok: true }; });
+route('POST', '/api/tool', (q, b) => { const r = agentTool(b); return r && r.error ? Promise.reject(new Error(r.error)) : { result: r }; });
+route('GET', '/api/setup', () => setupStatus());
+
+// ---------- remote access: pairing page and PC-only management ----------
+function htmlPage(res, code, title, body, extra = '') {
+  res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><meta name="theme-color" content="#0d0f14">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0f14;color:#e6e8ee;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}main{width:min(420px,90vw);text-align:center}
+h1{font-size:22px;margin:14px 0 6px}p{color:#9aa3b5}input{width:100%;box-sizing:border-box;font:600 22px/1 ui-monospace,monospace;letter-spacing:4px;text-align:center;text-transform:uppercase;padding:14px;border-radius:12px;border:1px solid #333a4b;background:#151821;color:#fff;margin:14px 0}
+button{width:100%;padding:14px;border:0;border-radius:12px;background:#d97757;color:#1a0f0a;font:650 16px system-ui}.err{color:#e5736b}.logo{width:56px;height:56px;border-radius:14px}</style></head>
+<body><main><img class="logo" src="/icons/icon-192.png" alt=""><h1>${title}</h1>${body}${extra}</main></body></html>`);
+}
+async function pairPage(req, res) {
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const form = (code = '', err = '') => `<p>Enter the code shown on your PC under <b>Settings → Remote access</b>.</p>${err ? `<p class="err">${esc(err)}</p>` : ''}
+    <form method="post" action="/pair"><input name="code" value="${esc(code)}" autocomplete="one-time-code" autocapitalize="characters" maxlength="12" required autofocus><button>Pair this device</button></form>`;
+  if (req.method === 'POST') {
+    let raw = ''; for await (const c of req) { raw += c; if (raw.length > 2000) break; }
+    const code = new URLSearchParams(raw).get('code') || '';
+    try { const token = remote.redeem(code, req); res.writeHead(303, { 'Set-Cookie': remote.cookieHeader(token), Location: '/' }); return res.end(); }
+    catch (e) { return htmlPage(res, 400, 'Pair with Dandori', form(code, e.message)); }
+  }
+  if (remote.deviceFor(req)) { res.writeHead(302, { Location: '/' }); return res.end(); }
+  const code = new URL(req.url, 'http://x').searchParams.get('code') || '';
+  return htmlPage(res, 200, 'Pair with Dandori', form(code));
+}
+route('GET', '/api/remote/status', async () => ({ enabled: !!remote.settings().enabled, devices: remote.devices(), pairing: remote.settings().pair ? { expires: remote.settings().pair.expires } : null, tailscale: await remote.tailscaleStatus(PORT) }));
+route('POST', '/api/remote/enable', async (q, b) => {
+  const on = !!b.on; remote.settings().enabled = on; store.saveGlobal();
+  const r = await remote.setServe(on, PORT);
+  return { enabled: on, serve: r, tailscale: await remote.tailscaleStatus(PORT) };
+});
+route('POST', '/api/remote/pair', async () => {
+  const t = await remote.tailscaleStatus(PORT);
+  if (!t.url) throw new Error('Tailscale is not running on this PC yet.');
+  const { code, expires } = remote.startPairing(); const url = `${t.url}pair?code=${code}`;
+  return { code, expires, url, qr: await require('qrcode').toString(url, { type: 'svg', margin: 1, color: { dark: '#0d0f14', light: '#ffffff' } }) };
+});
+route('DELETE', '/api/remote/devices/:id', ({ id }) => { remote.revoke(id); return { ok: true }; });
+
+const MIME = { '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const cls = remote.classify(req);
+  if (cls.local) {
+    // From this PC: only accept this machine's own pages (blocks other websites from driving your agents).
+    const origin = req.headers.origin;
+    if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) { res.writeHead(403); return res.end(); }
+  } else {
+    // Through Tailscale: a Tailscale address, remote access on, and a paired device (or the pairing page).
+    req.remote = true;
+    const ok = remote.remoteAllowed(req, cls);
+    if (!ok.ok) return htmlPage(res, ok.code, 'Dandori', ok.why);
+    if (url.pathname === '/pair') return pairPage(req, res);
+    if (/^\/(manifest\.webmanifest|icons\/[\w.-]+\.png)$/.test(url.pathname)) { /* harmless app metadata, served below */ }
+    else {
+      req.device = remote.deviceFor(req);
+      if (!req.device) return url.pathname.startsWith('/api/') ? send(res, 401, { error: 'This device is not paired.' }) : res.writeHead(302, { Location: '/pair' }).end();
+      if (url.pathname.startsWith('/api/remote')) return send(res, 403, { error: 'Remote access can only be managed from the PC.' });
+    }
+  }
+  if (url.pathname.startsWith('/api/')) {
+    for (const r of routes) {
+      if (r.method !== req.method) continue;
+      const m = r.re.exec(url.pathname); if (!m) continue;
+      try {
+        const b = ['POST', 'PATCH', 'PUT'].includes(req.method) ? await body(req) : {};
+        const params = Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
+        const out = await r.fn(params, b, url, req);
+        return send(res, 200, out ?? { ok: true });
+      } catch (e) { return send(res, 400, { error: e.message }); }
+    }
+    return send(res, 404, { error: 'Not found' });
+  }
+  let f = path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname));
+  if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(PUBLIC, 'index.html');
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  fs.createReadStream(f).pipe(res);
+});
+// Started directly (node server.js) or loaded by the desktop app (electron/main.js), which waits on `ready`.
+const ready = new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(PORT, '127.0.0.1', () => { server.off('error', reject); console.log(`Dandori running at http://localhost:${PORT}  (data in ${store.DATA_DIR})`); resolve(PORT); });
+});
+if (require.main === module) ready.catch(e => { console.error(e.code === 'EADDRINUSE' ? `Port ${PORT} is in use: Dandori is probably already running.` : e.message); process.exit(1); });
+module.exports = { server, ready, PORT };

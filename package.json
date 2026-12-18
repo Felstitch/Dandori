@@ -1,0 +1,65 @@
+{
+  "name": "dandori",
+  "productName": "Dandori",
+  "version": "0.1.0",
+  "description": "Dandori (段取り): a local control room for running many Claude Code agents across several projects",
+  "author": "Felstitch",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/Felstitch/Dandori",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Felstitch/Dandori.git"
+  },
+  "private": true,
+  "main": "electron/main.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "serve": "node server.js",
+    "app": "electron .",
+    "dist": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --win dir",
+    "icons": "electron scripts/make-icon.js && electron scripts/make-pwa-icons.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^45.8.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.dandori.app",
+    "productName": "Dandori",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "server.js",
+      "lib/**",
+      "host/**",
+      "mcp/**",
+      "hooks/**",
+      "public/**",
+      "electron/**",
+      "package.json",
+      "LICENSE"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "electron/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Dandori",
+      "license": "LICENSE"
+    },
+    "copyright": "Copyright © 2026 Felstitch. Licensed under AGPL-3.0.",
+    "artifactName": "Dandori-Setup-${version}.${ext}",
+    "publish": null
+  }
+}
