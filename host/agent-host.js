@@ -10,8 +10,10 @@ const os = require('os');
 const crypto = require('crypto');
 // The Grok/xAI refusal and env building, shared with the dashboard (copied next to this file).
 const guard = require(path.join(__dirname, 'provider-guard.js'));
+// Codex agents (codex app-server); also copied next to this file.
+const codexDriver = require(path.join(__dirname, 'codex-driver.js'));
 
-const VERSION = 8;
+const VERSION = 9;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // ~/.dandori, or the older ~/.dandori if that's where an existing install keeps its data
 const DATA_DIR = (process.env.DANDORI_DIR || process.env.DEVBOARD_DIR || (fs.existsSync(path.join(os.homedir(), '.devboard')) && !fs.existsSync(path.join(os.homedir(), '.dandori')) ? path.join(os.homedir(), '.devboard') : path.join(os.homedir(), '.dandori')));
@@ -39,7 +41,7 @@ function persist() {
   }, 300);
 }
 function strip(r) {
-  const { proc, exited, pending, log, waiters, ...rest } = r;
+  const { proc, exited, pending, log, waiters, cx, ...rest } = r;
   return rest;
 }
 try {
@@ -55,6 +57,8 @@ try {
 
 const push = (run, e) => { if (e.text && secrets.has(run.id)) e = { ...e, text: guard.redact(e.text, secrets.get(run.id)) }; run.log.push({ at: Date.now(), ...e }); if (run.log.length > 400) run.log.splice(0, run.log.length - 400); };
 const newId = () => 'run-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
+const codex = codexDriver.create({ DATA_DIR, push: (run, e) => push(run, e), persist: () => persist() });
+const isCodex = run => run.provider === 'codex';
 
 const mcpKey = run => (run.mcp && /^[a-z]+$/.test(run.mcp.name || '') ? run.mcp.name : 'devboard');
 function mcpConfigFile(run) {
@@ -67,7 +71,7 @@ function mcpConfigFile(run) {
 
 // ---------- process management ----------
 function start(opts) {
-  if (!opts.bin || !fs.existsSync(opts.bin)) throw new Error('Claude Code CLI not found.');
+  if (!opts.bin || !fs.existsSync(opts.bin)) throw new Error(opts.provider === 'codex' ? 'Codex CLI not found.' : 'Claude Code CLI not found.');
   const runEnv = guard.cleanEnv(opts.env), secretEnv = guard.cleanEnv(opts.secretEnv);
   guard.assertAllowed({ provider: opts.provider, model: opts.model, env: { ...runEnv, ...secretEnv } });
   if (opts.secretKeys && opts.secretKeys.some(k => !secretEnv[k])) throw new Error('This agent\'s account key is not available to the agent host. Send the message from the Dandori dashboard.');
@@ -82,6 +86,13 @@ function start(opts) {
   };
   runs.set(id, run);
   if (run.secretKeys.length) secrets.set(id, secretEnv);
+  if (isCodex(run)) {
+    const env = guard.buildSpawnEnv(process.env, run.env, secretEnv, id);
+    codex.start(run, opts, args => spawn(run.bin, args, { cwd: run.cwd, windowsHide: true, env }));
+    if (opts.prompt || (opts.promptImages && opts.promptImages.length)) send(id, opts.prompt || '', opts.promptImages);
+    persist();
+    return run;
+  }
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', run.permissionMode, '-n', run.name];
   const mcpFile = mcpConfigFile(run); if (mcpFile) args.push('--mcp-config', mcpFile);
   if (run.systemPrompt) args.push('--append-system-prompt', run.systemPrompt);
@@ -160,6 +171,7 @@ function send(id, text, images, secretEnv) {
     runs.delete(id); secrets.delete(id); persist();
     return next;
   }
+  if (isCodex(run)) return codex.send(run, text, images);
   const content = images && images.length
     ? [...(text ? [{ type: 'text', text }] : []), ...images.map(im => ({ type: 'image', source: { type: 'base64', media_type: im.type || 'image/png', data: im.data } }))]
     : text;
@@ -199,6 +211,7 @@ async function reconfigure(id, { permissionMode, readOnly, addDirs, systemPrompt
 
 function respond(id, requestId, { allow, always, message, answers }) {
   const run = runs.get(id); if (!run || !run.alive) throw new Error('This agent is not running.');
+  if (isCodex(run)) return codex.respond(run, requestId, { allow, always, message });
   const p = run.pending.find(x => x.requestId === requestId); if (!p) throw new Error('That request was already answered.');
   const response = allow
     ? { behavior: 'allow', updatedInput: answers ? { ...p.input, answers } : p.input,
@@ -228,6 +241,7 @@ async function setFlags(id, b) {
   if (b.ultracode !== undefined) { run.ultracode = !!b.ultracode; patch.ultracode = run.ultracode; }
   persist();
   if (!run.alive) return { applied: null, saved: true };
+  if (isCodex(run)) { const r = codex.setFlags(run); persist(); return r; }
   await control(run, { subtype: 'apply_flag_settings', settings: patch });
   const s = await control(run, { subtype: 'get_settings' });
   run.applied = s.applied ? { effort: s.applied.effort || null, ultracode: !!s.applied.ultracode, ultracodeAvailable: s.applied.ultracodeAvailable !== false, model: s.applied.model || null } : null;
@@ -236,6 +250,7 @@ async function setFlags(id, b) {
 }
 function interrupt(id) {
   const run = runs.get(id); if (!run || !run.alive) return;
+  if (isCodex(run)) return codex.interrupt(run);
   run.proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'int-' + Date.now(), request: { subtype: 'interrupt' } }) + '\n');
   push(run, { kind: 'info', text: 'Interrupt sent' });
 }

@@ -574,6 +574,14 @@ route('DELETE', '/api/accounts/:id', ({ id }) => {
   if (busy) throw new Error(`${busy} running agent${busy > 1 ? 's use' : ' uses'} this account; stop ${busy > 1 ? 'them' : 'it'} first.`);
   return accounts.remove(id);
 });
+// Signed in? Asks the provider's own CLI (claude auth status / codex login status) with the account's folder.
+route('GET', '/api/accounts/:id/status', ({ id }) => accounts.status(id, { claudeBin: runner.findClaude() }));
+// Where the Codex CLI is (it moves with every Codex app update), and an optional fixed path.
+route('GET', '/api/providers/codex', async () => { const f = await providers.findCodex(true); return { ...f, version: await providers.codexVersion(f.bin) }; });
+route('POST', '/api/providers/codex', async (q, b, u, req) => {
+  if (req.remote) { const e = new Error('The Codex path can only be set on the PC.'); e.status = 403; throw e; }
+  const f = await providers.setCodexPath(b.bin || ''); return { ...f, version: await providers.codexVersion(f.bin) };
+});
 // One row per account for the compact usage meter: 5-hour and weekly limits, or spend.
 route('GET', '/api/usage/accounts', async (q, b, url) => ({ accounts: await usage.accountRows(url.searchParams.get('fresh') ? 0 : appSettings().usage.refreshMin * 60000), now: Date.now() }));
 // Light feed for the desktop app's tray and notifications.
