@@ -28,7 +28,8 @@ const fmtDay = t => new Date(t).toLocaleDateString(undefined, { month: 'short', 
 const K = n => n >= 1000 ? Math.round(n / 1000) + 'k' : String(n || 0);
 const pct = x => Math.round((x || 0) * 100) + '%';
 const hrs = h => h == null ? '—' : h < 1 ? Math.round(h * 60) + ' min' : (Math.round(h * 10) / 10) + ' h';
-const modelName = m => !m ? '' : m.replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2').replace(/^./, c => c.toUpperCase());
+// Claude ids read as "Opus 5.5"; other providers' ids are shown as they are
+const modelName = m => !m ? '' : !/^(claude-|opus|sonnet|haiku|fable)/i.test(m) ? m : m.replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2').replace(/^./, c => c.toUpperCase());
 const projById = id => S.state?.projects.find(p => p.id === id);
 const pcolor = id => projById(id)?.color || 'var(--faint)';
 
@@ -1016,7 +1017,7 @@ function drawChatChrome() {
   const perms0 = managed && run.alive ? (run.pending || []) : [];
   const [lbl, col] = perms0.length ? ['Awaiting approval', 'var(--status-attention)'] : [label, color];
   const meta = [pid && !isAs ? `<a href="#/p/${pid}">${esc(projById(pid)?.name || pid)}</a>` : '', isAs ? esc(conv ? conv.title : 'Conversation') : `<span title="${esc(a?.cwd || run?.cwd || '')}">${esc(a?.cwd || run?.cwd || '')}</span>`,
-    a?.work ? `working on ${esc(a.work.taskId)}` : '', a?.model ? esc(modelName(a.model)) : '', a?.context ? K(a.context) + ' context' : '', (a?.cost ?? run?.cost) != null ? '$' + (a?.cost ?? run?.cost).toFixed(2) : ''].filter(Boolean).join(' · ');
+    a?.work ? `working on ${esc(a.work.taskId)}` : '', run && run.provider && run.provider !== 'claude' ? esc(provLabel(run.provider)) : '', a?.model ? esc(modelName(a.model)) : run?.model ? esc(modelName(run.model)) : '', a?.context ? K(a.context) + ' context' : '', (a?.cost ?? run?.cost) != null ? '$' + (a?.cost ?? run?.cost).toFixed(2) : ''].filter(Boolean).join(' · ');
   const row = isAs ? `<div class="crow"><span class="aicon">${ic('message-square-text', 15)}</span><div class="ct"><b>Assistant</b><span>${meta}</span></div><span class="state" style="--c:${col}">${lbl}</span>
       <select id="ashist" title="Earlier conversations"><option value="">History…</option>${(asList || []).map(c => `<option value="${c.sessionId}" ${c.sessionId === C.sid ? 'disabled' : ''}>${esc(c.title)} · ${ago(c.lastActivity)}</option>`).join('')}</select>
       <button type="button" class="btn sm pri" data-act="asNew">${ic('plus', 13)}New chat</button></div>`
@@ -1029,12 +1030,13 @@ function drawChatChrome() {
       ${!isAs ? `<span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
       ${run.permissionMode === 'bypassPermissions' ? `<span class="riskflag" title="This agent runs every action without asking">${ic('shield-alert', 12)}No permission checks</span>` : ''}
       <label class="chk" title="Can read and use board tools, but file-editing tools are disabled"><input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}>Read-only</label><span class="sep"></span>` : ''}
-      <span class="sl">Effort</span><select id="ceffort" title="Reasoning effort. Applies right away, without a restart.">${effortOpts(run.effort)}</select>
-      <label class="chk" title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>Ultracode</label>
+      <span class="sl">Model</span><select id="cmodel" title="${esc(provLabel(run.provider))} model; applies from the next message">${modelOpts(modelsCached(run.accountId), run.model || '')}</select>
+      <span class="sl">Effort</span><select id="ceffort" title="Reasoning effort for this model">${effortOptsFor(modelsCached(run.accountId), run.model, run.effort)}</select>
+      <label class="chk" ${run.provider && run.provider !== 'claude' && run.provider !== 'openrouter' ? 'hidden' : ''} title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>Ultracode</label>
       ${!isAs ? `<span class="sep"></span>${prodControl(C.sid, managed)}<button class="btn sm ghost" data-act="addFolder" title="${esc((run.addDirs || []).length ? 'Extra folders: ' + run.addDirs.join(', ') : 'Give this agent access to another folder')}">${ic('folder-plus', 13)}Folder${(run.addDirs || []).length ? ` (${run.addDirs.length})` : ''}</button>` : ''}
     </div>` : (!isAs && a ? `<div class="strip"><span class="sl">Claude app session</span><span class="faint small">Settings are controlled in the Claude app.</span><span class="sep"></span>${prodControl(C.sid, false)}</div>` : '');
   // phones: a one-line summary of the settings opens them in a sheet (the strip is for wide screens)
-  const sumBits = managed ? [!isAs ? PERM[run.permissionMode] || run.permissionMode : '', run.effort ? (EFFORT_LABEL[run.effort] || run.effort) + ' effort' : 'Default effort', run.readOnly && !isAs ? 'Read-only' : '', run.ultracode ? 'Ultracode' : ''].filter(Boolean) : ['Settings in the Claude app'];
+  const sumBits = managed ? [run.provider && run.provider !== 'claude' ? provLabel(run.provider) : '', a?.model || run.model ? modelName(a?.model || run.model) : '', !isAs ? PERM[run.permissionMode] || run.permissionMode : '', run.effort ? (EFFORT_LABEL[run.effort] || run.effort) + ' effort' : 'Default effort', run.readOnly && !isAs ? 'Read-only' : '', run.ultracode ? 'Ultracode' : ''].filter(Boolean) : ['Settings in the Claude app'];
   const csum = (managed || (!isAs && a)) ? `<div class="csum"><span>${esc(sumBits.join(' · '))}</span><button type="button" class="btn sm" data-act="chatSettings">${ic('sliders-horizontal', 14)}Configure</button></div>` : '';
   const head = row + strip + csum;
   if (!$('#chead').contains(document.activeElement) && $('#chead').innerHTML !== head) $('#chead').innerHTML = head;
@@ -1095,13 +1097,14 @@ function chatSettingsForm() {
     ${f('Working directory', `<span class="fv mono">${esc(cwd || '—')}</span>`)}
     ${!isAs && a ? f('Automatic prompting', prodControl(C.sid, false), 'Only agents launched from Dandori can be woken.') : ''}</div>`;
   return `<div class="csform">
-    ${f('Model', `<span class="fv">${esc(a?.model ? modelName(a.model) : run.model ? modelName(run.model) : 'Default')}</span>`, 'Set when the agent starts.')}
+    ${f('Account', `<span class="fv">${esc(acctById(run.accountId || 'claude')?.label || run.accountId || 'This computer')} · ${esc(provLabel(run.provider))}</span>`)}
+    ${f('Model', `<select id="cmodel">${modelOpts(modelsCached(run.accountId), run.model || '')}</select>`, (a?.model ? 'Now running: ' + esc(modelName(a.model)) + '. ' : '') + 'Changes apply from the next message.')}
     ${!isAs ? f('Permissions', `<select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>`,
       (run.permissionMode === 'bypassPermissions' ? `<span class="riskflag">${ic('shield-alert', 12)}No permission checks: every action runs without asking.</span> ` : '') + 'Controls which actions need your approval. Changing it restarts the agent after you confirm; the conversation is kept.') : ''}
-    ${f('Effort', `<select id="ceffort">${effortOpts(run.effort)}</select>`, 'Reasoning effort. Applies right away, without a restart.')}
+    ${f('Effort', `<select id="ceffort">${effortOptsFor(modelsCached(run.accountId), run.model, run.effort)}</select>`, 'Reasoning effort for this model.')}
     <div class="fgroup">
     ${!isAs ? tg('Read-only', `<input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}>`, 'Can read and use board tools; file-editing tools are off. Changing it restarts the agent after you confirm.') : ''}
-    ${tg('Ultracode', `<input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>`, esc(run.applied && !run.applied.ultracodeAvailable ? 'Not available on this model.' : ULTRA_HINT))}
+    ${run.provider && run.provider !== 'claude' && run.provider !== 'openrouter' ? '' : tg('Ultracode', `<input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>`, esc(run.applied && !run.applied.ultracodeAvailable ? 'Not available on this model.' : ULTRA_HINT))}
     </div>
     ${!isAs ? f('Automatic prompting', prodControl(C.sid, true), 'When the agent has been idle this many minutes, nudge it to check the board for work.') : ''}
     ${f('Working directory', `<span class="fv mono">${esc(cwd || '—')}</span>${(run.addDirs || []).length ? `<span class="fv mono">${run.addDirs.map(esc).join('<br>')}</span>` : ''}`)}
@@ -1580,6 +1583,41 @@ function viewSetup() {
 // ---------- effort & ultracode ----------
 const EFFORT_LABEL = { '': 'Default effort', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 const effortOpts = v => Object.entries(EFFORT_LABEL).map(([k, l]) => `<option value="${k}" ${(v || '') === k ? 'selected' : ''}>${l}</option>`).join('');
+// ---------- models and effort per provider ----------
+// GET /api/accounts/:id/models → { models: [{ id, label, efforts, default }], efforts, source }. Until the
+// server offers it (older versions), Claude-based accounts fall back to Claude's own list and others to
+// the provider's default model only. Nothing here invents a model a provider does not list.
+const CLAUDE_MODELS = { models: [{ id: '', label: 'Default' }, { id: 'opus', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' }, { id: 'haiku', label: 'Haiku' }, { id: 'fable', label: 'Fable' }], efforts: ['', 'low', 'medium', 'high', 'xhigh', 'max'], source: 'fallback' };
+S.models = {}; // accountId -> { at, data }
+const acctById = id => (S.accounts?.accounts || []).find(a => a.id === id);
+const providerOf = id => acctById(id || 'claude')?.provider || 'claude';
+function modelsCached(accountId) {
+  const id = accountId || 'claude'; const c = S.models[id];
+  if (!c || Date.now() - c.at > 600000) loadModels(id);
+  if (c && c.data) return c.data;
+  const p = providerOf(id);
+  return p === 'claude' || p === 'openrouter' ? CLAUDE_MODELS : { models: [{ id: '', label: 'Default' }], efforts: [''], source: 'fallback' };
+}
+async function loadModels(id) {
+  if (S.models[id] && S.models[id].loading) return; S.models[id] = { ...(S.models[id] || {}), loading: true, at: S.models[id]?.at || 0 };
+  try { const d = await api('GET', `/api/accounts/${encodeURIComponent(id)}/models`); const has = d.models.some(m => m.id === ''); S.models[id] = { at: Date.now(), data: { ...d, models: has ? d.models : [{ id: '', label: 'Default' }, ...d.models] } }; }
+  catch { S.models[id] = { at: Date.now(), data: null }; }
+  document.dispatchEvent(new CustomEvent('dandori:models', { detail: id }));
+}
+const provLabel = p => ({ claude: 'Claude', openrouter: 'OpenRouter', codex: 'OpenAI Codex', antigravity: 'Antigravity' })[p || 'claude'] || p;
+const EFFORT_NAME = { '': 'Default effort', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+function modelOpts(cat, v) { const list = cat.models.slice(); if (v && !list.some(m => m.id === v)) list.push({ id: v, label: v }); return list.map(m => `<option value="${esc(m.id)}" ${(v || '') === m.id ? 'selected' : ''}>${esc(m.label || m.id)}</option>`).join(''); }
+function effortOptsFor(cat, model, v, offeredOnly) {
+  const m = cat.models.find(x => x.id === (model || '')); const list = ['', ...((m && m.efforts) || cat.efforts || []).filter(e => e)];
+  if (v && !list.includes(v)) { if (offeredOnly) v = ''; else list.push(v); }
+  return list.map(k => `<option value="${esc(k)}" ${(v || '') === k ? 'selected' : ''}>${esc(EFFORT_NAME[k] || k)}</option>`).join('');
+}
+// non-Claude providers need agent host 9 or later; say so before a launch fails
+function hostNote(accountId) {
+  const h = S.state?.setup?.claude?.host || {}; const p = providerOf(accountId);
+  const need = p === 'claude' && (accountId || 'claude') === 'claude' ? 0 : p === 'codex' || p === 'antigravity' ? 9 : 8;
+  return need && (h.version || 0) < need ? `<div class="note">This account needs the newer agent host (yours is version ${h.version || 'unknown'}). Restart it on the <a href="#/setup" data-act="closeModal">Setup</a> page when no Dandori agents are running; that stops running agents.</div>` : '';
+}
 const ULTRA_HINT = 'Ultracode: on big tasks, Claude plans and runs multi-agent workflows by itself. Much more thorough, and uses much more of your plan. Needs a model that supports it (e.g. Opus).';
 const agentDefaults = () => (S.state && S.state.app && S.state.app.agentDefaults) || { effort: '', ultracode: false };
 
@@ -1680,11 +1718,21 @@ function renderUsageNav() {
 const sw = (key, on, extra = '') => `<label class="switch"><input type="checkbox" data-set="${key}" ${on ? 'checked' : ''} ${extra}><i></i></label>`;
 const srow = (title, desc, control, cls = '') => `<div class="srow ${cls}"><div class="lbl"><b>${title}</b>${desc ? `<div class="muted small">${desc}</div>` : ''}</div>${control}</div>`;
 // Only shown when there is a choice: accounts that can run agents (Claude folders, OpenRouter).
-function accountPicker() {
+function accountPicker(sel) {
   const list = (S.accounts?.accounts || []).filter(a => a.canRun);
   if (list.length < 2) return '';
-  return `<label>Account <span class="hint">whose sign-in or key the agent uses</span><select name="accountId">${list.map(a => `<option value="${esc(a.id)}">${esc(a.label)} · ${esc(a.providerLabel)}</option>`).join('')}</select></label>`;
+  return `<label>Account <span class="hint">the provider and sign-in the agent uses</span><select name="accountId" data-act="launchAcct">${list.map(a => `<option value="${esc(a.id)}" ${a.id === (sel || 'claude') ? 'selected' : ''}>${esc(a.label)} · ${esc(a.providerLabel)}</option>`).join('')}</select></label>`;
 }
+// redraw the Model and Effort lists for the chosen account (and when its catalog arrives)
+function launchModelSync() {
+  const f = $('#modal form[data-form=launch]'); if (!f) return;
+  const acct = f.accountId ? f.accountId.value : 'claude'; const cat = modelsCached(acct);
+  const mv = f.model.value; f.model.innerHTML = modelOpts(cat, cat.models.some(m => m.id === mv) ? mv : '');
+  const ev = f.effort.value; f.effort.innerHTML = effortOptsFor(cat, f.model.value, ev, true);
+  const p = providerOf(acct); const u = f.querySelector('[name=ultracode]'); if (u) { u.disabled = p !== 'claude' && p !== 'openrouter'; if (u.disabled) u.checked = false; }
+  const n = f.querySelector('[data-hostnote]'); if (n) n.innerHTML = hostNote(acct);
+}
+document.addEventListener('dandori:models', () => { launchModelSync(); refreshChatSettings(); });
 function accountsPanel() {
   const d = S.accounts; if (!d) { loadAccounts().then(() => render(true)); return '<div class="panel"><div class="muted">Loading…</div></div>'; }
   if (d.error) return `<div class="panel"><div class="note">Couldn't load accounts: ${esc(d.error)}</div></div>`;
@@ -1941,7 +1989,7 @@ async function launchModal(opts = {}) {
     <pre class="brief" data-brief ${opts.brief ? '' : 'hidden'}>${esc(opts.brief || '')}</pre>` : ''}
     <label>Extra folders it can access <span class="hint">optional, one per line — e.g. a second repo or a game install</span><textarea name="addDirs" style="min-height:44px" placeholder="D:\\Other project">${esc((opts.addDirs || []).join('\n'))}</textarea></label>
     <label>${opts.handoffFrom ? 'Extra instructions' : 'Instructions'}<textarea name="prompt" placeholder="${opts.handoffFrom || opts.taskId ? 'Optional' : 'What should it do?'}"></textarea></label>
-    ${accountPicker()}
+    ${accountPicker()}<div data-hostnote></div>
     <div class="two"><label>Model<select name="model"><option value="">Default</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="fable">Fable</option></select></label>
     <label>Permissions<select name="permissionMode"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">Bypass all checks (risky)</option></select></label></div>
     <div class="two"><label>Effort<select name="effort">${effortOpts(agentDefaults().effort)}</select></label>
@@ -1949,6 +1997,7 @@ async function launchModal(opts = {}) {
     <label class="chk"><input type="checkbox" name="readOnly"> Read-only: can read the repo and use the board tools, but can't change files</label>
     <div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button class="btn pri">Launch</button></div></form>`, true);
   $('#modal select[name=permissionMode]').value = ['auto', 'acceptEdits', 'plan', 'bypassPermissions'].includes(opts.permissionMode) ? opts.permissionMode : 'auto';
+  launchModelSync();
 }
 
 function messageModal(sid) {
@@ -2201,6 +2250,15 @@ document.addEventListener('change', e => {
     return;
   }
   if (el.id === 'ashist' && el.value) { location.hash = `#/assistant/${el.value}`; return; }
+  if (el.id === 'cmodel') {
+    const run = C.data?.run; if (!run) return;
+    api('POST', `/api/runs/${run.id}/flags`, { model: el.value }).then(r => {
+      // only a server that echoes the model has changed it; older ones ignore the field
+      if (!r || r.model === undefined) throw new Error('This Dandori version cannot change the model of a running agent yet.');
+      toast(`Model: ${el.selectedOptions[0]?.textContent || el.value || 'Default'} (from the next message)`); chatFetch(false); })
+      .catch(e => { fail(/effort|ultracode|unknown|host/i.test(e.message) ? e : new Error('This Dandori version cannot change the model of a running agent yet.')); chatFetch(false); });
+    return;
+  }
   if (el.id === 'ceffort' || el.id === 'cultra') {
     const run = C.data?.run; if (!run) return;
     const body = el.id === 'ceffort' ? { effort: el.value } : { ultracode: el.checked };
@@ -2229,6 +2287,7 @@ document.addEventListener('change', e => {
     });
   }
   if (el.dataset.act === 'acctProv') { acctProvSync(); return; }
+  if (el.dataset.act === 'launchAcct' || (el.name === 'model' && el.closest('form[data-form=launch]'))) { launchModelSync(); return; }
   if (el.id === 'webnotify') { webNotifyEnable(el.checked); return; }
   if (el.dataset.act === 'histProject') { S.histProject = el.value; render(true); }
   if (el.dataset.act === 'pipeProject') { S.pipeProject = el.value; loadProject(el.value).then(() => render(true)); }

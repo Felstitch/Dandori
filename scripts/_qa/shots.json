@@ -109,5 +109,21 @@
   "name": "settingsacct",
   "hash": "#/settings",
   "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.startsWith('Accounts'));h.scrollIntoView();},1500)"
+ },
+ {
+  "name": "launchcodex",
+  "hash": "#/",
+  "js": "setTimeout(()=>{ACT.launch({dataset:{}});setTimeout(()=>{const s=document.querySelector('#modal select[name=accountId]');if(s){s.value=[...s.options].find(o=>/Codex/.test(o.textContent)).value;s.dispatchEvent(new Event('change',{bubbles:true}));}const m=document.querySelector('#modal select[name=model]');m&&m.scrollIntoView();},800)},1200)"
+ },
+ {
+  "name": "cxchat",
+  "hash": "#/chat/01a2900e-0509-7583-bb32-746e4312d83d",
+  "wait": 4000
+ },
+ {
+  "name": "cxset",
+  "hash": "#/chat/01a2900e-0509-7583-bb32-746e4312d83d",
+  "js": "setTimeout(()=>document.querySelector('[data-act=chatSettings]').click(),2500)",
+  "wait": 4000
  }
 ]

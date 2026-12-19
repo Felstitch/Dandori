@@ -596,6 +596,10 @@ States: default (success fill), `.warning` (attention), `.critical` (error fill 
 
 Settings > Accounts lists every account (this computer's Claude sign-in first), with provider, folder, whether a key is stored, whether it can run agents, and any usage error. Add opens a form whose fields follow the provider: a folder for Claude and Codex, an API key for OpenRouter (PC only; stored encrypted and never shown again). The New agent dialog shows an Account picker only when more than one account can run agents. Grok and xAI are refused with a plain message.
 
+### Models and effort per provider
+
+Model and effort lists come from the account's provider (`GET /api/accounts/:id/models`, cached 10 minutes); Claude-based accounts fall back to Claude's list, other providers to Default only, and nothing lists a model the provider does not offer. New agent shows **Account** whenever there is more than one, and its Model and Effort lists follow it; Ultracode is for Claude-based accounts only. A running agent's settings (strip and phone sheet) show its account and let you change model and effort; a change is reported only when the server confirms it. Claude model ids read as "Opus 5.5"; other providers' ids are shown as they are. When an account needs a newer agent host, the dialog says so before launching.
+
 ### Tabs
 
 ```html
