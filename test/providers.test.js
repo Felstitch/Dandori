@@ -106,10 +106,19 @@ test('accounts: OpenRouter key is stored protected and never shown', async () =>
   assert.strictEqual(u.label, 'OR personal');
 });
 
-test('accounts: providers Dandori cannot launch yet, and one Antigravity account', async () => {
+test('accounts: Codex gets its own CODEX_HOME; Antigravity cannot launch yet and has one account', async () => {
   const c = await accounts.create({ provider: 'codex', label: 'Codex' });
-  await assert.rejects(accounts.runConfig(c.id), /cannot launch OpenAI Codex agents yet/);
-  await accounts.create({ provider: 'antigravity', label: 'Antigravity' });
+  const rc = await accounts.runConfig(c.id);
+  assert.strictEqual(rc.provider, 'codex');
+  assert.strictEqual(rc.env.CODEX_HOME, process.env.CODEX_HOME, 'default Codex folder');
+  assert.strictEqual(rc.env.OPENAI_API_KEY, null); assert.strictEqual(rc.env.CODEX_API_KEY, null);
+  const work = path.join(TMP, 'codex-work');
+  const c2 = await accounts.create({ provider: 'codex', label: 'Codex work', configDir: work });
+  assert.strictEqual((await accounts.runConfig(c2.id)).env.CODEX_HOME, work);
+  await assert.rejects(accounts.create({ provider: 'codex', label: 'Dup', configDir: work }), /already used/);
+  await assert.rejects(accounts.create({ provider: 'codex', label: 'Codex', model: 'grok-code-fast' }), /does not support Grok or xAI/);
+  const a = await accounts.create({ provider: 'antigravity', label: 'Antigravity x' }).catch(e => e);
+  if (!(a instanceof Error)) await assert.rejects(accounts.runConfig(a.id), /cannot launch Antigravity agents yet/);
   await assert.rejects(accounts.create({ provider: 'antigravity', label: 'Second' }), /one account/);
 });
 
@@ -125,10 +134,44 @@ test('usage: Codex limits from its session log, reset windows read as 0', async 
   const future = Math.floor(Date.now() / 1000) + 3600, past = Math.floor(Date.now() / 1000) - 60;
   const line = { timestamp: new Date().toISOString(), type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: 96, window_minutes: 300, resets_at: past }, secondary: { used_percent: 39, window_minutes: 10080, resets_at: future }, plan_type: 'plus' } } };
   fs.writeFileSync(path.join(day, 'rollout-x.jsonl'), '{"type":"session_meta"}\n' + JSON.stringify(line) + '\n');
-  const d = await usage._test.fetchCodex(process.env.CODEX_HOME);
+  const d = await usage._test.fetchCodexLogs(process.env.CODEX_HOME);
   assert.deepStrictEqual(d.limits, [{ key: '5h', percent: 0, resetsAt: null }, { key: 'week', percent: 39, resetsAt: future * 1000 }]);
-  const empty = await usage._test.fetchCodex(path.join(TMP, 'no-codex'));
+  const empty = await usage._test.fetchCodexLogs(path.join(TMP, 'no-codex'));
   assert.match(empty.error, /not been used/);
+});
+
+test('usage: Codex account/rateLimits/read shape', () => {
+  const d = usage._test.shapeCodexRpc({ rateLimits: { primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: 100 }, secondary: { usedPercent: 14, windowDurationMins: 10080, resetsAt: 200 }, planType: 'plus' },
+    rateLimitsByLimitId: null });
+  assert.deepStrictEqual(d.limits, [{ key: '5h', percent: 5, resetsAt: 100000 }, { key: 'week', percent: 14, resetsAt: 200000 }]);
+  assert.strictEqual(d.plan, 'plus');
+  assert.deepStrictEqual(usage._test.shapeCodexRpc({ rateLimits: { primary: { usedPercent: 1, windowDurationMins: 60, resetsAt: null }, secondary: null } }).limits, [], 'unknown windows are left out');
+});
+
+test('codex: permission modes map onto approval policy and sandbox; board MCP needs no approval', () => {
+  const cd = require('../host/codex-driver');
+  assert.deepStrictEqual(cd.policy({ permissionMode: 'default' }), { approvalPolicy: 'on-request', sandbox: 'read-only' });
+  assert.deepStrictEqual(cd.policy({ permissionMode: 'acceptEdits' }), { approvalPolicy: 'on-request', sandbox: 'workspace-write' });
+  assert.deepStrictEqual(cd.policy({ permissionMode: 'auto' }), { approvalPolicy: 'on-request', sandbox: 'workspace-write', approvalsReviewer: 'auto_review' });
+  assert.deepStrictEqual(cd.policy({ permissionMode: 'bypassPermissions' }), { approvalPolicy: 'never', sandbox: 'danger-full-access' });
+  assert.deepStrictEqual(cd.policy({ permissionMode: 'bypassPermissions', readOnly: true }), { approvalPolicy: 'never', sandbox: 'read-only' });
+  const cfg = cd.threadConfig({ id: 'run-1', addDirs: ['D:/x'], mcp: { command: 'node', args: ['mcp.js'], env: { DEVBOARD_PROJECT: 'p1' } } });
+  assert.deepStrictEqual(cfg.mcp_servers.dandori.env, { DEVBOARD_PROJECT: 'p1', DEVBOARD_AGENT: 'run-1' });
+  assert.strictEqual(cfg.mcp_servers.dandori.default_tools_approval_mode, 'approve');
+  assert.deepStrictEqual(cfg.sandbox_workspace_write, { writable_roots: ['D:/x'] });
+  assert.match(cd.instructions({ permissionMode: 'plan', systemPrompt: 'board' }), /^board\n\nYou are in plan mode/);
+});
+
+test('chat: Codex sessions read from the host\'s chat log with paging offsets', () => {
+  const agents = require('../lib/agents');
+  const dir = path.join(process.env.DANDORI_DIR, 'chats'); fs.mkdirSync(dir, { recursive: true });
+  const items = [{ kind: 'user', text: 'hi', at: 1 }, { kind: 'tool', id: 'c1', name: 'Shell', detail: 'ls', at: 2 }, { kind: 'assistant', text: 'done', at: 3 }];
+  fs.writeFileSync(path.join(dir, 'thr-abc.jsonl'), items.map(i => JSON.stringify(i)).join('\n') + '\n');
+  const r = agents.chatItems('thr-abc');
+  assert.deepStrictEqual(r.items, items); assert.strictEqual(r.end, r.size);
+  fs.appendFileSync(path.join(dir, 'thr-abc.jsonl'), JSON.stringify({ kind: 'assistant', text: 'more', at: 4 }) + '\n');
+  assert.deepStrictEqual(agents.chatItems('thr-abc', { after: r.end }).items.map(i => i.text), ['more']);
+  assert.throws(() => agents.chatItems('../etc'), /No transcript/);
 });
 
 test('usage: agy output read only where fields are recognised', () => {
@@ -156,14 +199,14 @@ function hostCall(token, method, p, body) {
     req.on('error', reject); req.end(data);
   });
 }
-test('host v8: secrets never reach host-runs.json, run files or replies; Grok refused', async t => {
+test('host: secrets never reach host-runs.json, run files or replies; Grok refused', async t => {
   const dir = path.join(TMP, 'hostdata');
   const host = spawn(process.execPath, [path.join(__dirname, '..', 'host', 'agent-host.js')], { env: { ...process.env, DANDORI_DIR: dir, DEVBOARD_HOST_PORT: String(HOST_PORT), FORCE: '1' }, stdio: 'ignore', windowsHide: true });
   t.after(() => host.kill());
   let token = '';
   for (let i = 0; i < 50 && !token; i++) { await new Promise(r => setTimeout(r, 100)); try { token = fs.readFileSync(path.join(dir, 'host.token'), 'utf8').trim(); } catch {} }
   let health; for (let i = 0; i < 50; i++) { try { health = await hostCall(token, 'GET', '/health'); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
-  assert.strictEqual(health.json.version, 8);
+  assert.strictEqual(health.json.version, 9);
   // node.exe stands in for the Claude CLI: it exits at once on Claude's flags, which is fine here
   const opts = { bin: process.execPath, cwd: TMP, name: 'T', permissionMode: 'default', accountId: 'openrouter-x', provider: 'openrouter',
     env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', CLAUDE_CONFIG_DIR: path.join(TMP, 'claude-work') }, secretEnv: { ANTHROPIC_AUTH_TOKEN: SECRET },
@@ -187,6 +230,79 @@ test('host v8: secrets never reach host-runs.json, run files or replies; Grok re
   for (const f of fs.readdirSync(path.join(dir, 'runs'))) assert.ok(!fs.readFileSync(path.join(dir, 'runs', f), 'utf8').includes(SECRET), f);
   const mcp = JSON.parse(fs.readFileSync(path.join(dir, 'runs', started.json.id + '.mcp.json'), 'utf8'));
   assert.strictEqual(mcp.mcpServers.dandori.env.CLAUDE_CONFIG_DIR, path.join(TMP, 'claude-work'), 'board tools follow the account folder');
+});
+
+async function startHost(t, dir) {
+  const host = spawn(process.execPath, [path.join(__dirname, '..', 'host', 'agent-host.js')], { env: { ...process.env, DANDORI_DIR: dir, DEVBOARD_HOST_PORT: String(HOST_PORT), FORCE: '1' }, stdio: 'ignore', windowsHide: true });
+  t.after(() => host.kill());
+  let token = '';
+  for (let i = 0; i < 50 && !token; i++) { await new Promise(r => setTimeout(r, 100)); try { token = fs.readFileSync(path.join(dir, 'host.token'), 'utf8').trim(); } catch {} }
+  for (let i = 0; i < 50; i++) { try { const h = await hostCall(token, 'GET', '/health'); if (h.json && h.json.version) return token; } catch {} await new Promise(r => setTimeout(r, 100)); }
+  throw new Error('host did not start');
+}
+async function until(fn, ms = 10000) { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise(r => setTimeout(r, 100)); } }
+
+test('host v9: a Codex agent through app-server — approvals, chat, interrupt, resume, Grok guard', async t => {
+  await new Promise(r => setTimeout(r, 500)); // the previous test's host frees the port
+  const dir = path.join(TMP, 'hostdata-codex'); const work = path.join(TMP, 'codex-run'); fs.mkdirSync(work, { recursive: true });
+  // node.exe runs "<cwd>/app-server", i.e. the fake, when the host starts "<bin> app-server"
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'fake-codex-app-server.js'), path.join(work, 'app-server'));
+  const token = await startHost(t, dir);
+  const log = () => { try { return fs.readFileSync(path.join(work, 'fake-codex.log'), 'utf8').trim().split('\n').map(l => JSON.parse(l)); } catch { return []; } };
+  const opts = { bin: process.execPath, cwd: work, name: 'Cx', provider: 'codex', accountId: 'codex-1', permissionMode: 'default', prompt: 'run the tests',
+    env: { CODEX_HOME: path.join(TMP, 'codex-work'), OPENAI_API_KEY: null }, systemPrompt: 'board prompt', mcp: { name: 'dandori', command: 'node', args: ['board-mcp.js'], env: { DEVBOARD_PROJECT: 'p1' } } };
+
+  for (const bad of [{ model: 'grok-code-fast' }, { model: 'x-ai/grok-4' }, { env: { ...opts.env, OPENAI_BASE_URL: 'https://api.x.ai/v1' } }]) {
+    const r = await hostCall(token, 'POST', '/start', { ...opts, ...bad });
+    assert.strictEqual(r.status, 400); assert.strictEqual(r.json.error, 'Dandori does not support Grok or xAI models.');
+  }
+  const started = await hostCall(token, 'POST', '/start', opts);
+  assert.strictEqual(started.status, 200, started.text);
+  const id = started.json.id;
+  // the approval shows up in the same shape as a Claude permission request
+  const run = await until(async () => { const r = (await hostCall(token, 'GET', '/runs/' + id)).json; return r.pending && r.pending.length ? r : null; });
+  const pend = run.pending[0];
+  assert.strictEqual(pend.tool, 'Shell'); assert.strictEqual(pend.description, 'npm test'); assert.strictEqual(pend.reason, 'run the tests');
+  assert.ok(pend.requestId && pend.inputText.includes('npm test')); assert.strictEqual(pend.suggestions.length, 1);
+  assert.ok(run.sessionId && run.sessionId.startsWith('thr-'), 'thread id becomes the session id');
+  const startMsg = log().find(x => x.in && x.in.method === 'thread/start').in.params;
+  assert.strictEqual(startMsg.approvalPolicy, 'on-request'); assert.strictEqual(startMsg.sandbox, 'read-only');
+  assert.strictEqual(startMsg.developerInstructions, 'board prompt');
+  assert.strictEqual(startMsg.config.mcp_servers.dandori.default_tools_approval_mode, 'approve');
+  assert.strictEqual(startMsg.config.mcp_servers.dandori.env.DEVBOARD_AGENT, id);
+  const env = log().find(x => x.started).env;
+  assert.strictEqual(env.CODEX_HOME, path.join(TMP, 'codex-work')); assert.strictEqual(env.OPENAI_API_KEY, null);
+
+  const ans = await hostCall(token, 'POST', `/runs/${id}/respond`, { requestId: pend.requestId, allow: true, always: true });
+  assert.strictEqual(ans.status, 200, ans.text);
+  await until(async () => { const r = (await hostCall(token, 'GET', '/runs/' + id)).json; return !r.busy && r.lastLog && r.lastLog.kind === 'done'; });
+  assert.strictEqual(log().find(x => x.in && x.in.id === 'srv-1').in.result.decision, 'acceptForSession');
+  const full = (await hostCall(token, 'GET', '/runs/' + id)).json;
+  assert.ok(full.log.some(l => l.kind === 'text' && l.text === 'Tests pass.'));
+  const chat = fs.readFileSync(path.join(dir, 'chats', full.sessionId + '.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.deepStrictEqual(chat.map(c => c.kind), ['user', 'tool', 'result', 'plan', 'assistant']);
+  assert.strictEqual(chat[1].detail, 'npm test'); assert.strictEqual(chat[2].text, '13 passing');
+  assert.deepStrictEqual(chat[3].input.todos, [{ content: 'Run tests', status: 'completed' }, { content: 'Report', status: 'in_progress' }]);
+
+  // next message: a new turn; interrupt it while it waits on approval
+  await hostCall(token, 'POST', `/runs/${id}/send`, { text: 'again' });
+  await until(async () => ((await hostCall(token, 'GET', '/runs/' + id)).json.pending || []).length);
+  await hostCall(token, 'POST', `/runs/${id}/interrupt`);
+  await until(async () => { const r = (await hostCall(token, 'GET', '/runs/' + id)).json; return !r.busy && !(r.pending || []).length; });
+  assert.ok(log().some(x => x.in && x.in.method === 'turn/interrupt'));
+
+  // stop, then a message resumes the same thread in a new process
+  await hostCall(token, 'POST', `/runs/${id}/stop`);
+  await until(async () => !(await hostCall(token, 'GET', '/runs/' + id)).json.alive);
+  const resumed = await hostCall(token, 'POST', `/runs/${id}/send`, { text: 'continue' });
+  assert.strictEqual(resumed.status, 200, resumed.text);
+  await until(async () => log().some(x => x.in && x.in.method === 'thread/resume'));
+  assert.strictEqual(log().find(x => x.in && x.in.method === 'thread/resume').in.params.threadId, full.sessionId);
+  await until(async () => ((await hostCall(token, 'GET', '/runs/' + resumed.json.id)).json.pending || []).length);
+  await hostCall(token, 'POST', `/runs/${resumed.json.id}/respond`, { requestId: 'cx-srv-1', allow: false });
+  await until(async () => log().some(x => x.in && x.in.id === 'srv-1' && x.in.result.decision === 'decline'));
+  await hostCall(token, 'POST', `/runs/${resumed.json.id}/stop`);
+  await until(async () => !(await hostCall(token, 'GET', '/runs/' + resumed.json.id)).json.alive);
 });
 
 test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {} });

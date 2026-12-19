@@ -305,3 +305,95 @@ Codex session the numbers come from.
 - The `agy usage --json` reader recognises a set of likely field names. Its real
   output is unknown until agy is installed; anything it does not recognise shows as
   unknown.
+
+## Implementation (T46): Codex agents
+
+### How a Codex agent runs
+
+- `host/codex-driver.js` (copied next to the host, like `provider-guard.js`) runs one
+  `codex app-server` process per agent. `CODEX_HOME` is set to the account's folder,
+  and `OPENAI_API_KEY` / `CODEX_API_KEY` are removed so the folder's login is used.
+  The agent host is now version 9; the runner refuses Codex launches on an older host.
+- On start it sends `initialize` then `initialized`, then `thread/start` (new) or
+  `thread/resume` (continue). The thread id becomes the run's `sessionId`. Each
+  message is a `turn/start`. Messages sent while a turn runs are queued, because
+  Codex runs one turn at a time.
+- Instructions: Dandori's board prompt goes in `developerInstructions`.
+- Board tools: `config.mcp_servers.dandori` on `thread/start` / `thread/resume`
+  (`command`, `args`, `env` with `DEVBOARD_AGENT`), with
+  `default_tools_approval_mode: "approve"` so they never ask. Nothing is written to
+  the user's `config.toml`. Checked against the real CLI: the nested form and dotted
+  keys both work; the nested form is used.
+- Permission modes:
+
+| Dandori | approvalPolicy | sandbox | Notes |
+|---|---|---|---|
+| default | on-request | read-only | edits and riskier commands ask |
+| acceptEdits | on-request | workspace-write | |
+| auto | on-request | workspace-write | `approvalsReviewer: auto_review` (Codex's own reviewer) |
+| bypassPermissions | never | danger-full-access | |
+| plan | never | read-only | plus a "do not change files" instruction |
+| read-only flag | never | read-only | |
+
+  `addDirs` become `sandbox_workspace_write.writable_roots`. Codex's docs list
+  `untrusted` as unsupported, so it is not used. Effort is sent on each `turn/start`
+  (`max` becomes `xhigh`). Ultracode does not apply.
+- Approvals: `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`,
+  `item/permissions/requestApproval` and `mcpServer/elicitation/request` become
+  entries in the run's `pending` list, in the shape Claude permission requests use:
+  `requestId` (`cx-<rpc id>`), `tool`, `description`, `reason`, `input`, `inputText`,
+  `suggestions`. So the existing approval cards work. "Allow once" sends `accept`,
+  the session button sends `acceptForSession`, and "Deny" sends `decline`. A deny
+  reason is sent to the agent as the next message, because Codex has no field for it.
+  Requests Dandori does not handle get a JSON-RPC error.
+- Interrupt is `turn/interrupt`. Stop kills the process tree. Resume starts a new
+  process with `thread/resume`.
+- Grok guard: the runner and the host check the model, the provider and any
+  model/endpoint env var on every start and resume.
+
+### Finding the CLI
+
+`lib/providers.js findCodex()`, in order: a path set in Dandori
+(`POST /api/providers/codex { bin }`), `CODEX_BIN`, `PATH` (a native `codex.exe`, or the
+binary inside an npm `@openai/codex` install behind `codex.cmd`), then the newest
+`OpenAI.Codex` Windows app package (`Get-AppxPackage`, then
+`<InstallLocation>\app\resources\codex.exe`). The result is cached for 5 minutes.
+If nothing is found, the error is "Codex CLI not found. Install the Codex app or the
+Codex CLI (npm i -g @openai/codex), or set the path to codex.exe in Dandori."
+(The `WindowsApps` folder cannot be listed, so a glob would not work.)
+
+### Usage and sign-in
+
+- Codex rows in `GET /api/usage/accounts` come from `account/rateLimits/read` on a
+  short-lived `codex app-server` with the account's `CODEX_HOME` (windows of 300 and
+  10080 minutes become `5h` and `week`). Reading limits uses no quota. If the CLI is
+  missing, the session-log reader from T44 is the fallback. A folder that is not
+  signed in reports "Not logged in to Codex with this folder."
+- `GET /api/accounts/:id/status` returns `{ loggedIn, method, message, folder }`
+  from `codex login status` or `claude auth status` (Claude: also `plan`). E-mail and
+  organisation are never returned.
+
+### Chat view
+
+Codex sessions have no Claude transcript, so the host writes the chat as ready-made
+items to `<DANDORI_DIR>/chats/<thread id>.jsonl`: `user`, `assistant`, `tool` and
+`result` (commands, file changes, MCP calls, web search), `plan`, and `divider`
+(compaction, failed turns). `lib/agents.js chatItems()` reads that file when no
+transcript exists, with the same `start` / `end` / `after` / `before` paging. So
+`GET /api/sessions/:sid/chat` works unchanged.
+
+Limits: only turns run through Dandori are in that log. A thread started in the Codex
+app shows nothing before Dandori took it over. Codex sessions are not in the history
+list, and "hand off to a fresh agent" does not work for them yet: both read Claude
+transcripts.
+
+### Routes added
+
+| Route | Reply |
+|---|---|
+| `GET /api/providers/codex` | `{ bin, source, version }` or `{ bin: null, error }` |
+| `POST /api/providers/codex` | `{ bin }` sets a fixed path (empty clears it). Refused from a paired phone. |
+| `GET /api/accounts/:id/status` | `{ loggedIn, method, plan?, message, folder }` |
+
+Runs and agents now carry `provider` (`claude`, `openrouter`, `codex`), so the UI can
+hide Claude-only controls (ultracode) for Codex agents.
