@@ -6,7 +6,7 @@ const NAMES = ['layout-dashboard', 'message-square-text', 'bot', 'workflow', 'hi
   'arrow-right-left', 'list', 'list-checks', 'terminal', 'search', 'git-branch', 'git-commit-horizontal', 'git-merge', 'git-compare', 'git-pull-request', 'circle-alert', 'triangle-alert', 'info',
   'lock', 'lock-open', 'shield-alert', 'eye', 'external-link', 'copy', 'maximize-2', 'minimize-2', 'panel-left', 'panel-left-close', 'panel-left-open', 'panel-bottom', 'columns-2',
   'command', 'code', 'file-plus', 'folder-plus', 'pencil', 'trash-2', 'save', 'filter', 'layout-grid', 'rows-3', 'user-cog', 'users', 'smartphone', 'bell', 'clock', 'activity',
-  'bug', 'wrench', 'kanban', 'circle', 'circle-dot', 'loader', 'image', 'hand', 'reply', 'gauge', 'git-fork', 'more-horizontal', 'undo-2', 'zap', 'cpu', 'box', 'archive', 'move', 'square-dashed-mouse-pointer',
+  'bug', 'wrench', 'kanban', 'circle', 'circle-dot', 'loader', 'image', 'hand', 'reply', 'gauge', 'git-fork', 'more-horizontal', 'undo-2', 'redo-2', 'folder-input', 'zap', 'cpu', 'box', 'archive', 'move', 'square-dashed-mouse-pointer',
   'panel-right', 'panel-right-close', 'panel-bottom-close', 'panel-left-close', 'chevrons-down-up', 'case-sensitive', 'regex', 'whole-word', 'map', 'eye-off', 'file-diff', 'message-circle-question', 'list-tree', 'text-search', 'square-terminal', 'ellipsis', 'wifi-off', 'arrow-down', 'sliders-horizontal', 'wrap-text'];
 const dir = path.join(__dirname, '..', 'node_modules', 'lucide-static', 'icons');
 const out = {};

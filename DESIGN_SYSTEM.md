@@ -418,6 +418,32 @@ To add a preference: add a key to the `db_appearance` object, apply it in the `i
 - Inputs are 16px so iOS does not zoom.
 - Respect `env(safe-area-inset-*)` on every fixed element.
 
+### Workspace (IDE mode) by width
+
+`public/workspace.js` sets a width class on `.ws` from the viewport width (the same breakpoints as the shell) and switches it live when the width changes, so folding or unfolding a phone keeps open files, cursors, terminals and the search. The desktop layout (1200px and up) is unchanged; the persisted panel layout is the desktop one and the narrower classes never overwrite it.
+
+| Class | Width | Layout |
+|---|---|---|
+| (none) | 1200+ | Explorer, editor groups with the bottom panel, agents panel; resizable splitters |
+| `.ws.tab` | 840–1199 | Explorer and editor (with the bottom panel). The agents panel opens over the editor from its toggle and starts closed |
+| `.ws.cmp` | below 840 | One pane at a time; `data-mp` on `.ws` says which: `files`, `editor`, `terminal`, `agents`, or `search` |
+
+Compact (`.ws.cmp`) rules:
+
+- **Pane switcher** (`.ws-seg`, `.ws-segb`): Files, Editor, Terminal, Agents at the bottom, within thumb reach (56px plus safe area; 44px with icon and label side by side on short screens). Same look as the app's bottom tabs: tertiary text, primary and a 2px vermilion bar when selected. `.ws-segn` is a count (live agents, terminals beyond one); `.ws-segdot` marks unsaved changes, with screen-reader text. Switching panes only hides the others: editors, models, terminals and scroll positions stay alive.
+- **Top bar**: project switcher, Go to file, then Search in files outside the editor or Undo, Redo and Save (disabled when there is nothing to save) in the editor, then More. More opens a sheet with All commands (the palette), the editor's keyboard-only commands (Find, Replace, Go to line, Send selection to an agent, Compare with HEAD, Close file) and settings (Word wrap, Auto save).
+- **Menus become sheets.** Every workspace context menu (file tree, editor tabs, project switcher, More) opens as an app bottom sheet with `.srow` rows; separators are `.ws-msep`. Long-press (480ms, touch or pen) opens the menu of a tree row or tab, standing in for right-click; the click that ends the press is swallowed. Tree rows are not draggable on compact widths; the file menu has **Move to folder…** instead.
+- **No split editors**: a second editor group is joined into the first on entry (tabs, cursors and the tab on screen kept); Split and Open to the side are not offered.
+- **Editor tabs** are 40px and scroll horizontally without a scrollbar. Only the shown tab (and unsaved ones) show the close button; the rest close from the long-press menu. Monaco drops the minimap, folding, glyph margin and sticky scroll to give the code the width; comparisons render inline.
+- **Search and Go to file are full-screen layers** with a back arrow. Each adds a history entry, so the app's Back button and the system back gesture close it. Results are 44px rows.
+- **Terminal pane** is the bottom panel at full size (Terminal and Output tabs). Terminal chips scroll on their own; New and Kill stay on screen. A terminal is focused only when tapped, so the software keyboard does not cover it unasked.
+- **Keyboard**: the workspace follows `visualViewport`; while the software keyboard is up (`.ws.kb`) the switcher and status line hide.
+- **Touch sizes**: tree rows 40px, icon buttons 40px, sheet rows 48px, result rows 44px. Section labels are sentence case without tracking.
+- The status line shows branch, line and column, and line endings only, and only in the editor pane.
+- Utility classes in `workspace.css`: `.ws-nocmp` (hidden on compact widths), `.ws-cmp-only` (only there), `.ws-edonly` and `.ws-noed` (compact top bar, by pane), `.ws-sx` (status items left out on compact widths), `.ws-sr` (screen-reader only text).
+- Word wrap (`prefs.wrap`, off by default) applies at every width; it is in the More menu and the palette (Toggle word wrap).
+- Interaction QA: `npx electron scripts/_qa/ide-mobile.js <outdir> <port> <projectId> <file> <search text>` on a sandbox.
+
 ---
 
 ## 12. Component catalogue
