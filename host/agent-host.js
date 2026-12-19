@@ -9,7 +9,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 
-const VERSION = 6;
+const VERSION = 7;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // ~/.dandori, or the older ~/.dandori if that's where an existing install keeps its data
 const DATA_DIR = (process.env.DANDORI_DIR || process.env.DEVBOARD_DIR || (fs.existsSync(path.join(os.homedir(), '.devboard')) && !fs.existsSync(path.join(os.homedir(), '.dandori')) ? path.join(os.homedir(), '.devboard') : path.join(os.homedir(), '.dandori')));
@@ -164,13 +164,23 @@ function stop(id) {
   else run.proc.kill('SIGTERM');
 }
 
-async function reconfigure(id, { permissionMode, readOnly, addDirs, systemPrompt }) {
+// The standard board prompt opens every agent's system prompt; a project move swaps just that block.
+const BOARD_BLOCK = /^You are an agent managed from the user's Dandori dashboard[\s\S]*?instructions there\./;
+async function reconfigure(id, { permissionMode, readOnly, addDirs, systemPrompt, projectId, boardPrompt }) {
   const run = runs.get(id); if (!run) throw new Error('No such agent');
   if (run.alive) { stop(id); await Promise.race([run.exited, new Promise(r => setTimeout(r, 8000))]); }
   if (permissionMode) run.permissionMode = permissionMode;
   if (readOnly !== undefined) run.readOnly = !!readOnly;
   if (Array.isArray(addDirs)) run.addDirs = addDirs.filter(Boolean);
   if (systemPrompt) run.systemPrompt = systemPrompt;
+  if (projectId !== undefined) {
+    // moving projects: the board tools and the board prompt follow the agent to its new project
+    run.projectId = projectId || null; run.taskId = null;
+    if (run.mcp) run.mcp.env = { ...(run.mcp.env || {}), DEVBOARD_PROJECT: projectId || '' };
+    if (boardPrompt && !systemPrompt) run.systemPrompt = BOARD_BLOCK.test(run.systemPrompt || '') ? run.systemPrompt.replace(BOARD_BLOCK, () => boardPrompt) : [boardPrompt, run.systemPrompt].filter(Boolean).join('\n\n');
+    push(run, { kind: 'info', text: projectId ? `Moved to project ${projectId}; the next message resumes the conversation there.` : 'Removed from its project; the next message resumes the conversation.' });
+    persist(); return run;
+  }
   push(run, { kind: 'info', text: `Permissions set to ${run.permissionMode}${run.readOnly ? ', read-only' : ''}; the next message resumes the conversation with them.` });
   persist(); return run;
 }

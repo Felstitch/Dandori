@@ -358,10 +358,24 @@ route('GET', '/api/history', async () => {
   return { sessions: hist, commits, events, projects: G().projects };
 });
 
-route('POST', '/api/sessions/:sid/project', ({ sid }, b) => {
+route('POST', '/api/sessions/:sid/project', async ({ sid }, b) => {
+  if (b.projectId && !G().projects.some(p => p.id === b.projectId)) throw new Error('No such project');
+  // An agent Dandori runs carries its project in its run (board tools, board prompt): move the run too.
+  const run = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
+  if (run && (run.projectId || null) !== (b.projectId || null)) {
+    if (run.alive && run.busy) throw new Error('This agent is working. Wait for it to finish its step, or interrupt it, then move it.');
+    const lead = Object.entries(G().leads || {}).find(([, L]) => L && (L.sessionId === sid || (L.team || []).some(m => m.sessionId === sid)));
+    if (lead) throw new Error(`This agent is ${lead[1].sessionId === sid ? 'the lead' : 'on the lead\'s team'} of another project. Dismiss or stop it there first.`);
+    const st = runner.status().host;
+    if ((st.version || 0) >= 7) await runner.reconfigure(run.id, { projectId: b.projectId || null, boardPrompt: runner.boardSystemPrompt({ projectId: b.projectId }) });
+    else {
+      if (run.alive) { await runner.stop(run.id); for (let i = 0; i < 40 && (await runner.get(run.id).catch(() => ({}))).alive; i++) await new Promise(r => setTimeout(r, 250)); }
+      await runner.forget(run.id);
+    } // older host: the next message resumes it as a new run under the new project
+  }
   if (b.projectId) G().sessionProject[sid] = b.projectId; else delete G().sessionProject[sid];
   if (b.note) store.pushInbox(sid, b.note, 'dashboard');
-  store.saveGlobal(); agentCache.at = 0; return { ok: true };
+  store.saveGlobal(); agentCache.at = 0; await runner.refresh().catch(() => {}); return { ok: true };
 });
 route('POST', '/api/sessions/:sid/meta', ({ sid }, b) => {
   const note = { ...(G().sessionNotes[sid] || {}) };
