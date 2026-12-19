@@ -409,14 +409,39 @@ To add a preference: add a key to the `db_appearance` object, apply it in the `i
 - **View** scrolls independently. Each page starts with `.head` (one `h1`, a mono `.sub`, actions on the right).
 - Overlays: `#modal` (dialogs), `#drawer` (right side panel, 560px), `#palette` (command palette), `#toast`.
 
-### Phone (max-width 760px)
+### Responsive layout
 
-- `#topbar` is hidden; `#mbar` (48px plus safe area) takes its place with a menu button, the wordmark, the attention pill and an Assistant button.
-- The sidebar becomes an off-canvas drawer (`body.navopen`) with a dimmed backdrop (`#navback`). Nav rows and `.launch` grow to 40px touch targets.
-- Modals become full screen; `.form .two`, `.split`, `.ov2` collapse to one column; `.kpis` becomes two columns; `.amet` two columns.
-- The kanban scrolls horizontally with snap, one column (84vw) at a time.
-- Inputs are 16px so iOS does not zoom.
-- Respect `env(safe-area-inset-*)` on every fixed element.
+Layouts follow the **viewport width**, never device detection. Touch sizing follows the **pointer**, not the width.
+
+| Width | Class | Layout |
+|---|---|---|
+| < 600px | compact | phone shell, single pane, 12px page padding |
+| 600–839px | expanded | phone shell, single pane, 16px page padding |
+| 840–1199px | tablet | desktop shell; optional dual pane (IDE) |
+| 1200px+ | desktop | full workspace |
+
+In CSS use `@media (max-width: 839.98px)` for the phone shell and `(max-width: 599.98px)` for compact; in JS use `isMobile()` and listen to `MQ_MOBILE`'s `change` event. Crossing 840px (a foldable folding or unfolding) must not reload: `app.js` re-renders in place and keeps the scroll position.
+
+Rules:
+- Grid and flex children that hold text get `min-width: 0`; single-column grids use `minmax(0, 1fr)`, not `1fr`.
+- No global `overflow-x: hidden` to hide broken layouts. Wide tables scroll inside their panel (`.panel:has(> table.t)`); code and terminals scroll inside their own box.
+- Fixed elements respect `env(safe-area-inset-*)`; full-height views use `dvh`.
+- `scripts/_qa/mobile.js` screenshots every page in `shots.json` at 320–1440px and lists any element that overflows the viewport. Run it for every interface change.
+
+### Phone shell (below 840px)
+
+- **Top bar** `#mbar` (52px plus safe area): Back (`#mBack`, hidden on the five top-level pages), the title (the wordmark on top-level pages, otherwise the page, project or agent name), an offline marker `#mConn` when the server can't be reached, Assistant, and New agent.
+- **Bottom tabs** `#tabbar` (58px plus safe area): Overview, Agents, Projects, History, More. Each tab remembers where it was left (page and scroll); tapping the current tab goes to its top level, or scrolls to the top if already there. Badges: attention count on Overview, agents awaiting you on Agents, `!` on More when Setup needs attention. The selected tab has a 2px vermilion top rule and primary text.
+- **Back** goes up within the current tab (each tab keeps its own trail); the system back gesture follows browser history.
+- **Full-screen tasks** (a conversation, the IDE) set `body.immersive`, which hides the tabs.
+- The sidebar is not used; **More** (`#/more`) lists what it offered: Assistant, Pipeline, Workspace (IDE mode only), plan usage, Settings, Setup. **Projects** (`#/projects`) lists projects.
+- Page headers (`.head`): the title takes the full width; actions wrap below it. Secondary actions carry `.sec` and move into a **More actions** sheet (`moreBtn(title)` adds the button). The primary action stays visible.
+- Type scales up: body 15px, page heading 24px, section labels with less letter spacing. Inputs are 16px so iOS does not zoom.
+- Modals are full screen; `.form .two`, `.split`, `.ov2` collapse to one column; `.kpis` becomes two columns; the kanban scrolls one column (84vw) at a time.
+
+### Touch
+
+With a coarse pointer or below 840px: `--control-h` is 44px, `--control-h-sm` 36px, icon buttons at least 40px, checkboxes 20px. Keyboard shortcut hints (`kbd`, `.kbdhint`) are shown only with `(hover: hover)` and a fine pointer; mark any new hint text `.kbdhint`.
 
 ---
 
@@ -656,6 +681,18 @@ Each agent in the monitoring grid. Panels sit in `.mongrid` (1px dividers). The 
 
 Opened from the top bar `.cmdk` or Ctrl+Shift+P. Every new action should also be reachable from the palette.
 
+### Bottom sheet
+
+`openSheet(title, html)` / `closeSheet()` in `app.js`, rendered into `#sheet`. On phones it rises from the bottom (grab handle, up to 82dvh, safe area padding); on wide screens it is a small centred menu. Contents are ordinary links and `[data-act]` buttons: the sheet closes, then runs them. It adds a history entry, so the back gesture closes it. Rows use `.srow` (48px, icon plus label; `.danger` gets a divider above). Use it for contextual actions and settings, not for navigation between sections.
+
+### Vertical form
+
+For phones and sheets: `.csform` holds `.ff` fields (label `.fl` above a full-width control, help `.fh` below, read-only values `.fv`), and toggles as `.ft` rows inside a bordered `.fgroup` (checkbox top-aligned with its label, description below). Never put a checkbox beside a long paragraph vertically centred. Changes that restart an agent ask for confirmation first.
+
+### Agent settings on phones
+
+The conversation header shows a one-line summary (`.csum`: permissions · effort · read-only · ultracode) with **Configure**, which opens the settings as a vertical form in a sheet: model, permissions, effort, read-only, ultracode, automatic prompting, working directory and extra folders. The wide control strip (`.strip`) is hidden below 840px. Rename, Fresh session and Shut down move into the header's More actions sheet.
+
 ### Other components in `style.css`
 
 `.tiles`/`.tile` (overview agent mini-panels), `.attn` (Needs attention feed, levels `.lv.high/.med/.low`), `.plist`/`.prow` (project list), `.sbar` and `.legend` (stage distribution), `.prog`, `.dtree`/`.dir` (directives), `.sysrow`, `.stations`/`.station`/`.pipe` (pipeline), `.dprow`/`.dstep` (delivery pipeline), `.heat`, `.tl`, `.lanes` (history), `#drawer`, `#toast` (`.on`, `.err`), `.setup .step`, `.pairbox` (phone pairing QR), `.about`, `.assist`/`.acompose`/`.chip` (Assistant), `.av` (agent avatar chip), `kbd`.
@@ -715,7 +752,7 @@ Opened from the top bar `.cmdk` or Ctrl+Shift+P. Every new action should also be
 6. **Status colour** from §2. Attention colour only for things the user must act on.
 7. **Keyboard and labels.** Real buttons and links, visible focus, `title` and `aria-label` on icon-only controls, a palette entry for new actions.
 8. **Motion** with the duration tokens only; check with `html.reduce-motion`.
-9. **Appearance.** Check with `density-compact`, `nav-collapsed`, `theme-graphite`, `accent-low`, and at phone width (760px and below).
+9. **Appearance.** Check with `density-compact`, `nav-collapsed`, `theme-graphite`, `accent-low`, and at every width class with `scripts/_qa/mobile.js` (320 to 1440px).
 10. **Contrast.** Any new text/background pair meets §9. Add it to the contrast table if it is new.
 11. **Optional features.** If the screen belongs to IDE mode or Lead agents, gate every entry point on the setting and verify that nothing shows when it is off.
 12. **Update this document** in the same change: the token tables, the catalogue entry with an example, and any new rule.

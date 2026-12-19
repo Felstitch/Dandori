@@ -51,7 +51,7 @@ DANDORI_DIR=<temp dir> PORT=4417 DEVBOARD_HOST_PORT=4419 node server.js
 - `DANDORI_DIR` points to a throwaway data folder.
 - `PORT` and `DEVBOARD_HOST_PORT` must both differ from the live ones, or the sandbox will talk to the user's agent host.
 - Screenshots of a running sandbox: `npx electron scripts/_qa/shots.js <outdir> <port>` (pages listed in `scripts/_qa/shots.json`).
-- For interface changes, check the screen at desktop and phone width (760px and below), with `density-compact`, `nav-collapsed` and `reduce-motion`, and with empty, loading and error states.
+- For interface changes, check the screen at desktop and phone width (839px and below; run `scripts/_qa/mobile.js`), with `density-compact`, `nav-collapsed` and `reduce-motion`, and with empty, loading and error states.
 - Stop any sandbox processes you started when you are done.
 
 ## Conventions

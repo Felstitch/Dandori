@@ -68,7 +68,7 @@ const TAB_OF = { overview: 'overview', agents: 'agents', chat: 'agents', run: 'a
 const TAB_ROOT = { overview: '#/', agents: '#/agents', projects: '#/projects', history: '#/history', more: '#/more' };
 const tabOf = r => TAB_OF[r.view] || 'more';
 const curHash = () => location.hash || '#/';
-S.nav = { stack: [curHash()], scroll: {}, tabs: {}, restore: null };
+S.nav = { stack: [curHash()], scroll: {}, tabs: {}, restore: null, tstack: {}, up: false };
 window.addEventListener('hashchange', e => {
   document.body.classList.remove('navopen');
   const from = e.oldURL ? (e.oldURL.split('#')[1] ? '#' + e.oldURL.split('#')[1] : '#/') : null; const to = curHash();
@@ -77,7 +77,10 @@ window.addEventListener('hashchange', e => {
   const st = S.nav.stack; let y = 0;
   if (st.length > 1 && st[st.length - 2] === to) { st.pop(); y = S.nav.scroll[to] || 0; } else { st.push(to); if (st.length > 60) st.shift(); }
   if (S.nav.restore != null) { y = S.nav.restore; S.nav.restore = null; }
-  S.route = parseRoute(); if (!isChatView()) closeChat(); render(true);
+  S.route = parseRoute();
+  // each tab keeps its own trail, so Back in the top bar goes up within the section
+  const ts = S.nav.tstack[tabOf(S.route)] ||= [];
+  if (S.nav.up) S.nav.up = false; else if (ts[ts.length - 1] !== to) { ts.push(to); if (ts.length > 40) ts.shift(); } if (!isChatView()) closeChat(); render(true);
   setScroll(y); requestAnimationFrame(() => setScroll(y));
 });
 // Bottom tabs: switching returns to where that tab was left; tapping the current tab goes to its top level.
@@ -92,8 +95,11 @@ function tabGo(tab) {
 }
 // Back in the top bar: the previous page if there is one, otherwise the section's top level.
 function goBack() {
-  if (S.nav.stack.length > 1) history.back();
-  else location.hash = S.route.view === 'project' && S.route.tab !== 'overview' ? '#/p/' + S.route.id : TAB_ROOT[tabOf(S.route)];
+  const tab = tabOf(S.route), ts = S.nav.tstack[tab] ||= [];
+  if (ts[ts.length - 1] === curHash()) ts.pop();
+  const prev = ts[ts.length - 1] || (S.route.view === 'project' && S.route.tab !== 'overview' ? '#/p/' + S.route.id : TAB_ROOT[tab]);
+  if (prev === curHash()) return;
+  S.nav.up = true; S.nav.restore = S.nav.scroll[prev] || 0; location.hash = prev;
 }
 // Folding or unfolding a phone crosses the 840px line: keep the page and the scroll position, just re-render.
 MQ_MOBILE.addEventListener('change', () => { const y = (isMobile() ? $('#view') : document.scrollingElement).scrollTop; render(true); requestAnimationFrame(() => setScroll(y)); });
