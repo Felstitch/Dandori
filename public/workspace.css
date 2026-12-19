@@ -230,6 +230,130 @@ button.ws-si { cursor: pointer; } button.ws-si:hover { background: var(--bg-hove
 .ws-aopt input { accent-color: var(--accent-primary); margin: 0; height: auto; } .ws-aopt b { font-weight: 500; } .ws-aopt .faint { font-size: var(--fs-meta); margin-left: auto; }
 .ws-aopt:has(input:checked) { background: var(--bg-selected); }
 
+/* ---------- menu as a bottom sheet (compact widths; rows are app .srow) ---------- */
+.ws-msep { height: 1px; background: var(--border-subtle); }
+#sheet .sitems > .ws-msep { margin: var(--s1) 0; }
+.srow .ws-mi { width: 18px; flex: none; }
+.ws-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- width classes (set by workspace.js from the viewport width) ----------
+   .ws.tab  840–1199: explorer + editor; the agents panel opens over the editor
+   .ws.cmp  below 840: one pane at a time (data-mp: files | editor | terminal | agents | search) */
+.ws-seg { display: none; }
+.ws:not(.cmp) .ws-cmp-only { display: none !important; }
+.ws.cmp .ws-nocmp { display: none !important; }
+
+/* tablet */
+.ws.tab .ws-explorer { max-width: 36%; }
+.ws.tab [data-sp=agents] { display: none; }
+.ws.tab .ws-agents { position: absolute; z-index: 6; top: 32px; bottom: 24px; right: 0; width: min(var(--ws-agt), 320px); border-left: 1px solid var(--border-default); animation: fadein var(--dur-menu) var(--ease); }
+
+/* compact: the workspace fills the screen under the app's top bar; --ws-h follows the visible viewport (keyboard) */
+body.immersive #view.ws-full { padding: 0; }
+.ws.cmp { height: var(--ws-h, calc(100dvh - var(--mbar-h, 52px) - env(safe-area-inset-top))); }
+.ws.cmp .ws-sp, .ws.cmp .ws-side, .ws.cmp .ws-center { display: none; }
+.ws.cmp[data-mp=files] .ws-explorer, .ws.cmp[data-mp=agents] .ws-agents { display: flex; flex: 1; width: auto; }
+.ws.cmp[data-mp=editor] .ws-center, .ws.cmp[data-mp=terminal] .ws-center, .ws.cmp[data-mp=search] .ws-center { display: flex; }
+.ws.cmp[data-mp=editor] .ws-panel { display: none; }
+.ws.cmp[data-mp=terminal] .ws-editors, .ws.cmp[data-mp=search] .ws-editors { display: none; }
+.ws.cmp .ws-panel { height: auto; flex: 1; }
+.ws.cmp .ws-group ~ .ws-group { display: none; } /* no split editors (a second group is joined in on entry) */
+/* search is a full-screen layer: no top bar, panel tabs, status or switcher */
+.ws.cmp[data-mp=search] .ws-top, .ws.cmp[data-mp=search] .ws-ptabs, .ws.cmp[data-mp=search] .ws-seg, .ws.cmp[data-mp=search] .ws-status { display: none; }
+.ws.cmp:not([data-mp=editor]) .ws-status, .ws.cmp .ws-sx { display: none; }
+.ws.cmp[data-mp=editor] .ws-noed, .ws.cmp:not([data-mp=editor]) .ws-edonly { display: none; }
+
+/* compact top bar */
+.ws.cmp .ws-top { height: 44px; padding: 0 var(--s1) 0 var(--s2); gap: 0; }
+.ws.cmp .ws-top .ws-ib { width: 40px; height: 40px; }
+.ws.cmp .ws-top .ws-ib:disabled { opacity: .4; }
+.ws.cmp .ws-proj { flex: 0 1 auto; min-width: 0; height: 40px; padding: 0 var(--s2); }
+.ws.cmp .ws-proj b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ws.cmp .ws-proj .sq, .ws.cmp .ws-proj .ic { flex: none; }
+
+/* compact pane switcher: bottom of the screen, within thumb reach */
+.ws.cmp .ws-seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); flex: none; height: calc(56px + env(safe-area-inset-bottom)); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg-secondary); border-top: 1px solid var(--border-subtle); }
+.ws.cmp.kb .ws-seg, .ws.cmp.kb .ws-status { display: none; } /* the software keyboard is up: the editor gets the room */
+/* short screens (a phone in landscape): a slimmer switcher with icon and label side by side, no status line */
+@media (max-height: 499.98px) {
+  .ws.cmp .ws-seg { height: calc(44px + env(safe-area-inset-bottom)); }
+  .ws.cmp .ws-segb { flex-direction: row; gap: var(--s2); }
+  .ws.cmp .ws-segn { top: 4px; left: auto; right: var(--s2); }
+  .ws.cmp .ws-segdot { top: 8px; left: auto; right: var(--s3); }
+  .ws.cmp .ws-status { display: none; }
+}
+.ws-segb { all: unset; box-sizing: border-box; cursor: pointer; position: relative; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--text-tertiary); font: 500 11.5px/1 var(--font-sans); -webkit-tap-highlight-color: transparent; }
+.ws-segb span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-segb.on { color: var(--text-primary); }
+.ws-segb.on::before { content: ""; position: absolute; top: -1px; left: 30%; right: 30%; height: 2px; background: var(--accent-primary); }
+.ws-segb:active { background: var(--bg-hover); }
+.ws-segb:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ws-segn { position: absolute; top: 6px; left: calc(50% + 8px); min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; font: 500 var(--fs-label)/1 var(--font-mono); color: var(--text-secondary); background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-small); }
+.ws-segdot { position: absolute; top: 9px; left: calc(50% + 10px); width: 7px; height: 7px; border-radius: 1px; background: var(--text-primary); }
+
+/* compact explorer and agents: touch-sized rows */
+.ws.cmp .ws-hd { height: 44px; padding-left: var(--s4); }
+.ws.cmp .ws-hd .ws-ib { width: 40px; height: 40px; }
+.ws.cmp .ws-hd .ws-badge { top: 4px; right: 2px; }
+.ws.cmp .ws-row { height: 40px; gap: 6px; font-size: var(--fs-body); padding-left: calc(var(--s2) + var(--d) * 14px); -webkit-touch-callout: none; }
+.ws.cmp .ws-chev { width: 18px; }
+.ws.cmp .ws-g { font-size: var(--fs-label); }
+.ws.cmp .ws-inline { height: 32px; }
+.ws.cmp .ws-agent { padding: var(--s3) var(--s4); gap: 6px; }
+.ws.cmp .ws-afile { height: 36px; }
+.ws.cmp .ws-aacts .btn { height: 36px; padding: 0 var(--s3); }
+.ws.cmp .ws-hint .btn { height: 36px; }
+
+/* compact editor: scrollable 40px tabs; close only on the shown tab (long-press for the rest) */
+.ws.cmp .ws-tabs { height: 40px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.ws.cmp .ws-tabs::-webkit-scrollbar { display: none; }
+.ws.cmp .ws-tab { height: 40px; max-width: 200px; padding-right: 2px; -webkit-touch-callout: none; user-select: none; }
+.ws.cmp .ws-x { width: 32px; height: 32px; }
+.ws.cmp .ws-tab:not(.on):not(.dirty) .ws-x { display: none; }
+.ws.cmp .ws-tab:not(.on) { padding-right: var(--s3); }
+.ws.cmp .ws-tab.dirty:not(.on) { padding-right: 2px; }
+.ws.cmp .ws-banner .btn { height: 32px; }
+.ws.cmp .ws-status { height: 28px; }
+.ws.cmp .ws-wmk { min-width: 0; width: min(320px, calc(100vw - 2 * var(--s5))); }
+.ws.cmp .ws-wmr { height: 44px; padding: 0 var(--s3); box-sizing: border-box; border: 1px solid var(--border-subtle); color: var(--text-secondary); }
+.ws.cmp .ws-wmr span:first-child { display: flex; align-items: center; gap: var(--s3); }
+.ws.cmp .ws-wmk { gap: var(--s2); }
+
+/* compact terminal pane */
+.ws.cmp .ws-ptabs { height: 44px; }
+.ws.cmp .ws-ptab { padding: 0 var(--s3); flex: none; }
+/* narrow screens: section labels in sentence case, no tracking */
+.ws.cmp .ws-ptab, .ws.cmp .ws-hd .lbl { text-transform: none; letter-spacing: 0; font-size: var(--fs-meta); }
+.ws.cmp .ws-hd .lbl { color: var(--text-secondary); }
+.ws-tchips { display: contents; }
+.ws.cmp .ws-ptabs > .grow { display: none; }
+.ws.cmp .ws-pacts { flex: 1; justify-content: flex-end; }
+.ws.cmp .ws-tchips { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.ws.cmp .ws-tchips::-webkit-scrollbar { display: none; }
+.ws.cmp .ws-pacts .ws-ib { width: 40px; height: 40px; flex: none; }
+.ws.cmp .ws-tchip { height: 32px; flex: none; }
+.ws.cmp .ws-tchip:not(.on) .ws-x { display: none; }
+.ws.cmp .ws-term { inset: var(--s1) var(--s1) 0 var(--s2); }
+
+/* compact search: full screen, touch-sized results */
+.ws.cmp .ws-sbar { flex-wrap: wrap; gap: var(--s1) var(--s2); padding: var(--s1) var(--s2) var(--s2); }
+.ws.cmp .ws-sbar .ws-ib { width: 40px; height: 40px; flex: none; }
+.ws.cmp .ws-sfield { flex: 1; min-width: 0; width: auto; height: 40px; }
+.ws.cmp .ws-sfield input { height: 38px; }
+.ws.cmp .ws-opt { width: 34px; height: 34px; min-width: 34px; min-height: 34px; }
+.ws.cmp .ws-ssum { flex: 1 1 100%; padding: 0 var(--s2); }
+.ws.cmp .ws-sfh, .ws.cmp .ws-shit { height: 44px; }
+.ws.cmp .ws-shit { padding-left: var(--s3); }
+
+/* compact go to file: full screen */
+.ws.cmp .ws-qo { inset: 0; top: 0; left: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; animation: none; }
+.ws.cmp .ws-qoin { padding: var(--s1) var(--s2); }
+.ws.cmp .ws-qoin .ws-ib { width: 40px; height: 40px; flex: none; }
+.ws.cmp .ws-qoin > .ic { margin-left: 0; }
+.ws.cmp .ws-qoin input { height: 40px; }
+.ws.cmp .ws-qol { flex: 1; }
+.ws.cmp .ws-qoi { height: 48px; }
+
 /* reduced motion: no blinking presence markers */
 html.reduce-motion .ws-pres.ws-live, html.reduce-motion .ws-atool .led { animation: none; }
 @media (prefers-reduced-motion: reduce) { .ws-pres.ws-live, .ws-atool .led { animation: none; } }

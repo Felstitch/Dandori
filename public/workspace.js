@@ -3,9 +3,19 @@
    are loaded lazily the first time the workspace opens. Server side: lib/ide.js (/api/ide/:pid/...). */
 (function () {
   'use strict';
-  const LS = { layout: 'db_ws_layout', last: 'db_ws_last', prefs: 'db_ws_prefs', unsaved: 'db_ws_unsaved', tabs: pid => 'db_ws_tabs_' + pid, exp: pid => 'db_ws_exp_' + pid };
+  const LS = { layout: 'db_ws_layout', last: 'db_ws_last', prefs: 'db_ws_prefs', unsaved: 'db_ws_unsaved', pane: 'db_ws_pane', tabs: pid => 'db_ws_tabs_' + pid, exp: pid => 'db_ws_exp_' + pid };
   const DEF_LAYOUT = { explorer: 260, agents: 260, bottom: 240, explorerOpen: true, agentsOpen: true, bottomOpen: true, split: 0.5, bottomTab: 'terminal', bottomMax: false };
-  const DEF_PREFS = { minimap: true, autoSave: false, showIgnored: false };
+  const DEF_PREFS = { minimap: true, autoSave: false, showIgnored: false, wrap: false };
+  // Width classes (DESIGN_SYSTEM.md "Responsive layout"), by viewport width, never by device:
+  //   compact (< 840): one pane at a time (Files, Editor, Terminal, Agents) with a switcher at the bottom
+  //   tablet (840-1199): explorer and editor side by side; the agents panel opens over the editor
+  //   desktop (1200+): the full three-column workspace
+  // The same workspace object adapts live when the width class changes (a foldable folding or unfolding).
+  const MQC = (typeof MQ_MOBILE !== 'undefined' && MQ_MOBILE) || matchMedia('(max-width: 839.98px)');
+  const MQT = matchMedia('(min-width: 840px) and (max-width: 1199.98px)');
+  const modeNow = () => MQC.matches ? 'cmp' : MQT.matches ? 'tab' : 'dsk';
+  const PANES = ['files', 'editor', 'terminal', 'agents'];
+  const cmp = () => !!W && W.mode === 'cmp';
   const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
   const IS_MAC = /Mac/.test(navigator.platform);
@@ -123,12 +133,15 @@
   }
 
   // ---------------- small UI helpers ----------------
-  const ib = (w, icon, title, extra = '') => `<button class="iconbtn ws-ib" data-w="${w}" title="${esc(title)}" aria-label="${esc(title.replace(/\s*\(.*\)$/, ''))}" ${extra}>${ic(icon, 15)}</button>`;
+  // cls: ws-nocmp (hidden on compact widths), ws-cmp-only (only on compact widths), ws-edonly / ws-noed (compact top bar, by pane)
+  const ib = (w, icon, title, extra = '', cls = '') => `<button class="iconbtn ws-ib ${cls}" data-w="${w}" title="${esc(title)}" aria-label="${esc(title.replace(/\s*\(.*\)$/, ''))}" ${extra}>${ic(icon, 15)}</button>`;
   function log(msg, err) {
     if (!W) return; W.out.push({ at: Date.now(), msg, err: !!err }); if (W.out.length > 500) W.out.shift();
     if (W.layout.bottomTab === 'output') renderOutput();
   }
-  function ctxMenu(x, y, items) {
+  // A context menu at (x, y); on compact widths the same items open as a bottom sheet (app.js openSheet).
+  function ctxMenu(x, y, items, title) {
+    if (cmp() && typeof openSheet === 'function') return sheetMenu(title || 'Actions', items);
     closeMenu();
     const m = document.createElement('div'); m.className = 'ws-menu'; m.setAttribute('role', 'menu');
     m.innerHTML = items.map((it, i) => it.sep ? '<div class="sep"></div>' : `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}" ${it.disabled ? 'disabled' : ''}>${it.icon ? ic(it.icon, 14) : '<i></i>'}<span>${esc(it.label)}</span>${it.keys ? `<em>${esc(KEYS(it.keys))}</em>` : ''}</button>`).join('');
@@ -147,6 +160,42 @@
   }
   function menuAway(e) { if (ctxMenu.el && !ctxMenu.el.contains(e.target)) closeMenu(); }
   function closeMenu() { if (ctxMenu.el) { ctxMenu.el.remove(); ctxMenu.el = null; } document.removeEventListener('mousedown', menuAway, true); }
+  // menu items as sheet rows; separators only between groups (none leading, trailing or doubled)
+  let sheetItems = null;
+  function sheetMenu(title, items) {
+    closeMenu();
+    const list = items.filter((it, i, a) => !it.sep || (i > 0 && i < a.length - 1 && !a[i - 1].sep));
+    sheetItems = list;
+    openSheet(title, list.map((it, i) => it.sep ? '<div class="ws-msep" role="separator"></div>'
+      : `<button type="button" class="srow ${it.danger ? 'danger' : ''}" data-wsm="${i}" ${it.disabled ? 'disabled' : ''}>${it.icon ? ic(it.icon, 18) : '<i class="ws-mi"></i>'}<span>${esc(it.label)}</span></button>`).join(''));
+  }
+  // capture phase: runs before app.js's own sheet handler (which only handles links and [data-act])
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('#sheet [data-wsm]'); if (!b || !sheetItems) return;
+    e.preventDefault(); e.stopPropagation();
+    const it = sheetItems[+b.dataset.wsm]; sheetItems = null;
+    if (it && !it.disabled) closeSheet(false, () => it.run()); else closeSheet();
+  }, true);
+  // Long-press (touch and pen) runs fn(target, x, y) for elements matching sel inside el, standing in for right-click.
+  // Android also fires contextmenu on a long press: whichever comes first wins, the other is swallowed, and so is
+  // the click that ends the press.
+  function longPress(el, sel, fn) {
+    let t = 0, sx = 0, sy = 0, at = 0;
+    const cancel = () => { clearTimeout(t); t = 0; };
+    el.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse') return; const tg = e.target.closest(sel); if (!tg || !el.contains(tg)) return;
+      cancel(); sx = e.clientX; sy = e.clientY;
+      t = setTimeout(() => { t = 0; at = Date.now(); try { navigator.vibrate && navigator.vibrate(8); } catch {} fn(tg, sx, sy); }, 480);
+    });
+    el.addEventListener('pointermove', e => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) cancel(); });
+    for (const k of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(k, cancel);
+    el.addEventListener('scroll', cancel, true);
+    el.addEventListener('contextmenu', e => {
+      if (t) { cancel(); at = Date.now(); return; } // the browser's long-press menu event came first: let the normal handler open it
+      if (Date.now() - at < 1000) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+    el.addEventListener('click', e => { if (Date.now() - at < 700) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  }
   // three-way choice in the app's modal
   function choose(title, html, buttons) {
     return new Promise(res => {
@@ -229,13 +278,17 @@
       tree: { children: new Map(), expanded: new Set(lsGet(LS.exp(pid), [])), sel: null, mode: 'files', pending: null, renaming: null, error: null },
       git: { files: {}, branch: null, on: false }, presence: { touched: {}, claims: {} }, files: null, filesAt: 0,
       term: { ws: null, list: [], active: null, seq: 0, queue: [] }, search: { q: '', case: false, word: false, regex: false, results: null, busy: false, collapsed: new Set() },
-      dismissed: new Set(), agentSig: '' };
+      dismissed: new Set(), agentSig: '', mode: modeNow(), pane: PANES.includes(lsGet(LS.pane, '')) ? lsGet(LS.pane, '') : 'files', prevPane: null, layer: null, tabAgt: false };
     view.classList.add('ws-full');
     view.innerHTML = shell();
     W.root = view.querySelector('.ws');
     const mine = W; // every async step below checks it is still this workspace (not just the same project id)
+    W.root.classList.toggle('cmp', W.mode === 'cmp'); W.root.classList.toggle('tab', W.mode === 'tab'); W.root.dataset.mp = W.pane;
     applyLayout();
     bindShell();
+    renderSeg();
+    if (window.visualViewport) { const vv = window.visualViewport; vv.addEventListener('resize', fitViewport); W.disposers.push(() => vv.removeEventListener('resize', fitViewport)); }
+    fitViewport();
     renderAgents(); renderStatus(); renderPanel(); renderTop();
     log('Workspace opened: ' + pid);
     api('GET', `/api/ide/${pid}/info`).then(info => { if (W !== mine) return; W.info = info; W.git.branch = info.branch; W.git.on = info.git; renderTop(); renderStatus(); renderExplorerHead(); })
@@ -257,9 +310,9 @@
         if (saved && saved.groups) {
           for (let gi = 0; gi < Math.min(2, saved.groups.length); gi++) {
             const sg = saved.groups[gi]; if (!sg.tabs || !sg.tabs.length) continue;
-            const g = gi === 0 ? g0 : splitEditor(true);
+            const g = gi === 0 || W.mode === 'cmp' ? g0 : splitEditor(true); // no split on compact widths: one group holds all
             for (const p of sg.tabs) { await openFile(p, { group: g, background: true, quiet: true }).catch(() => {}); if (W !== mine) return; }
-            const act = g.tabs.find(t => t.key === sg.active) || g.tabs[0]; if (act) showTab(g, act.key);
+            const act = g.tabs.find(t => t.key === sg.active) || g.tabs[0]; if (act && (gi === 0 || W.mode !== 'cmp')) showTab(g, act.key);
           }
           W.ag = Math.min(saved.activeGroup || 0, W.groups.length - 1);
         }
@@ -274,7 +327,9 @@
       };
       restore();
     }).catch(e => { log(e.message, true); toast('The editor could not load: ' + e.message, true); });
-    if (layout.bottomOpen && layout.bottomTab === 'terminal') setTimeout(() => { if (W === mine && !W.term.list.length) newTerminal(); }, 50);
+    // a terminal starts with the workspace where one is on screen: the desktop panel, or the compact Terminal pane
+    const termShown = W.mode === 'cmp' ? W.pane === 'terminal' && layout.bottomTab !== 'output' : layout.bottomOpen && layout.bottomTab === 'terminal';
+    if (termShown) setTimeout(() => { if (W === mine) ensureTerminal(); }, 50);
   }
   function stop() {
     const w = W; if (!w) return;
@@ -289,6 +344,7 @@
     if (w.term.ws) { try { w.term.ws.onclose = null; w.term.ws.close(); } catch {} }
     for (const g of w.groups) { try { g.editor && g.editor.dispose(); } catch {} try { g.diff && g.diff.dispose(); } catch {} for (const t of g.tabs) if (t.original) try { t.original.dispose(); } catch {} }
     for (const d of w.docs.values()) { try { d.model.dispose(); } catch {} }
+    w.layer = null; // leaving the page: its history entries stay as they are (going back must not re-enter it)
     closeMenu(); closeQuickOpen();
     W = null;
     if (w.view) { w.view.innerHTML = ''; w.view.classList.remove('ws-full'); }
@@ -317,21 +373,96 @@
         </section>
         <div class="ws-sp" data-sp="agents" title="Drag to resize. Double-click to reset" role="separator" aria-orientation="vertical"></div>
         <section class="ws-side ws-agents" aria-label="Agents">
-          <div class="ws-hd"><span class="lbl">Agents</span><span class="cnt"></span><span class="ws-hacts">${ib('newAgent', 'plus', 'Start a new agent in this project')}${ib('toggleAgents', 'panel-right-close', 'Hide agents (Ctrl+Alt+B)')}</span></div>
+          <div class="ws-hd"><span class="lbl">Agents</span><span class="cnt"></span><span class="ws-hacts">${ib('newAgent', 'plus', 'Start a new agent in this project')}${ib('toggleAgents', 'panel-right-close', 'Hide agents (Ctrl+Alt+B)', '', 'ws-nocmp')}</span></div>
           <div class="ws-alist"></div>
         </section>
       </div>
       <footer class="ws-status" role="status"></footer>
+      <nav class="ws-seg" role="tablist" aria-label="Workspace views"></nav>
     </div>`;
   }
+  // The persisted layout (W.layout) is the desktop one. Compact widths show one pane (W.pane) and ignore it; tablet
+  // widths keep it except the agents panel, which opens over the editor on demand (W.tabAgt) instead.
   function applyLayout() {
-    const L = W.layout, r = W.root;
+    const L = W.layout, r = W.root, c = W.mode === 'cmp';
     r.style.setProperty('--ws-exp', L.explorer + 'px'); r.style.setProperty('--ws-agt', L.agents + 'px'); r.style.setProperty('--ws-bot', L.bottom + 'px');
-    r.classList.toggle('no-exp', !L.explorerOpen); r.classList.toggle('no-agt', !L.agentsOpen); r.classList.toggle('no-bot', !L.bottomOpen); r.classList.toggle('bot-max', L.bottomOpen && L.bottomMax);
+    r.classList.toggle('no-exp', !c && !L.explorerOpen); r.classList.toggle('no-agt', !c && !(W.mode === 'tab' ? W.tabAgt : L.agentsOpen));
+    r.classList.toggle('no-bot', !c && !L.bottomOpen); r.classList.toggle('bot-max', !c && L.bottomOpen && L.bottomMax);
     lsSet(LS.layout, L);
     renderTop();
   }
+  // ---------------- width classes, compact panes and layers ----------------
+  function applyMode() {
+    if (!W) return; const was = W.mode, m = modeNow(); if (m === was) return;
+    W.mode = m; const r = W.root;
+    r.classList.toggle('cmp', m === 'cmp'); r.classList.toggle('tab', m === 'tab');
+    closeMenu();
+    if (m === 'cmp' && W.groups.length > 1) joinGroups(true); // no split editors on compact widths
+    if (was === 'cmp' && W.pane === 'search') { W.layout.bottomTab = 'search'; } // the search carries on in the desktop panel
+    if (was === 'cmp') { const l = W.layer; W.layer = null; if (l && history.state && history.state.wsLayer === l) history.back(); }
+    if (m === 'cmp' && W.pane === 'search') W.pane = W.prevPane || 'editor';
+    r.dataset.mp = W.pane;
+    applyLayout(); updateEditorOptions(); renderExplorerHead(); renderTree(); renderPanel(); renderGroups(); renderSeg(); fitViewport();
+    W.agentSig = ''; renderAgents();
+    for (const t of W.term.list) { try { t.term.options.fontSize = termFont(); } catch {} }
+    if (m === 'cmp' && W.pane === 'terminal') ensureTerminal(); else fitTerms();
+    if (QO) QO.input.focus();
+  }
+  MQC.addEventListener('change', applyMode); MQT.addEventListener('change', applyMode);
+  // Compact panes. Switching keeps everything alive (editors, models, terminals): panes are only hidden.
+  function setPane(p, o = {}) {
+    if (!W) return; const from = W.pane; if (p === from && !o.force) return;
+    if (from === 'editor') saveViews();
+    if (from === 'search' && p !== 'search') leaveLayer('search');
+    if (p === 'search' && from !== 'search') W.prevPane = from;
+    W.pane = p; W.root.dataset.mp = p; if (p !== 'search') lsSet(LS.pane, p);
+    renderSeg(); renderStatus();
+    if (p === 'editor') requestAnimationFrame(() => { if (!W || W.pane !== 'editor') return; restoreViews(); });
+    if (p === 'terminal' || p === 'search') { renderPanel(); if (p === 'terminal' && ptab() === 'terminal' && !o.noEnsure) ensureTerminal(); fitTerms(); }
+    if (p === 'files') { const s = W.tree.sel && W.root.querySelector(`.ws-tree .ws-row[data-path="${CSS.escape(W.tree.sel)}"]`); s && s.scrollIntoView({ block: 'nearest' }); }
+  }
+  // cursor and scroll of what each group shows, kept while the editor pane is hidden
+  function saveViews() { for (const g of W.groups) { const t = g.tabs.find(x => x.key === g.active); if (t && t.kind === 'file' && g.editor && g.editor.getModel()) g.views[t.key] = g.editor.saveViewState(); } }
+  function restoreViews() { for (const g of W.groups) { const t = g.tabs.find(x => x.key === g.active); if (!g.editor) continue; g.editor.layout(); if (t && t.kind === 'file' && g.views[t.key] && g.editor.getModel()) g.editor.restoreViewState(g.views[t.key]); if (g.diff && t && t.kind === 'diff') g.diff.layout(); } }
+  function renderSeg() {
+    if (!W || W.mode !== 'cmp') return; const el = W.root.querySelector('.ws-seg'); if (!el) return; // hidden on wider screens: applyMode renders it on entry
+    const n = liveAgents().length, dirty = [...W.docs.values()].some(d => !d.deleted && isDirty(d)), tn = W.term.list.length;
+    const items = [['files', 'folder', 'Files', ''], ['editor', 'file-code', 'Editor', dirty ? '<i class="ws-segdot" title="Unsaved changes"></i><span class="ws-sr">, unsaved changes</span>' : ''],
+      ['terminal', 'terminal', 'Terminal', tn > 1 ? `<b class="ws-segn">${tn}</b>` : ''], ['agents', 'bot', 'Agents', n ? `<b class="ws-segn" title="${n} live agent${n === 1 ? '' : 's'}">${n}</b>` : '']];
+    const cur = W.pane === 'search' ? W.prevPane : W.pane;
+    const h = items.map(([k, icon, label, extra]) => `<button type="button" class="ws-segb ${cur === k ? 'on' : ''}" role="tab" aria-selected="${cur === k}" data-w="pane" data-pane="${k}">${ic(icon, 20)}<span>${label}</span>${extra}</button>`).join('');
+    if (W.segHtml !== h) { W.segHtml = h; el.innerHTML = h; }
+  }
+  // Full-screen layers on compact widths (search, go to file) get a history entry, so Back and the back gesture close them.
+  function pushLayer(name) {
+    if (W.layer === name) return;
+    if (W.layer && history.state && history.state.wsLayer) history.replaceState({ ...history.state, wsLayer: name }, ''); else history.pushState({ wsLayer: name }, '');
+    W.layer = name;
+  }
+  function leaveLayer(name) { if (!W || W.layer !== name) return; W.layer = null; if (history.state && history.state.wsLayer === name) history.back(); }
+  window.addEventListener('popstate', () => {
+    if (!W || !W.layer || (history.state && history.state.wsLayer === W.layer)) return;
+    const l = W.layer; W.layer = null;
+    if (l === 'search' && W.pane === 'search') setPane(W.prevPane || 'editor'); else if (l === 'qo') closeQuickOpen();
+  });
+  // On phones the software keyboard shrinks the visual viewport: size the workspace to what is visible, and give the
+  // editor the room the pane switcher took while the keyboard is up.
+  function fitViewport() {
+    if (!W) return; const r = W.root, vv = window.visualViewport, bar = document.getElementById('mbar');
+    if (W.mode !== 'cmp' || !vv || !bar || !bar.offsetHeight) { r.style.removeProperty('--ws-h'); r.classList.remove('kb'); return; }
+    r.style.setProperty('--ws-h', Math.max(200, Math.round(vv.height - bar.offsetHeight)) + 'px');
+    r.classList.toggle('kb', vv.height < window.innerHeight * 0.78 && !!document.activeElement && !!document.activeElement.closest('.ws'));
+  }
+  const ptab = () => !cmp() ? W.layout.bottomTab : W.pane === 'search' ? 'search' : W.layout.bottomTab === 'search' ? 'terminal' : W.layout.bottomTab;
   function toggle(which, on) {
+    if (W.mode === 'cmp') { // panes stand in for the panels
+      const target = { explorer: 'files', bottom: 'terminal', agents: 'agents' }[which];
+      const show = on == null ? W.pane !== target : on;
+      if (show) setPane(target); else if (W.pane === target) setPane('editor');
+      if (show && which === 'explorer') W.root.querySelector('.ws-tree').focus({ preventScroll: true });
+      return;
+    }
+    if (which === 'agents' && W.mode === 'tab') { W.tabAgt = on == null ? !W.tabAgt : on; applyLayout(); return; }
     const k = which + 'Open'; W.layout[k] = on == null ? !W.layout[k] : on; applyLayout();
     if (which === 'bottom' && W.layout.bottomOpen) { renderPanel(); if (W.layout.bottomTab === 'terminal') ensureTerminal(); }
     if (which === 'bottom' && !W.layout.bottomOpen) focusEditor();
@@ -341,17 +472,29 @@
   // ---------------- top bar ----------------
   function renderTop() {
     if (!W) return; const el = W.root.querySelector('.ws-top'); const p = typeof projById === 'function' ? projById(W.pid) : null; const L = W.layout;
+    const agtOpen = W.mode === 'tab' ? W.tabAgt : L.agentsOpen;
+    // compact widths: Go to file, search (outside the editor) or undo / redo / save (in the editor), and More
     el.innerHTML = `<button class="ws-proj" data-w="projMenu" title="Switch project">${p ? `<i class="sq" style="--c:${esc(p.color || 'var(--status-idle)')}"></i>` : ''}<b>${esc(p ? p.name : W.pid)}</b>${ic('chevron-down', 13)}</button>
-      <span class="ws-root mono" title="${esc(W.info ? W.info.root : '')}">${esc(W.info ? W.info.root : '')}</span>
-      <button class="ws-goto" data-w="quickOpen" title="Go to a file by name (Ctrl+P)">${ic('search', 13)}<span>Go to file</span>${kbd('Ctrl+P')}</button>
+      <span class="ws-root mono ws-nocmp" title="${esc(W.info ? W.info.root : '')}">${esc(W.info ? W.info.root : '')}</span>
+      <button class="ws-goto ws-nocmp" data-w="quickOpen" title="Go to a file by name (Ctrl+P)">${ic('search', 13)}<span>Go to file</span>${kbd('Ctrl+P')}</button>
       <span class="grow"></span>
-      ${ib('search', 'text-search', 'Search in files (Ctrl+Shift+F)')}
-      ${ib('split', 'columns-2', W.groups.length > 1 ? 'Join editors' : 'Split editor (Ctrl+\\)', W.groups.length > 1 ? 'aria-pressed="true"' : '')}
-      <span class="ws-vsep"></span>
-      ${ib('toggleExplorer', L.explorerOpen ? 'panel-left' : 'panel-left-open', (L.explorerOpen ? 'Hide' : 'Show') + ' explorer (Ctrl+B)', `aria-pressed="${L.explorerOpen}"`)}
-      ${ib('toggleBottom', 'panel-bottom', (L.bottomOpen ? 'Hide' : 'Show') + ' panel (Ctrl+J)', `aria-pressed="${L.bottomOpen}"`)}
-      ${ib('toggleAgents', 'panel-right', (L.agentsOpen ? 'Hide' : 'Show') + ' agents (Ctrl+Alt+B)', `aria-pressed="${L.agentsOpen}"`)}
+      ${ib('quickOpen', 'search', 'Go to file', '', 'ws-cmp-only')}
+      ${ib('search', 'text-search', 'Search in files (Ctrl+Shift+F)', '', 'ws-noed')}
+      ${ib('undo', 'undo-2', 'Undo', '', 'ws-cmp-only ws-edonly')}${ib('redo', 'redo-2', 'Redo', '', 'ws-cmp-only ws-edonly')}${ib('save', 'save', 'Save', '', 'ws-cmp-only ws-edonly')}
+      ${ib('split', 'columns-2', W.groups.length > 1 ? 'Join editors' : 'Split editor (Ctrl+\\)', W.groups.length > 1 ? 'aria-pressed="true"' : '', 'ws-nocmp')}
+      <span class="ws-vsep ws-nocmp"></span>
+      ${ib('toggleExplorer', L.explorerOpen ? 'panel-left' : 'panel-left-open', (L.explorerOpen ? 'Hide' : 'Show') + ' explorer (Ctrl+B)', `aria-pressed="${L.explorerOpen}"`, 'ws-nocmp')}
+      ${ib('toggleBottom', 'panel-bottom', (L.bottomOpen ? 'Hide' : 'Show') + ' panel (Ctrl+J)', `aria-pressed="${L.bottomOpen}"`, 'ws-nocmp')}
+      ${ib('toggleAgents', 'panel-right', (agtOpen ? 'Hide' : 'Show') + ' agents (Ctrl+Alt+B)', `aria-pressed="${agtOpen}"`, 'ws-nocmp')}
       ${ib('wsMenu', 'ellipsis', 'More workspace options')}`;
+    renderSaveState();
+  }
+  // the compact Save button: enabled only with unsaved changes in the shown file
+  function renderSaveState() {
+    const b = W && W.mode === 'cmp' && W.root.querySelector('.ws-top [data-w=save]'); if (!b) return; // compact only (renderTop runs on entry)
+    const d = activeDoc(); const on = !!d && !d.deleted && isDirty(d);
+    b.disabled = !on; b.title = on ? 'Save' : 'Saved'; b.setAttribute('aria-label', on ? 'Save' : 'No unsaved changes');
+    for (const u of W.root.querySelectorAll('.ws-top [data-w=undo], .ws-top [data-w=redo]')) u.disabled = !d || !!d.deleted;
   }
 
   // ---------------- event wiring ----------------
@@ -398,6 +541,7 @@
     });
     tree.addEventListener('dblclick', e => { const row = e.target.closest('.ws-row'); if (row && row.dataset.kind === 'change' && !W.git.files[row.dataset.path]?.startsWith('D')) openFile(row.dataset.path).catch(fail); });
     tree.addEventListener('contextmenu', e => { e.preventDefault(); const row = e.target.closest('.ws-row'); treeMenu(row ? row.dataset.path : '', row ? row.dataset.dir === '1' : true, e.clientX, e.clientY); });
+    longPress(tree, '.ws-row[data-path]', (row, x, y) => treeMenu(row.dataset.path, row.dataset.dir === '1', x, y));
     tree.addEventListener('keydown', treeKey);
     tree.addEventListener('dragstart', e => { const row = e.target.closest('.ws-row[data-path]'); if (!row) return; e.dataTransfer.setData('text/x-ws-path', row.dataset.path); e.dataTransfer.effectAllowed = 'move'; });
     tree.addEventListener('dragover', e => {
@@ -425,11 +569,18 @@
   const UI = {
     projMenu(b) {
       const r = b.getBoundingClientRect(); const ps = (S.state && S.state.projects || []).filter(p => p.root);
-      ctxMenu(r.left, r.bottom + 2, ps.map(p => ({ label: p.name + (p.id === W.pid ? '  (current)' : ''), icon: 'folder', disabled: p.id === W.pid, run: () => switchProject(p.id) })));
+      ctxMenu(r.left, r.bottom + 2, ps.map(p => ({ label: p.name + (p.id === W.pid ? '  (current)' : ''), icon: 'folder', disabled: p.id === W.pid, run: () => switchProject(p.id) })), 'Switch project');
     },
     quickOpen() { quickOpen(); }, search() { openSearch(); }, split() { W.groups.length > 1 ? joinGroups() : splitEditor(); },
     toggleExplorer() { toggle('explorer'); }, toggleBottom() { toggle('bottom'); }, toggleAgents() { toggle('agents'); },
-    wsMenu(b) { const r = b.getBoundingClientRect(); ctxMenu(r.right - 240, r.bottom + 2, wsMenuItems()); },
+    wsMenu(b) { const r = b.getBoundingClientRect(); ctxMenu(r.right - 240, r.bottom + 2, wsMenuItems(), 'Workspace'); },
+    // compact widths
+    pane(b) { setPane(b.dataset.pane); },
+    paneFiles() { setPane('files'); },
+    undo() { edCmd('undo'); }, redo() { edCmd('redo'); }, save() { const d = activeDoc(); d && saveDoc(d); },
+    explorerMore() { ctxMenu(0, 0, explorerItems(), W.tree.mode === 'changes' ? 'Changes' : 'Files'); },
+    closeSearch() { setPane(W.prevPane || 'editor'); },
+    closeQO() { closeQuickOpen(); },
     newFile() { startCreate(targetDir(), false); }, newFolder() { startCreate(targetDir(), true); },
     refresh() { refreshTree(true); refreshGit(); W.files = null; },
     collapse() { W.tree.expanded.clear(); persistExp(); renderTree(); },
@@ -467,13 +618,31 @@
     startSearch() { openSearch(); }, startTerm() { toggle('bottom', true); showPanelTab('terminal'); },
   };
 
+  // run a Monaco command on the editor that is showing (undo, redo, find…)
+  function edCmd(id) {
+    const ed = activeEditor(); if (!ed) return toast('Open a file first', true);
+    const quiet = id === 'undo' || id === 'redo';
+    if (!quiet && W.mode === 'cmp' && W.pane !== 'editor') { setPane('editor'); requestAnimationFrame(() => { ed.layout(); ed.focus(); ed.trigger('ws', id, null); }); return; }
+    if (!quiet) ed.focus(); ed.trigger('ws', id, null); renderSaveState();
+  }
+  // the explorer's secondary actions (compact widths: in a sheet behind the header's More button)
+  function explorerItems() {
+    const files = W.tree.mode === 'files';
+    return [
+      ...(files ? [{ label: 'New file…', icon: 'file-plus', run: () => startCreate(targetDir(), false) }, { label: 'New folder…', icon: 'folder-plus', run: () => startCreate(targetDir(), true) }, { sep: 1 }] : []),
+      { label: 'Refresh', icon: 'refresh-cw', run: () => UI.refresh() },
+      ...(files ? [{ label: 'Collapse folders', icon: 'chevrons-down-up', run: () => UI.collapse() }, { label: (prefs.showIgnored ? 'Hide' : 'Show') + ' .git and node_modules', icon: prefs.showIgnored ? 'eye-off' : 'eye', run: () => UI.hidden() }] : []),
+      ...(W.git.on ? [{ sep: 1 }, { label: files ? 'Show changed files' : 'Show all files', icon: files ? 'git-compare' : 'list-tree', run: () => UI.changes() }] : []),
+    ];
+  }
+
   // ---------------- explorer ----------------
   function renderExplorerHead() {
     if (!W) return; const h = W.root.querySelector('.ws-explorer .ws-hacts'); const n = Object.keys(W.git.files).length;
-    h.innerHTML = (W.tree.mode === 'files' ? ib('newFile', 'file-plus', 'New file') + ib('newFolder', 'folder-plus', 'New folder') + ib('refresh', 'refresh-cw', 'Refresh') + ib('collapse', 'chevrons-down-up', 'Collapse folders')
-      + ib('hidden', prefs.showIgnored ? 'eye' : 'eye-off', prefs.showIgnored ? 'Hide .git and node_modules' : 'Show .git and node_modules') : ib('refresh', 'refresh-cw', 'Refresh'))
-      + (W.git.on ? `<button class="iconbtn ws-ib ${W.tree.mode === 'changes' ? 'on' : ''}" data-w="changes" title="${W.tree.mode === 'changes' ? 'Back to all files' : 'Show changed files (git)'}" aria-pressed="${W.tree.mode === 'changes'}">${ic('git-compare', 15)}${n ? `<b class="ws-badge">${n > 99 ? '99+' : n}</b>` : ''}</button>` : '')
-      + ib('toggleExplorer', 'panel-left-close', 'Hide explorer (Ctrl+B)');
+    h.innerHTML = (W.tree.mode === 'files' ? ib('newFile', 'file-plus', 'New file') + ib('newFolder', 'folder-plus', 'New folder') + ib('refresh', 'refresh-cw', 'Refresh', '', 'ws-nocmp') + ib('collapse', 'chevrons-down-up', 'Collapse folders', '', 'ws-nocmp')
+      + ib('hidden', prefs.showIgnored ? 'eye' : 'eye-off', prefs.showIgnored ? 'Hide .git and node_modules' : 'Show .git and node_modules', '', 'ws-nocmp') : ib('refresh', 'refresh-cw', 'Refresh'))
+      + (W.git.on ? `<button class="iconbtn ws-ib ${W.tree.mode === 'changes' ? 'on' : ''}" data-w="changes" title="${W.tree.mode === 'changes' ? 'Back to all files' : 'Show changed files (git)'}" aria-label="${W.tree.mode === 'changes' ? 'Back to all files' : 'Show changed files'}" aria-pressed="${W.tree.mode === 'changes'}">${ic('git-compare', 15)}${n ? `<b class="ws-badge">${n > 99 ? '99+' : n}</b>` : ''}</button>` : '')
+      + ib('toggleExplorer', 'panel-left-close', 'Hide explorer (Ctrl+B)', '', 'ws-nocmp') + ib('explorerMore', 'ellipsis', 'More file actions', '', 'ws-cmp-only');
     W.root.querySelector('.ws-explorer .lbl').textContent = W.tree.mode === 'changes' ? 'Changes' : 'Explorer';
   }
   // results land only in the workspace that asked (a project switch while the request runs drops them)
@@ -553,7 +722,7 @@
       if (r.loading) return `<div class="ws-row faint" ${pad}><span class="ws-ri"></span><span class="nm">Loading…</span></div>`;
       const open = r.dir && T.expanded.has(r.path);
       const name = T.renaming === r.path ? `<input class="ws-inline" data-inline="rename" spellcheck="false" aria-label="New name" value="${esc(r.name)}">` : `<span class="nm ${W.git.files[r.path] ? 'g-' + W.git.files[r.path] : ''}">${esc(r.name)}</span>`;
-      return `<div class="ws-row ${r.path === T.sel ? 'sel' : ''} ${r.path === activePath ? 'on' : ''}" role="treeitem" ${r.dir ? `aria-expanded="${open}"` : ''} tabindex="-1" draggable="true" data-path="${esc(r.path)}" data-dir="${r.dir ? 1 : 0}" ${pad} title="${esc(r.path)}">
+      return `<div class="ws-row ${r.path === T.sel ? 'sel' : ''} ${r.path === activePath ? 'on' : ''}" role="treeitem" ${r.dir ? `aria-expanded="${open}"` : ''} tabindex="-1" draggable="${W.mode !== 'cmp'}" data-path="${esc(r.path)}" data-dir="${r.dir ? 1 : 0}" ${pad} title="${esc(r.path)}">
         <span class="ws-chev">${r.dir ? ic(open ? 'chevron-down' : 'chevron-right', 13) : ''}</span><span class="ws-ri ${r.dir ? 'ws-fold' : ''}">${ic(r.dir ? (open ? 'folder-open' : 'folder') : fileIcon(r.name), 14)}</span>${name}<span class="ws-dec">${decor(r.path, r.dir, roll)}</span></div>`;
     }).join('');
     const inp = el.querySelector('.ws-inline');
@@ -586,18 +755,37 @@
     if (W.tree.mode === 'changes') {
       if (!p) return;
       return ctxMenu(x, y, [{ label: 'Compare with HEAD', icon: 'git-compare', run: () => openDiff(p) }, { label: 'Open file', icon: 'file', disabled: W.git.files[p] === 'D', run: () => openFile(p).catch(fail) },
-        { sep: 1 }, { label: 'Copy relative path', icon: 'copy', run: () => copy(p) }]);
+        { sep: 1 }, { label: 'Copy relative path', icon: 'copy', run: () => copy(p) }], base(p));
     }
     W.tree.sel = p || null; renderTreeSel();
-    const dir = isDir ? p : dirOf(p);
+    const dir = isDir ? p : dirOf(p); const c = cmp();
     const items = [{ label: 'New file…', icon: 'file-plus', run: () => startCreate(dir, false) }, { label: 'New folder…', icon: 'folder-plus', run: () => startCreate(dir, true) }];
     if (p) {
-      if (!isDir) items.unshift({ label: 'Open', icon: 'file', run: () => openFile(p).catch(fail) }, { label: 'Open to the side', icon: 'columns-2', run: () => openFile(p, { side: true }).catch(fail) }, ...(W.git.files[p] ? [{ label: 'Compare with HEAD', icon: 'git-compare', run: () => openDiff(p) }] : []), { sep: 1 });
-      items.push({ sep: 1 }, { label: 'Rename…', icon: 'pencil', keys: 'F2', run: () => startRename(p) }, { label: 'Delete', icon: 'trash-2', keys: 'Delete', danger: true, run: () => deletePath(p, isDir) },
+      // no "Open to the side" on compact widths (no split editors there)
+      if (!isDir) items.unshift({ label: 'Open', icon: 'file', run: () => openFile(p).catch(fail) }, ...(c ? [] : [{ label: 'Open to the side', icon: 'columns-2', run: () => openFile(p, { side: true }).catch(fail) }]), ...(W.git.files[p] ? [{ label: 'Compare with HEAD', icon: 'git-compare', run: () => openDiff(p) }] : []), { sep: 1 });
+      items.push({ sep: 1 }, { label: 'Rename…', icon: 'pencil', keys: 'F2', run: () => startRename(p) },
+        // touch has no drag and drop: moving gets its own dialog
+        ...(c ? [{ label: 'Move to folder…', icon: 'folder-input', run: () => moveDialog(p) }] : []),
+        { label: 'Delete', icon: 'trash-2', keys: 'Delete', danger: true, run: () => deletePath(p, isDir) },
         { sep: 1 }, { label: 'Copy relative path', icon: 'copy', run: () => copy(p) }, { label: 'Copy full path', icon: 'copy', run: () => copy(fullPath(p)) });
       if (isDir) items.push({ label: 'Open terminal here', icon: 'terminal', run: () => newTerminal(p) });
     } else items.push({ sep: 1 }, { label: 'Refresh', icon: 'refresh-cw', run: () => refreshTree(true) });
-    ctxMenu(x, y, items);
+    ctxMenu(x, y, items, p ? base(p) : 'Files');
+  }
+  function moveDialog(p) {
+    modal(`<h3>Move ${esc(base(p))}</h3><div class="form">
+      <label>Destination folder<input id="wsMoveTo" value="${esc(dirOf(p))}" placeholder="Project root" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+      <div class="hint">A folder inside the project, for example <span class="mono">src/lib</span>. Leave it empty for the project root. Missing folders are not created.</div>
+      <div class="acts"><button type="button" class="btn" id="wsMvCancel">Cancel</button><button type="button" class="btn pri" id="wsMvGo">Move</button></div></div>`);
+    const inp = $('#wsMoveTo'); inp.select();
+    $('#wsMvCancel').onclick = closeModal;
+    const go = () => {
+      const dest = inp.value.trim().replace(/\\/g, '/').replace(/^\.?\/+|\/+$/g, '');
+      if (/(^|\/)\.\.(\/|$)/.test(dest) || /^[a-z]:/i.test(dest)) { toast('Use a folder inside this project', true); return inp.focus(); }
+      closeModal(); if (dest === dirOf(p) || dest === p || dest.startsWith(p + '/')) return;
+      movePath(p, join(dest, base(p)));
+    };
+    $('#wsMvGo').onclick = go; inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   }
   const fullPath = p => W.info ? W.info.root + (W.info.sep || '/') + p.split('/').join(W.info.sep || '/') : p;
   const copy = t => navigator.clipboard.writeText(t).then(() => toast('Copied'), () => toast('Could not copy', true));
@@ -691,6 +879,7 @@
     tabs.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
     tabs.addEventListener('wheel', e => { if (e.deltaY && !e.deltaX) { tabs.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
     tabs.addEventListener('contextmenu', e => { const t = e.target.closest('.ws-tab'); if (!t) return; e.preventDefault(); tabMenu(g, t.dataset.key, e.clientX, e.clientY); });
+    longPress(tabs, '.ws-tab', (t, x, y) => tabMenu(g, t.dataset.key, x, y));
     renderGroupSizes();
     if (window.monaco && W.root.classList.contains('ready')) initGroup(g);
     return g;
@@ -706,10 +895,23 @@
     });
   }
   function renderGroupSizes() { if (W.groups.length > 1) { W.groups[0].el.style.flexGrow = W.layout.split; W.groups[1].el.style.flexGrow = 1 - W.layout.split; } else if (W.groups[0]) W.groups[0].el.style.flexGrow = 1; }
-  const edOpts = () => ({ theme: 'dandori', fontFamily: '"IBM Plex Mono", "Cascadia Code", Consolas, monospace', fontSize: 13, lineHeight: 20, automaticLayout: true, minimap: { enabled: prefs.minimap, renderCharacters: false, scale: 1 },
+  const edOpts = () => ({ theme: 'dandori', fontFamily: '"IBM Plex Mono", "Cascadia Code", Consolas, monospace', fontSize: 13, lineHeight: 20, automaticLayout: true,
     scrollBeyondLastLine: false, smoothScrolling: !reduceMotion(), cursorSmoothCaretAnimation: 'off', renderLineHighlight: 'all', fontLigatures: false, padding: { top: 6 }, fixedOverflowWidgets: true,
-    mouseWheelZoom: false, stickyScroll: { enabled: true }, bracketPairColorization: { enabled: false }, guides: { indentation: true }, scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
-    renderWhitespace: 'selection', unicodeHighlight: { ambiguousCharacters: false }, contextmenu: true, 'semanticHighlighting.enabled': false });
+    mouseWheelZoom: false, bracketPairColorization: { enabled: false }, guides: { indentation: true }, scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
+    renderWhitespace: 'selection', unicodeHighlight: { ambiguousCharacters: false }, contextmenu: true, 'semanticHighlighting.enabled': false, ...modeOpts() });
+  // the options that follow the width class and the word wrap setting; compact widths give the code the gutter's room
+  // (no minimap, folding, glyph margin or sticky scroll there; the desktop values are Monaco's defaults plus ours)
+  const modeOpts = () => { const c = !!W && W.mode === 'cmp'; return { minimap: { enabled: prefs.minimap && !c, renderCharacters: false, scale: 1 }, stickyScroll: { enabled: !c },
+    wordWrap: prefs.wrap ? 'on' : 'off', folding: !c, glyphMargin: !c, lineNumbersMinChars: c ? 3 : 5, lineDecorationsWidth: c ? 6 : 10 }; };
+  function updateEditorOptions() {
+    if (!W) return; const o = modeOpts(), c = W.mode === 'cmp';
+    for (const g of W.groups) {
+      try { g.editor && g.editor.updateOptions(o); } catch {}
+      // compact widths show a comparison inline (one column), wide ones side by side
+      try { g.diff && g.diff.updateOptions({ ...o, minimap: { enabled: false }, renderSideBySide: !c }); } catch {}
+    }
+  }
+  function toggleWrap() { prefs.wrap = !prefs.wrap; savePrefs(); updateEditorOptions(); toast('Word wrap ' + (prefs.wrap ? 'on' : 'off')); }
   function initGroup(g) {
     if (g.editor) return; const monaco = window.monaco;
     g.editor = monaco.editor.create(g.el.querySelector('.ws-ed'), { ...edOpts(), model: null });
@@ -728,7 +930,7 @@
   }
   function ensureDiff(g) {
     if (g.diff) return g.diff; const monaco = window.monaco;
-    g.diff = monaco.editor.createDiffEditor(g.el.querySelector('.ws-diff'), { ...edOpts(), renderSideBySide: true, originalEditable: false, readOnly: false, enableSplitViewResizing: true, renderOverviewRuler: true, ignoreTrimWhitespace: false, minimap: { enabled: false } });
+    g.diff = monaco.editor.createDiffEditor(g.el.querySelector('.ws-diff'), { ...edOpts(), renderSideBySide: W.mode !== 'cmp', originalEditable: false, readOnly: false, enableSplitViewResizing: true, renderOverviewRuler: true, ignoreTrimWhitespace: false, minimap: { enabled: false } });
     const me = g.diff.getModifiedEditor(); addActions(me, g);
     me.onDidChangeCursorPosition(() => renderStatus()); me.onDidFocusEditorText(() => { W.ag = W.groups.indexOf(g); markActiveGroup(); renderStatus(); });
     return g.diff;
@@ -808,7 +1010,7 @@
     if (!W) return; const mine = W;
     if (!window.monaco) await loadMonaco();
     if (W !== mine) return;
-    let g = o.group || (o.side ? (W.groups[1] || splitEditor(true)) : grp());
+    let g = o.group || (o.side && W.mode !== 'cmp' ? (W.groups[1] || splitEditor(true)) : grp());
     if (!g.editor) initGroup(g);
     const d = await getDoc(p).catch(e => { if (!o.quiet && W === mine) throw e; });
     if (!d || W !== mine || !W.groups.includes(g)) return;
@@ -818,10 +1020,12 @@
     }
     W.ag = W.groups.indexOf(g);
     if (!o.background) showTab(g, p);
+    if (!o.background && W.mode === 'cmp') setPane('editor'); // compact widths: opening a file shows the editor pane
     if (o.line) {
       const ed = g.editor; const line = Math.min(o.line, d.model.getLineCount()); const col = o.col || 1;
-      ed.setSelection(new window.monaco.Selection(line, col, line, col + (o.len || 0))); ed.revealLineInCenter(line); ed.focus();
-    } else if (!o.background && !o.quiet) g.editor.focus();
+      ed.setSelection(new window.monaco.Selection(line, col, line, col + (o.len || 0))); ed.revealLineInCenter(line);
+      if (W.mode === 'cmp') { delete g.views[p]; requestAnimationFrame(() => { ed.layout(); ed.revealLineInCenter(line); }); } else ed.focus();
+    } else if (!o.background && !o.quiet && W.mode !== 'cmp') g.editor.focus(); // on a phone, focusing would raise the keyboard
     persistTabs();
     return d;
   }
@@ -848,6 +1052,7 @@
     t.original = monaco.editor.createModel(head.content || '', d.model.getLanguageId());
     t.headExists = head.exists;
     showTab(g, key);
+    if (W.mode === 'cmp') setPane('editor');
     if (!o.quiet) log(`Compare ${p} with HEAD${head.exists ? '' : ' (new file: not in HEAD)'}`);
   }
   function showTab(g, key) {
@@ -898,10 +1103,10 @@
       { label: 'Close all', run: async () => { for (const o of [...g.tabs]) await closeTab(g, o.key); } },
       { sep: 1 },
       { label: 'Compare with HEAD', icon: 'git-compare', disabled: !W.git.on || !real, run: () => openDiff(real) },
-      { label: W.groups.length > 1 ? 'Move to other group' : 'Open to the side', icon: 'columns-2', disabled: !real, run: () => moveToOther(g, t) },
+      ...(W.mode === 'cmp' ? [] : [{ label: W.groups.length > 1 ? 'Move to other group' : 'Open to the side', icon: 'columns-2', disabled: !real, run: () => moveToOther(g, t) }]),
       { label: 'Reveal in explorer', icon: 'list-tree', disabled: !real, run: () => reveal(real) },
       { label: 'Copy relative path', icon: 'copy', disabled: !real, run: () => copy(real) },
-    ]);
+    ], base(t.label || t.path));
   }
   async function moveToOther(g, t) {
     const other = W.groups.find(x => x !== g) || splitEditor(true);
@@ -917,6 +1122,7 @@
     const row = W.root.querySelector(`.ws-tree .ws-row[data-path="${CSS.escape(p)}"]`); row && row.scrollIntoView({ block: 'center' });
   }
   function splitEditor(silent) {
+    if (W.mode === 'cmp') { if (!silent) toast('Split editors need a wider window'); return grp(); }
     if (W.groups.length > 1) { const g = W.groups[1]; if (!silent) { W.ag = 1; focusEditor(); } return g; }
     const src = grp(); const t = activeTab();
     const g = newGroup(); renderTop();
@@ -924,16 +1130,22 @@
     else if (!silent) { W.ag = 1; markActiveGroup(); }
     renderGroups(); void src; return g;
   }
-  function joinGroups() {
+  // keepActive: the tab the second group showed stays the one on screen (folding a phone with the right side active)
+  function joinGroups(keepActive) {
     if (W.groups.length < 2) return; const [a, b] = W.groups;
+    const shown = keepActive && W.ag === 1 ? b.active : null;
+    // carry cursor and scroll positions over with the tabs
+    const bt = b.tabs.find(x => x.key === b.active); if (bt && bt.kind === 'file' && b.editor && b.editor.getModel()) b.views[bt.key] = b.editor.saveViewState();
     // detach the second group's diff editor first: its HEAD models are moved or disposed below
     if (b.diff) b.diff.setModel(null);
     // every tab moves over, Compare-with-HEAD tabs too (their right side is the live, editable document)
     for (const t of b.tabs) {
-      if (!a.tabs.some(x => x.key === t.key)) a.tabs.push({ ...t });
+      if (!a.tabs.some(x => x.key === t.key)) { a.tabs.push({ ...t }); if (b.views[t.key] && !a.views[t.key]) a.views[t.key] = b.views[t.key]; }
       else if (t.original) t.original.dispose(); // the same comparison is already open on the left
     }
-    b.tabs = []; removeGroup(b); renderGroups(); persistTabs();
+    b.tabs = []; removeGroup(b);
+    if (shown && a.tabs.some(x => x.key === shown)) showTab(a, shown);
+    renderGroups(); persistTabs();
   }
   function removeGroup(g) {
     const i = W.groups.indexOf(g); if (i <= 0) return;
@@ -961,6 +1173,10 @@
     if (!empty) return;
     if (!window.monaco && !W.root.classList.contains('ready')) { wm.innerHTML = `<div class="ws-wm"><span class="faint">Loading editor…</span></div>`; return; }
     if (W.groups.indexOf(g) > 0) { wm.innerHTML = `<div class="ws-wm"><span class="faint">Open a file here, or drag the splitter</span></div>`; return; }
+    if (W.mode === 'cmp') { // touch: actions to start from, no shortcut list
+      const acts = [['Go to file', 'search', 'openPick'], ['Browse files', 'folder', 'paneFiles'], ['Search in files', 'text-search', 'startSearch'], ['Open the terminal', 'terminal', 'startTerm']];
+      wm.innerHTML = `<div class="ws-wm"><span class="faint">No file open</span><div class="ws-wmk">${acts.map(([l, i, w]) => `<button class="ws-wmr" data-w="${w}"><span>${ic(i, 16)} ${l}</span></button>`).join('')}</div></div>`; return;
+    }
     const rows = [['Go to file', 'Ctrl+P', 'openPick'], ['Search in files', 'Ctrl+Shift+F', 'startSearch'], ['Toggle terminal', 'Ctrl+`', 'startTerm'], ['Send selection to an agent', 'Ctrl+Alt+A', ''], ['Split editor', 'Ctrl+\\', 'split'], ['Toggle explorer / panel / agents', 'Ctrl+B · Ctrl+J · Ctrl+Alt+B', '']];
     wm.innerHTML = `<div class="ws-wm"><div class="ws-wmk">${rows.map(([l, k, w]) => `<${w ? `button class="ws-wmr" data-w="${w}"` : 'div class="ws-wmr"'}><span>${l}</span><span>${k.split(' · ').map(kbd).join('<i>·</i>')}</span></${w ? 'button' : 'div'}>`).join('')}</div></div>`;
   }
@@ -1057,7 +1273,7 @@
     if (!W) return;
     lsSet(LS.tabs(W.pid), { activeGroup: W.ag, groups: W.groups.map(g => ({ tabs: g.tabs.filter(t => t.kind === 'file').map(t => t.path), active: g.active && !g.active.startsWith('diff:') ? g.active : null })) });
   }
-  function toggleMinimap() { prefs.minimap = !prefs.minimap; savePrefs(); W.groups.forEach(g => g.editor && g.editor.updateOptions({ minimap: { enabled: prefs.minimap } })); toast('Minimap ' + (prefs.minimap ? 'on' : 'off')); }
+  function toggleMinimap() { prefs.minimap = !prefs.minimap; savePrefs(); W.groups.forEach(g => g.editor && g.editor.updateOptions({ minimap: { enabled: prefs.minimap && W.mode !== 'cmp' } })); toast('Minimap ' + (prefs.minimap ? 'on' : 'off') + (W.mode === 'cmp' ? ' (shown on wider screens)' : '')); }
 
   // ---------------- status bar ----------------
   function renderStatus() {
@@ -1065,7 +1281,7 @@
     const n = Object.keys(W.git.files).length;
     let h = W.git.on ? `<button class="ws-si" data-w="branch" title="Branch ${esc(W.git.branch || '')}: ${n} changed file${n === 1 ? '' : 's'}. Click to list changes">${ic('git-branch', 13)}<span>${esc(W.git.branch || 'detached')}</span>${n ? `<span class="faint">${n}Δ</span>` : ''}</button>` : `<span class="ws-si faint" title="Not a git repository">no git</span>`;
     const live = liveAgents();
-    h += `<button class="ws-si" data-w="fileAgents" title="Live agents in this project">${ic('bot', 13)}<span>${live.length}</span></button>`;
+    h += `<button class="ws-si ws-sx" data-w="fileAgents" title="Live agents in this project">${ic('bot', 13)}<span>${live.length}</span></button>`;
     if (d) {
       const on = (W.presence.touched[d.path] || []).filter(a => a.state === 'working').length + (W.presence.claims[d.path] && W.presence.claims[d.path].live ? 1 : 0);
       if (on) h += `<button class="ws-si ws-attn" data-w="fileAgents" title="Agents working on or claiming this file">${ic('users', 13)}<span>${on} on this file</span></button>`;
@@ -1074,14 +1290,16 @@
     if (d && ed) {
       const pos = ed.getPosition() || { lineNumber: 1, column: 1 }; const sel = ed.getSelection(); const selLen = sel && !sel.isEmpty() ? d.model.getValueInRange(sel).length : 0;
       const o = d.model.getOptions();
-      h += `<button class="ws-si" data-w="gotoLine" title="Go to line (Ctrl+G)">Ln ${pos.lineNumber}, Col ${pos.column}${selLen ? ` <span class="faint">(${selLen} selected)</span>` : ''}</button>
-        <span class="ws-si" title="Indentation (detected from the file)">${o.insertSpaces ? 'Spaces' : 'Tab size'}: ${o.tabSize}</span>
-        <span class="ws-si" title="File encoding">${d.bom ? 'UTF-8 BOM' : 'UTF-8'}</span>
+      h += `<button class="ws-si" data-w="gotoLine" title="Go to line (Ctrl+G)">Ln ${pos.lineNumber}, Col ${pos.column}${selLen ? ` <span class="faint ws-sx">(${selLen} selected)</span>` : ''}</button>
+        <span class="ws-si ws-sx" title="Indentation (detected from the file)">${o.insertSpaces ? 'Spaces' : 'Tab size'}: ${o.tabSize}</span>
+        <span class="ws-si ws-sx" title="File encoding">${d.bom ? 'UTF-8 BOM' : 'UTF-8'}</span>
         <button class="ws-si" data-w="eol" title="Line endings. Click to switch">${d.model.getEOL() === '\r\n' ? 'CRLF' : 'LF'}</button>
-        <span class="ws-si" title="Language">${esc(langName(d.model.getLanguageId()))}</span>`;
+        <span class="ws-si ws-sx" title="Language">${esc(langName(d.model.getLanguageId()))}</span>`;
     }
-    h += `<button class="ws-si ${prefs.autoSave ? 'on' : ''}" data-w="autoSave" title="Save automatically a second after you stop typing">${ic('save', 13)}<span>Auto save: ${prefs.autoSave ? 'on' : 'off'}</span></button>`;
+    // ws-sx: left out on compact widths (auto save and word wrap are in the More sheet there)
+    h += `<button class="ws-si ws-sx ${prefs.autoSave ? 'on' : ''}" data-w="autoSave" title="Save automatically a second after you stop typing">${ic('save', 13)}<span>Auto save: ${prefs.autoSave ? 'on' : 'off'}</span></button>`;
     el.innerHTML = h;
+    renderSaveState(); renderSeg();
   }
   const liveAgents = () => ((typeof S !== 'undefined' && S.state && S.state.agents) || []).filter(a => W && a.projectId === W.pid && a.state !== 'asleep' && !a.replacedBy);
 
@@ -1095,9 +1313,9 @@
     if (!W) return; const list = liveAgents(); const cur = activeDoc();
     const sig = JSON.stringify(list.map(a => [a.sessionId, a.state, a.name, a.lastTool && [a.lastTool.name, a.lastTool.detail, a.lastTool.done], a.filesTouched, a.lastActivity && Math.floor((Date.now() - a.lastActivity) / 60000)])) + (cur && cur.path) + !!W.info;
     if (sig === W.agentSig) return; W.agentSig = sig;
-    W.root.querySelector('.ws-agents .cnt').textContent = list.length || '';
+    W.root.querySelector('.ws-agents .cnt').textContent = list.length || ''; renderSeg();
     const el = W.root.querySelector('.ws-alist');
-    if (!list.length) { el.innerHTML = `<div class="ws-hint">No agents are running in this project.<br><button class="btn sm" data-w="newAgent">${ic('plus', 13)} New agent</button><div class="faint" style="margin-top:8px">Select code and press ${kbd('Ctrl+Alt+A')} to hand it to an agent.</div></div>`; return; }
+    if (!list.length) { el.innerHTML = `<div class="ws-hint">No agents are running in this project.<br><button class="btn sm" data-w="newAgent">${ic('plus', 13)} New agent</button><div class="faint" style="margin-top:8px">${W.mode === 'cmp' ? 'Select code in the editor, then choose Send selection to an agent from the More menu.' : `Select code and press ${kbd('Ctrl+Alt+A')} to hand it to an agent.`}</div></div>`; return; }
     el.innerHTML = list.map(a => {
       const [label, color] = stateOf(a.state);
       const files = (a.filesTouched || []).map(f => ({ abs: f, rel: relOf(f) })).filter(f => f.rel).slice(0, 6);
@@ -1193,8 +1411,9 @@
   function quickOpen() {
     if (!W) return; if (QO) { QO.input.focus(); QO.input.select(); return; }
     const box = document.createElement('div'); box.className = 'ws-qo'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Go to file');
-    box.innerHTML = `<div class="ws-qoin">${ic('search', 14)}<input placeholder="Search files by name (append :line to jump)" spellcheck="false" aria-label="File name"><span class="faint small">${kbd('Enter')} open · ${kbd('Ctrl+Enter')} to the side</span></div><div class="ws-qol" role="listbox"><div class="ws-hint">Loading files…</div></div>`;
+    box.innerHTML = `<div class="ws-qoin"><button type="button" class="iconbtn ws-ib ws-cmp-only" data-w="closeQO" title="Close" aria-label="Close">${ic('arrow-left', 18)}</button>${ic('search', 14)}<input placeholder="${W.mode === 'cmp' ? 'File name, or name:line' : 'Search files by name (append :line to jump)'}" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="File name"><span class="faint small ws-nocmp">${kbd('Enter')} open · ${kbd('Ctrl+Enter')} to the side</span></div><div class="ws-qol" role="listbox"><div class="ws-hint">Loading files…</div></div>`;
     W.root.appendChild(box);
+    if (W.mode === 'cmp') pushLayer('qo'); // full screen on compact widths: Back closes it
     const input = box.querySelector('input'), listEl = box.querySelector('.ws-qol');
     QO = { box, input, sel: 0, items: [] };
     const recent = () => { const o = []; for (const g of W.groups) for (const t of g.tabs) if (t.kind === 'file' && !o.includes(t.path)) o.push(t.path); return o; };
@@ -1220,30 +1439,36 @@
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeQuickOpen(); focusEditor(); }
     });
     listEl.addEventListener('mousedown', e => { const r = e.target.closest('.ws-qoi'); if (r) { e.preventDefault(); pick(+r.dataset.i, e.ctrlKey); } });
-    input.addEventListener('blur', () => setTimeout(() => { if (QO && QO.box === box && !box.contains(document.activeElement)) closeQuickOpen(); }, 120));
+    // full screen on compact widths stays until closed (the keyboard going down blurs the field)
+    input.addEventListener('blur', () => setTimeout(() => { if (QO && QO.box === box && !cmp() && !box.contains(document.activeElement)) closeQuickOpen(); }, 120));
     input.focus();
   }
-  function closeQuickOpen() { if (QO) { QO.box.remove(); QO = null; } }
+  function closeQuickOpen() { if (QO) { QO.box.remove(); QO = null; } leaveLayer('qo'); }
 
   // ---------------- bottom panel: terminal / search / output ----------------
   function showPanelTab(tab) {
-    W.layout.bottomTab = tab; if (!W.layout.bottomOpen) W.layout.bottomOpen = true; applyLayout(); renderPanel();
-    if (tab === 'terminal') { ensureTerminal(); setTimeout(() => { const t = W && W.term.list.find(x => x.id === W.term.active); t && t.term.focus(); }, 30); }
+    if (W.mode === 'cmp') { // the panel is the Terminal pane (terminal, output); search is its own full-screen layer
+      if (tab === 'search') { setPane('search'); pushLayer('search'); renderPanel(); }
+      else { W.layout.bottomTab = tab; lsSet(LS.layout, W.layout); if (W.pane !== 'terminal') setPane('terminal'); else { renderPanel(); if (tab === 'terminal') ensureTerminal(); } }
+    } else { W.layout.bottomTab = tab; if (!W.layout.bottomOpen) W.layout.bottomOpen = true; applyLayout(); renderPanel(); }
+    if (tab === 'terminal') { ensureTerminal(); if (W.mode !== 'cmp') setTimeout(() => { const t = W && W.term.list.find(x => x.id === W.term.active); t && t.term.focus(); }, 30); }
     if (tab === 'search') setTimeout(() => { const i = W && W.root.querySelector('.ws-sin'); i && i.focus(); }, 0);
     if (tab === 'output') renderOutput();
   }
   function renderPanel() {
-    if (!W) return; const L = W.layout; const T = W.term;
+    if (!W) return; const L = W.layout; const T = W.term; const cur = ptab();
     const tabs = [['terminal', 'Terminal'], ['search', 'Search'], ['output', 'Output']];
     let right = '';
-    if (L.bottomTab === 'terminal') {
-      right = T.list.map((t, i) => `<button class="ws-tchip ${t.id === T.active ? 'on' : ''} ${t.alive ? '' : 'dead'}" data-w="term" data-id="${t.id}" title="${esc(t.cwd || '')}${t.alive ? '' : ' (exited)'}">${ic('terminal', 12)}<span>${i + 1}: ${esc(t.name)}</span><span class="ws-x" data-w="termClose" data-id="${t.id}" title="Kill terminal" role="button" aria-label="Kill terminal">${ic('x', 12)}</span></button>`).join('')
+    if (cur === 'terminal') {
+      // the chips scroll on their own on compact widths, so New and Kill stay on screen (display: contents elsewhere)
+      right = `<span class="ws-tchips">${T.list.map((t, i) => `<button class="ws-tchip ${t.id === T.active ? 'on' : ''} ${t.alive ? '' : 'dead'}" data-w="term" data-id="${t.id}" title="${esc(t.cwd || '')}${t.alive ? '' : ' (exited)'}">${ic('terminal', 12)}<span>${i + 1}: ${esc(t.name)}</span><span class="ws-x" data-w="termClose" data-id="${t.id}" title="Kill terminal" role="button" aria-label="Kill terminal">${ic('x', 12)}</span></button>`).join('')}</span>`
         + ib('newTerm', 'plus', 'New terminal (Ctrl+Shift+`)') + (T.active ? ib('killTerm', 'trash-2', 'Kill terminal') : '');
-    } else if (L.bottomTab === 'output') right = ib('clearOutput', 'trash-2', 'Clear output');
-    W.root.querySelector('.ws-ptabs').innerHTML = tabs.map(([k, l]) => `<button class="ws-ptab ${L.bottomTab === k ? 'on' : ''}" role="tab" aria-selected="${L.bottomTab === k}" data-w="ptab" data-tab="${k}">${l}${k === 'search' && W.search.results ? ` <b>${W.search.results.length}${W.search.truncated ? '+' : ''}</b>` : ''}</button>`).join('')
-      + `<span class="grow"></span><span class="ws-pacts">${right}<span class="ws-vsep"></span>${ib('maxPanel', L.bottomMax ? 'minimize-2' : 'maximize-2', L.bottomMax ? 'Restore panel size' : 'Maximize panel')}${ib('closePanel', 'x', 'Hide panel (Ctrl+J)')}</span>`;
-    W.root.querySelectorAll('.ws-pane').forEach(p => p.hidden = p.dataset.pane !== L.bottomTab);
-    if (L.bottomTab === 'search' && !W.root.querySelector('.ws-sin')) renderSearch();
+    } else if (cur === 'output') right = ib('clearOutput', 'trash-2', 'Clear output');
+    // compact widths: no Search tab (it has its own layer), no maximize or hide (the pane is the whole screen)
+    W.root.querySelector('.ws-ptabs').innerHTML = tabs.map(([k, l]) => `<button class="ws-ptab ${cur === k ? 'on' : ''} ${k === 'search' ? 'ws-nocmp' : ''}" role="tab" aria-selected="${cur === k}" data-w="ptab" data-tab="${k}">${l}${k === 'search' && W.search.results ? ` <b>${W.search.results.length}${W.search.truncated ? '+' : ''}</b>` : ''}</button>`).join('')
+      + `<span class="grow"></span><span class="ws-pacts">${right}<span class="ws-vsep ws-nocmp"></span>${ib('maxPanel', L.bottomMax ? 'minimize-2' : 'maximize-2', L.bottomMax ? 'Restore panel size' : 'Maximize panel', '', 'ws-nocmp')}${ib('closePanel', 'x', 'Hide panel (Ctrl+J)', '', 'ws-nocmp')}</span>`;
+    W.root.querySelectorAll('.ws-pane').forEach(p => p.hidden = p.dataset.pane !== cur);
+    if (cur === 'search' && !W.root.querySelector('.ws-sin')) renderSearch();
   }
   // --- terminal
   function termSocket() {
@@ -1267,15 +1492,20 @@
     return ws;
   }
   function tsend(o) { const ws = termSocket(); const s = JSON.stringify(o); if (ws.readyState === 1) ws.send(s); else W.term.queue.push(s); }
-  function ensureTerminal() { if (W && !W.term.list.length) newTerminal(); else fitTerms(); }
+  // the first terminal, once: several callers may ask while xterm is still loading
+  function ensureTerminal() { if (W && !W.term.list.length && !W.term.creating) newTerminal(); else fitTerms(); }
+  const termFont = () => W && W.mode === 'cmp' ? 13 : 12.5;
   async function newTerminal(cwd) {
     if (!W) return; const mine = W;
-    if (!W.layout.bottomOpen || W.layout.bottomTab !== 'terminal') { W.layout.bottomOpen = true; W.layout.bottomTab = 'terminal'; applyLayout(); }
-    let lib; try { lib = await loadXterm(); } catch (e) { return fail(e); }
+    if (W.mode === 'cmp') { if (W.layout.bottomTab !== 'terminal') { W.layout.bottomTab = 'terminal'; lsSet(LS.layout, W.layout); } if (W.pane !== 'terminal') setPane('terminal', { noEnsure: true }); else renderPanel(); }
+    else if (!W.layout.bottomOpen || W.layout.bottomTab !== 'terminal') { W.layout.bottomOpen = true; W.layout.bottomTab = 'terminal'; applyLayout(); }
+    let lib; W.term.creating = true;
+    try { lib = await loadXterm(); } catch (e) { mine.term.creating = false; return fail(e); }
+    mine.term.creating = false;
     if (W !== mine) return;
     const id = 't' + (++W.term.seq) + '_' + Date.now().toString(36);
     const el = document.createElement('div'); el.className = 'ws-term'; W.root.querySelector('.ws-termhost').appendChild(el);
-    const term = new lib.Terminal({ fontFamily: '"IBM Plex Mono", "Cascadia Code", Consolas, monospace', fontSize: 12.5, lineHeight: 1.15, theme: termTheme(), cursorBlink: !reduceMotion(), scrollback: 5000, allowProposedApi: false, macOptionIsMeta: true });
+    const term = new lib.Terminal({ fontFamily: '"IBM Plex Mono", "Cascadia Code", Consolas, monospace', fontSize: termFont(), lineHeight: 1.15, theme: termTheme(), cursorBlink: !reduceMotion(), scrollback: 5000, allowProposedApi: false, macOptionIsMeta: true });
     const fit = new lib.FitAddon(); term.loadAddon(fit); term.open(el);
     term.attachCustomKeyEventHandler(e => {
       if (e.type !== 'keydown') return true;
@@ -1290,17 +1520,17 @@
     activateTerminal(id);
     try { fit.fit(); } catch {}
     tsend({ t: 'open', id, cols: term.cols, rows: term.rows, cwd: cwd || '' });
-    renderPanel(); term.focus();
+    renderPanel(); renderSeg(); if (W.mode !== 'cmp') term.focus(); // on a phone a tap on the terminal brings up the keyboard
   }
   function activateTerminal(id) {
     W.term.active = id; W.term.list.forEach(t => t.el.hidden = t.id !== id); renderPanel();
-    const t = W.term.list.find(x => x.id === id); if (t) { fitTerms(); t.term.focus(); }
+    const t = W.term.list.find(x => x.id === id); if (t) { fitTerms(); if (W.mode !== 'cmp') t.term.focus(); }
   }
   function killTerminal(id) {
     const T = W.term; const i = T.list.findIndex(x => x.id === id); if (i < 0) return;
     const t = T.list[i]; if (t.alive) tsend({ t: 'kill', id }); try { t.term.dispose(); } catch {} t.el.remove(); T.list.splice(i, 1);
     if (T.active === id) { T.active = null; const n = T.list[i] || T.list[i - 1]; if (n) activateTerminal(n.id); }
-    renderPanel();
+    renderPanel(); renderSeg();
   }
   let fitRaf = 0;
   function fitTerms() {
@@ -1317,10 +1547,10 @@
   function renderSearch() {
     const S2 = W.search; const pane = W.root.querySelector('[data-pane=search]');
     const opt = (k, icon, t) => `<button class="iconbtn ws-opt ${S2[k] ? 'on' : ''}" data-w="sopt" data-opt="${k}" title="${t}" aria-pressed="${S2[k]}">${ic(icon, 15)}</button>`;
-    pane.innerHTML = `<div class="ws-sbar"><div class="ws-sfield">${ic('search', 14)}<input class="ws-sin" placeholder="Search in files" spellcheck="false" aria-label="Search text" value="${esc(S2.q)}">${opt('case', 'case-sensitive', 'Match case')}${opt('word', 'whole-word', 'Whole word')}${opt('regex', 'regex', 'Regular expression')}</div><span class="ws-ssum faint small"></span></div><div class="ws-sres"></div>`;
+    pane.innerHTML = `<div class="ws-sbar"><button type="button" class="iconbtn ws-ib ws-cmp-only" data-w="closeSearch" title="Close search" aria-label="Close search">${ic('arrow-left', 18)}</button><div class="ws-sfield">${ic('search', 14)}<input class="ws-sin" placeholder="Search in files" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Search text" value="${esc(S2.q)}">${opt('case', 'case-sensitive', 'Match case')}${opt('word', 'whole-word', 'Whole word')}${opt('regex', 'regex', 'Regular expression')}</div><span class="ws-ssum faint small"></span></div><div class="ws-sres"></div>`;
     const inp = pane.querySelector('.ws-sin'); let t;
     inp.addEventListener('input', () => { S2.q = inp.value; clearTimeout(t); t = setTimeout(() => { if (W && W.search === S2) runSearch(); }, 350); });
-    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(t); runSearch(); } if (e.key === 'Escape') { e.stopPropagation(); focusEditor(); } if (e.key === 'ArrowDown') { const f = pane.querySelector('.ws-shit'); if (f) { e.preventDefault(); f.focus(); } } });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { clearTimeout(t); runSearch(); } if (e.key === 'Escape') { e.stopPropagation(); if (W.mode === 'cmp') UI.closeSearch(); else focusEditor(); } if (e.key === 'ArrowDown') { const f = pane.querySelector('.ws-shit'); if (f) { e.preventDefault(); f.focus(); } } });
     renderSearchResults();
   }
   let searchSeq = 0;
@@ -1409,29 +1639,62 @@
     if (W) { switchProject(projectId); return; }
     location.hash = '#/workspace/' + projectId;
   }
-  function wsMenuItems() {
+  // the editor actions a keyboard reaches by shortcut; on compact widths they are in the More sheet
+  function editorItems() {
+    const d = activeDoc(), t = activeTab(); if (!d || !t) return [];
+    const real = t.path.startsWith('\0') ? null : t.path;
     return [
+      { label: 'Save', icon: 'save', disabled: d.deleted || !isDirty(d), run: () => saveDoc(d) },
+      { label: 'Find…', icon: 'search', run: () => edCmd('actions.find') },
+      { label: 'Replace…', icon: 'arrow-right-left', disabled: !!d.deleted, run: () => edCmd('editor.action.startFindReplaceAction') },
+      { label: 'Go to line…', icon: 'list', run: () => edCmd('editor.action.gotoLine') },
+      { label: 'Send selection to an agent…', icon: 'send', run: () => sendSelection() },
+      { label: 'Ask an agent to explain this', icon: 'message-circle-question', run: () => sendSelection({ explain: true }) },
+      { label: 'Compare with HEAD', icon: 'git-compare', disabled: !W.git.on || !real, run: () => openDiff(real) },
+      { label: 'Close file', icon: 'x', run: () => { const g = grp(); g && g.active && closeTab(g, g.active); } },
+    ];
+  }
+  function wsMenuItems() {
+    const c = W.mode === 'cmp';
+    return [
+      ...(c && window.PALETTE ? [{ label: 'All commands…', icon: 'command', run: () => window.PALETTE.open() }] : []),
       { label: 'Go to file…', icon: 'search', keys: 'Ctrl+P', run: quickOpen },
       { label: 'Search in files', icon: 'text-search', keys: 'Ctrl+Shift+F', run: openSearch },
       { label: 'New terminal', icon: 'terminal', keys: 'Ctrl+Shift+`', run: () => newTerminal() },
+      ...(c && W.pane === 'editor' && activeDoc() ? [{ sep: 1 }, ...editorItems()] : []),
       { sep: 1 },
-      { label: (prefs.minimap ? 'Hide' : 'Show') + ' minimap', icon: 'map', run: toggleMinimap },
+      { label: 'Word wrap: ' + (prefs.wrap ? 'on' : 'off'), icon: 'wrap-text', run: toggleWrap },
+      ...(c ? [] : [{ label: (prefs.minimap ? 'Hide' : 'Show') + ' minimap', icon: 'map', run: toggleMinimap }]),
       { label: 'Auto save: ' + (prefs.autoSave ? 'on' : 'off'), icon: 'save', run: () => UI.autoSave() },
       { label: (prefs.showIgnored ? 'Hide' : 'Show') + ' .git and node_modules', icon: prefs.showIgnored ? 'eye-off' : 'eye', run: () => UI.hidden() },
       { sep: 1 },
-      { label: 'Reset layout', icon: 'layout-grid', run: () => { W.layout = { ...DEF_LAYOUT }; applyLayout(); renderGroupSizes(); renderPanel(); } },
+      ...(c ? [] : [{ label: 'Reset layout', icon: 'layout-grid', run: () => { W.layout = { ...DEF_LAYOUT }; applyLayout(); renderGroupSizes(); renderPanel(); } }]),
       { label: 'Open another project…', icon: 'folder', run: () => { const r = W.root.querySelector('[data-w=projMenu]').getBoundingClientRect(); UI.projMenu({ getBoundingClientRect: () => r }); } },
     ];
   }
   function commands() {
     if (!W) return [];
-    const c = (id, title, keys, run) => ({ id: 'ws.' + id, title, group: 'Workspace', keys, run });
+    const c = (id, title, keys, run, icon) => ({ id: 'ws.' + id, title, group: 'Workspace', keys, run, icon });
+    const cm = W.mode === 'cmp';
     return [
       c('open', 'Open file…', 'Ctrl+P', quickOpen), c('search', 'Search in files', 'Ctrl+Shift+F', openSearch), c('term', 'New terminal', 'Ctrl+Shift+`', () => newTerminal()),
-      c('explorer', 'Toggle explorer', 'Ctrl+B', () => toggle('explorer')), c('agents', 'Toggle agents panel', 'Ctrl+Alt+B', () => toggle('agents')), c('bottom', 'Toggle bottom panel', 'Ctrl+J', () => toggle('bottom')),
-      c('split', 'Split editor', 'Ctrl+\\', () => splitEditor()), c('diff', 'Compare with HEAD', '', () => { const d = activeDoc(); d ? openDiff(d.path) : toast('Open a file first', true); }),
+      // compact widths: the panes; wider: the panels
+      ...(cm ? [c('pane.files', 'Show files', '', () => setPane('files'), 'folder'), c('pane.editor', 'Show editor', '', () => setPane('editor'), 'file-code'),
+        c('pane.terminal', 'Show terminal', '', () => setPane('terminal'), 'terminal'), c('pane.agents', 'Show agents', '', () => setPane('agents'), 'bot')]
+        : [c('explorer', 'Toggle explorer', 'Ctrl+B', () => toggle('explorer')), c('agents', 'Toggle agents panel', 'Ctrl+Alt+B', () => toggle('agents')), c('bottom', 'Toggle bottom panel', 'Ctrl+J', () => toggle('bottom')),
+          c('split', 'Split editor', 'Ctrl+\\', () => splitEditor())]),
+      c('diff', 'Compare with HEAD', '', () => { const d = activeDoc(); d ? openDiff(d.path) : toast('Open a file first', true); }),
       c('send', 'Send selection to agent…', 'Ctrl+Alt+A', () => sendSelection()), c('explain', 'Ask an agent to explain this', '', () => sendSelection({ explain: true })),
       c('save', 'Save', 'Ctrl+S', () => { const d = activeDoc(); d && saveDoc(d); }), c('saveAll', 'Save all', '', () => { for (const d of W.docs.values()) if (isDirty(d)) saveDoc(d); }),
+      // editor commands, so nothing needs a keyboard shortcut
+      c('undo', 'Undo', 'Ctrl+Z', () => edCmd('undo'), 'undo-2'), c('redo', 'Redo', 'Ctrl+Y', () => edCmd('redo'), 'redo-2'),
+      c('find', 'Find in file', 'Ctrl+F', () => edCmd('actions.find'), 'search'), c('replace', 'Replace in file', 'Ctrl+H', () => edCmd('editor.action.startFindReplaceAction'), 'arrow-right-left'),
+      c('gotoLine', 'Go to line…', 'Ctrl+G', () => edCmd('editor.action.gotoLine'), 'list'), c('comment', 'Toggle line comment', 'Ctrl+/', () => edCmd('editor.action.commentLine'), 'code'),
+      c('format', 'Format document', 'Shift+Alt+F', () => edCmd('editor.action.formatDocument'), 'sliders-horizontal'), c('selectAll', 'Select all', 'Ctrl+A', () => edCmd('editor.action.selectAll')),
+      c('close', 'Close file', 'Ctrl+W', () => { const g = grp(); g && g.active ? closeTab(g, g.active) : toast('No file is open', true); }, 'x'),
+      c('reveal', 'Reveal file in explorer', '', () => { const t = activeTab(); t && !t.path.startsWith('\0') ? reveal(t.path) : toast('Open a file first', true); }, 'list-tree'),
+      c('copyPath', 'Copy relative path of file', '', () => { const t = activeTab(); t && !t.path.startsWith('\0') ? copy(t.path) : toast('Open a file first', true); }, 'copy'),
+      c('wrap', 'Toggle word wrap', '', toggleWrap, 'wrap-text'),
       c('minimap', 'Toggle minimap', '', toggleMinimap), c('autosave', 'Toggle auto save', '', () => UI.autoSave()), c('changes', 'Show changed files', '', () => UI.branch()),
     ];
   }
