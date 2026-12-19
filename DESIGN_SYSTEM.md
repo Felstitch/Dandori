@@ -742,9 +742,22 @@ For phones and sheets: `.csform` holds `.ff` fields (label `.fl` above a full-wi
 
 The conversation header shows a one-line summary (`.csum`: permissions · effort · read-only · ultracode) with **Configure**, which opens the settings as a vertical form in a sheet: model, permissions, effort, read-only, ultracode, automatic prompting, working directory and extra folders. The wide control strip (`.strip`) is hidden below 840px. Rename, Fresh session and Shut down move into the header's More actions sheet.
 
+### History and analytics
+
+The History page (`viewHistory()` in `app.js`, section "History and analytics" in `style.css`). Rules that apply to any chart added later:
+
+- **One filter row above everything it scopes** (`.hfilters`: range `.seg` with 7 days / 30 days / 90 days / All time, then the project select). Every metric, chart and list below uses the same slice. The heat map is the one exception and says its own span in its label ("last 31 weeks").
+- **Metrics first**: a `.kpis` strip (sessions, prompts, commits, recorded spend). Unknown values print `—` with the reason in the sub line ("no git data").
+- **Spend is only what was recorded.** Claude Code's cost record per session, labelled "Recorded spend" everywhere, with coverage ("recorded for 19 of 73"). A session without a record shows `—`; nothing is estimated. A note at the foot of the page says so.
+- **Column chart** (`.hchart`): one measure at a time (`.seg` Prompts / Tool calls / Commits), one y axis (`.hy`, top and middle ticks, hairline grid `.hg`), x labels counted back from the newest bin (`.hx`). Bins are days, weeks or months, whichever keeps a column at least 10px wide. Stacks by project with the project's identity colour, at most six named projects and one "Other" series, 2px surface gap between segments, 4px rounded top, columns capped at 24px. A `.legend` names the series when there are two or more.
+- **Exact values on tap, not hover.** Each column is a `<button class="hcol">` (one tab stop; arrow keys, Home, End move); the readout under the chart (`.hread`, `aria-live`) shows the value, the other measures and the per-project split. A Table toggle swaps the chart for `table.t` with every bin.
+- **Heat map** (`.hheat`): weeks are columns, Monday first; it shows as many weeks as fit the width (up to 53) and redraws when the width changes. Five steps of `--accent-primary` mixed into `--bg-surface` (`.l0`–`.l4`, square-root scale), with a key giving each step's range (`.hkey`). Tap a day for its value (`.hday`).
+- **Expandable rows** (`.hprow` with a `.hph` button, `aria-expanded`; details in `.hpd` / `.hdl`): on wide screens every metric is a column with its label; below 840px only the metric being sorted by stays in the row. Sort with a `.seg` (Activity, Spend, Commits, Sessions).
+- **Session list** (`.hsess`): chronological, with local-day headers (`.hsday`), a text filter that filters in place, a sort select, and "Group repeated names", which folds sessions sharing a name within a project into one expandable row (`.hsg`) with a count tag. Rows (`.hsr`) are 44px minimum, 52px on phones; long names wrap.
+
 ### Other components in `style.css`
 
-`.tiles`/`.tile` (overview agent mini-panels), `.attn` (Needs attention feed, levels `.lv.high/.med/.low`), `.plist`/`.prow` (project list), `.sbar` and `.legend` (stage distribution), `.prog`, `.dtree`/`.dir` (directives), `.sysrow`, `.stations`/`.station`/`.pipe` (pipeline), `.dprow`/`.dstep` (delivery pipeline), `.heat`, `.tl`, `.lanes` (history), `#drawer`, `#toast` (`.on`, `.err`), `.setup .step`, `.pairbox` (phone pairing QR), `.about`, `.assist`/`.acompose`/`.chip` (Assistant), `.av` (agent avatar chip), `kbd`.
+`.tiles`/`.tile` (overview agent mini-panels), `.attn` (Needs attention feed, levels `.lv.high/.med/.low`), `.plist`/`.prow` (project list), `.sbar` and `.legend` (stage distribution), `.prog`, `.dtree`/`.dir` (directives), `.sysrow`, `.stations`/`.station`/`.pipe` (pipeline), `.dprow`/`.dstep` (delivery pipeline), `.tl` (activity timeline), `.heat` and `.lanes` (former history charts, no longer used), `#drawer`, `#toast` (`.on`, `.err`), `.setup .step`, `.pairbox` (phone pairing QR), `.about`, `.assist`/`.acompose`/`.chip` (Assistant), `.av` (agent avatar chip), `kbd`.
 
 ---
 

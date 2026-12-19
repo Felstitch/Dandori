@@ -355,10 +355,11 @@ route('POST', '/api/projects/:id/claims/clear', ({ id }, b) => { const c = G().f
 
 route('GET', '/api/history', async () => {
   const hist = agents.history().filter(h => !isAssistantSession(h.sessionId) && !(h.cwd && path.resolve(h.cwd).toLowerCase() === ASSIST_DIR.toLowerCase()));
+  // commits per project, only where git has been read (a missing project means unknown, not zero);
+  // lib/git.js reads the last 120 days, so the page labels longer ranges as partial
   const commits = {};
-  for (const meta of G().projects) { const s = gitCache[meta.id]; if (s && !s.error) commits[meta.id] = s.commits.map(c => ({ at: c.at, subject: c.subject, short: c.short, tasks: c.tasks })); }
-  const events = {}; for (const meta of G().projects) events[meta.id] = store.getProject(meta.id).events.slice(-300);
-  return { sessions: hist, commits, events, projects: G().projects };
+  for (const meta of G().projects) { const s = gitCache[meta.id]; if (s && !s.error) commits[meta.id] = s.commits.map(c => ({ at: Date.parse(c.at) || 0, subject: c.subject, short: c.short, tasks: c.tasks })).filter(c => c.at); }
+  return { sessions: hist, commits, commitDays: 120, projects: G().projects.map(p => ({ id: p.id, name: p.name, color: p.color })) };
 });
 
 route('POST', '/api/sessions/:sid/project', async ({ sid }, b) => {
