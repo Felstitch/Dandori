@@ -466,3 +466,45 @@ one meter row per group: `accountId` `<id>:gemini` and `<id>:claude-and-gpt`, la
 `<account label> · Gemini` and `<account label> · Claude & GPT`, and the same
 `limits` shape as other rows (used = 1 - remaining_fraction). A bucket without a
 `reset_time` has `resetsAt: null`.
+
+## Implementation (T49): model catalogs and switching on running agents
+
+### Catalog
+
+`lib/providers.js models(providerId, { accountId, home })` returns
+`{ models: [{ id, label, efforts, default }], efforts, source: 'cli'|'api'|'fallback', error? }`,
+cached for 10 minutes (errors are not cached). Routes:
+`GET /api/providers/:id/models` and `GET /api/accounts/:id/models` (the account picks
+the catalog: OpenRouter accounts list OpenRouter's models, and Codex lists per
+`CODEX_HOME`). `?fresh=1` skips the cache.
+
+| Provider | Source | How |
+|---|---|---|
+| Claude | fallback | maintained list: aliases opus, sonnet, haiku, fable, and the full ids; efforts low to max. Claude Code has no list command. |
+| Codex | cli | `model/list` on a short-lived `codex app-server` (no quota); hidden models dropped; `isDefault`; each model's own efforts (for example `ultra`, `persistent`) |
+| Antigravity | cli | `agy models`: the `-low/-medium/-high/-xhigh` variants collapse into one model with those thinking levels |
+| OpenRouter | api | `GET /api/v1/models` (no key needed); efforts only for `anthropic/*` (Claude Code's effort) |
+
+Anything the Grok guard refuses is dropped from every list. If a CLI is missing or
+does not answer, the reply is an empty list with `source: 'fallback'` and an
+`error`. Nothing is made up.
+
+### Switching
+
+`POST /api/runs/:id/flags { model?, effort?, ultracode? }` works for every provider.
+The dashboard checks the model against the run's catalog (`checkModel`: unknown ids
+get a 400, "X does not offer the model ..."; Claude also accepts full `claude-*` ids,
+which Claude Code checks itself) and checks the effort against that model's efforts.
+The Grok guard runs in the dashboard and again in the host. The reply echoes what
+was applied:
+`{ model, effort, ultracode, saved, applied, appliesOn: 'now'|'next-turn'|'next-message' }`.
+A reply without `model` comes from a host older than v12.
+
+| Provider | How it applies |
+|---|---|
+| Claude | live, through the `set_model` and `apply_flag_settings` control requests; Claude Code's own "not found" error comes back as a 400 |
+| Codex | from the next turn: `turn/start` carries `model` and `effort` |
+| Antigravity | live, through `session/set_config_option` (model, thought_level); `gemini-4-carbon-medium` sets both |
+| any stopped agent | saved; used when the next message resumes it |
+
+Agent host v12; the runner refuses a model change on an older host.

@@ -245,7 +245,7 @@ test('host: secrets never reach host-runs.json, run files or replies; Grok refus
   let token = '';
   for (let i = 0; i < 50 && !token; i++) { await new Promise(r => setTimeout(r, 100)); try { token = fs.readFileSync(path.join(dir, 'host.token'), 'utf8').trim(); } catch {} }
   let health; for (let i = 0; i < 50; i++) { try { health = await hostCall(token, 'GET', '/health'); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
-  assert.strictEqual(health.json.version, 11);
+  assert.strictEqual(health.json.version, 12);
   // node.exe stands in for the Claude CLI: it exits at once on Claude's flags, which is fine here
   const opts = { bin: process.execPath, cwd: TMP, name: 'T', permissionMode: 'default', accountId: 'openrouter-x', provider: 'openrouter',
     env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', CLAUDE_CONFIG_DIR: path.join(TMP, 'claude-work') }, secretEnv: { ANTHROPIC_AUTH_TOKEN: SECRET },
@@ -288,6 +288,7 @@ test('host: a Codex agent through app-server — approvals, chat, interrupt, res
   fs.copyFileSync(path.join(__dirname, 'fixtures', 'fake-codex-app-server.js'), path.join(work, 'app-server'));
   const token = await startHost(t, dir);
   const log = () => { try { return fs.readFileSync(path.join(work, 'fake-codex.log'), 'utf8').trim().split('\n').map(l => JSON.parse(l)); } catch { return []; } };
+  const ins = m => log().filter(x => x.in && x.in.method === m).map(x => x.in.params);
   const opts = { bin: process.execPath, cwd: work, name: 'Cx', provider: 'codex', accountId: 'codex-1', permissionMode: 'default', prompt: 'run the tests',
     env: { CODEX_HOME: path.join(TMP, 'codex-work'), OPENAI_API_KEY: null }, systemPrompt: 'board prompt', mcp: { name: 'dandori', command: 'node', args: ['board-mcp.js'], env: { DEVBOARD_PROJECT: 'p1' } } };
 
@@ -342,6 +343,15 @@ test('host: a Codex agent through app-server — approvals, chat, interrupt, res
   await until(async () => ((await hostCall(token, 'GET', '/runs/' + resumed.json.id)).json.pending || []).length);
   await hostCall(token, 'POST', `/runs/${resumed.json.id}/respond`, { requestId: 'cx-srv-1', allow: false });
   await until(async () => log().some(x => x.in && x.in.id === 'srv-1' && x.in.result.decision === 'decline'));
+  // T49: switch model and effort; Codex applies them from the next turn, and the reply echoes them
+  await until(async () => !(await hostCall(token, 'GET', '/runs/' + resumed.json.id)).json.busy);
+  const fl = await hostCall(token, 'POST', `/runs/${resumed.json.id}/flags`, { model: 'gpt-next', effort: 'ultra' });
+  assert.strictEqual(fl.status, 200, fl.text);
+  assert.deepStrictEqual([fl.json.model, fl.json.effort, fl.json.appliesOn], ['gpt-next', 'ultra', 'next-turn']);
+  assert.strictEqual((await hostCall(token, 'POST', `/runs/${resumed.json.id}/flags`, { model: 'grok-4' })).status, 400);
+  await hostCall(token, 'POST', `/runs/${resumed.json.id}/send`, { text: 'next' });
+  await until(async () => ins('turn/start').length >= 4);
+  assert.deepStrictEqual([ins('turn/start').slice(-1)[0].model, ins('turn/start').slice(-1)[0].effort], ['gpt-next', 'ultra']);
   await hostCall(token, 'POST', `/runs/${resumed.json.id}/stop`);
   await until(async () => !(await hostCall(token, 'GET', '/runs/' + resumed.json.id)).json.alive);
 });
@@ -437,8 +447,34 @@ test('host: an Antigravity agent through agy acp — fixed permissions, refusals
   assert.strictEqual(ins('session/load')[0].sessionId, run.sessionId);
   const after = fs.readFileSync(path.join(dir, 'chats', run.sessionId + '.jsonl'), 'utf8').slice(before.length).trim().split('\n').map(l => JSON.parse(l));
   assert.deepStrictEqual(after.map(c => [c.kind, c.text]), [['user', 'continue'], ['assistant', 'Resumed fine.']], 'replayed history is not logged again');
+  // T49: model and thinking level change live through session/set_config_option
+  const fl = await hostCall(token, 'POST', `/runs/${resumed.json.id}/flags`, { model: 'gemini-4-carbon-medium' });
+  assert.strictEqual(fl.status, 200, fl.text);
+  assert.deepStrictEqual([fl.json.model, fl.json.applied.effort, fl.json.appliesOn], ['gemini-4-carbon', 'medium', 'now']);
+  assert.deepStrictEqual(ins('session/set_config_option').slice(-2).map(p => [p.configId, p.value]), [['model', 'gemini-4-carbon'], ['thought_level', 'medium']]);
+  const bad = await hostCall(token, 'POST', `/runs/${resumed.json.id}/flags`, { model: 'gemini-nope' });
+  assert.strictEqual(bad.status, 400); assert.match(bad.json.error, /does not offer the model "gemini-nope"/);
+  assert.strictEqual((await hostCall(token, 'POST', `/runs/${resumed.json.id}/flags`, { model: 'x-ai/grok-4' })).json.error, 'Dandori does not support Grok or xAI models.');
   await hostCall(token, 'POST', `/runs/${resumed.json.id}/stop`);
   await until(async () => !(await hostCall(token, 'GET', '/runs/' + resumed.json.id)).json.alive);
+});
+
+test('T49: model catalogs from each provider, Grok dropped; unknown models refused', async () => {
+  const t = providers._test;
+  const cx = t.shapeCodexModels({ data: [{ id: 'a', model: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'ultra' }] },
+    { id: 'h', model: 'gpt-hidden', displayName: 'Hidden', hidden: true, supportedReasoningEfforts: [] }, { id: 'g', model: 'grok-code', displayName: 'Grok', hidden: false, supportedReasoningEfforts: [] }] });
+  assert.deepStrictEqual(cx, [{ id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', efforts: ['low', 'ultra'], default: true }]);
+  const ag = t.shapeAgyModels('Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-low\tGemini Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n');
+  assert.deepStrictEqual(ag, [{ id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'high'], default: false }, { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', efforts: [], default: false },
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['medium'], default: false }]);
+  const or = t.shapeOpenRouterModels({ data: [{ id: 'anthropic/claude-opus-5.5', name: 'Anthropic: Claude Opus 5.5' }, { id: 'x-ai/grok-4', name: 'xAI: Grok 4' }, { id: 'openai/gpt-6', name: 'OpenAI: GPT-6' }] });
+  assert.deepStrictEqual(or.map(m => [m.id, m.efforts.length > 0]), [['anthropic/claude-opus-5.5', true], ['openai/gpt-6', false]]);
+  const cl = await providers.models('claude');
+  assert.strictEqual(cl.source, 'fallback'); assert.ok(cl.models.some(m => m.id === 'opus')); assert.deepStrictEqual(cl.efforts, ['low', 'medium', 'high', 'xhigh', 'max']);
+  for (const ok of ['opus', 'claude-opus-5-5', 'claude-opus-5-5[1m]']) assert.ok(await providers.checkModel('claude', ok));
+  await assert.rejects(providers.checkModel('claude', 'gpt-6'), /does not offer the model "gpt-6"/);
+  await assert.rejects(providers.checkModel('claude', 'grok-4'), /does not support Grok or xAI/);
+  await assert.rejects(providers.models('xai'), /does not support Grok or xAI/);
 });
 
 test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {} });
