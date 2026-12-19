@@ -410,3 +410,59 @@ hide Claude-only controls (ultracode) for Codex agents.
   `host-runs.json`. `GET /api/history` is unchanged.
 - `handoffBrief()` falls back to a brief built from the chat log: original request,
   recent instructions, plan, last message, edited files, and the path to the log.
+
+## Implementation (T48): Antigravity agents
+
+### Why `agy acp` instead of `agy -p` stream-json
+
+Print mode (`agy -p --input-format stream-json`) has no per-run way to add an MCP
+server: only the global `~/.gemini/config/mcp_config.json` (via `agy mcp add`) or a
+file inside the project (`.agents/mcp_config.json`). `agy acp` (Agent Client Protocol,
+JSON-RPC 2.0 over stdio, agy 1.6.1) takes `mcpServers` in `session/new` and
+`session/load`. It also has per-session model, mode and thinking level
+(`session/set_config_option`), a system-prompt append (`_meta.antigravity.systemPrompt.append`),
+resume (`session/load`), interrupt (`session/cancel`) and multi-turn
+(`session/prompt`). Nothing is written to the user's `~/.gemini` files. Checked
+against the real CLI: the MCP server started per session, the agent read the
+board prompt and called the board tool, and resume continued the same session.
+
+### Permissions (fixed at launch, the user's decision)
+
+agy asks the client before risky actions (`session/request_permission`). Dandori
+answers from a fixed rule set and never asks the user (`host/agy-driver.js decide()`):
+
+| Dandori | agy mode | Rule |
+|---|---|---|
+| default, acceptEdits, auto (high, the default) | auto | file edits, moves and deletes only inside the agent's folder and extra folders; commands and reads allowed |
+| plan, read-only flag | default | edits and commands refused; reads allowed; a read-only note in the instructions |
+| bypassPermissions | auto | `--dangerously-skip-permissions` |
+
+A refusal is a chat `divider` item: "Refused write_file: <path>: outside the agent's
+folders. Permissions are fixed at launch; restart the agent with other permissions
+to allow it." The same text goes in the run log as `tool-error`. Answering an
+approval on an Antigravity run returns an error, because there are no approvals to
+answer.
+
+### Run details
+
+- Host v11 dispatches `provider: 'antigravity'` to `host/agy-driver.js` (copied next
+  to the host). The runner refuses Antigravity launches on an older host. The CLI is
+  found by `findAgy()`: `AGY_BIN`, `PATH`, `%LOCALAPPDATA%\agy\bin\agy.exe`, `~/.local/bin/agy`.
+- Model: `gemini-4-neon-low` style ids are split into model `gemini-4-neon` and
+  thinking `low`. Otherwise effort maps to thinking level (`max` becomes `xhigh`). A
+  model agy does not offer is reported in the log and the default is kept. The Grok
+  guard checks every model value in the runner, the host and the driver.
+- Chat items go to `chats/<session>.jsonl` with `<session>.meta.json`
+  (`provider: 'antigravity'`), like Codex. History and handoff use them. Updates
+  replayed by `session/load` are not logged twice.
+- Sign-in: `GET /api/accounts/:id/status` runs `agy login --status`. The e-mail is
+  not returned.
+
+### Usage rows per group
+
+`agy usage --json` reports `command.data.groups[]`, each with `buckets[]`
+(`window` "5h" or "weekly", `remaining_fraction`, optional `reset_time`). There is
+one meter row per group: `accountId` `<id>:gemini` and `<id>:claude-and-gpt`, label
+`<account label> · Gemini` and `<account label> · Claude & GPT`, and the same
+`limits` shape as other rows (used = 1 - remaining_fraction). A bucket without a
+`reset_time` has `resetsAt: null`.
