@@ -65,5 +65,29 @@
   "name": "palette",
   "hash": "#/",
   "js": "setTimeout(()=>PALETTE.open(),600)"
+ },
+ {
+  "name": "projects",
+  "hash": "#/projects"
+ },
+ {
+  "name": "more",
+  "hash": "#/more"
+ },
+ {
+  "name": "projsheet",
+  "hash": "#/p/gis-game",
+  "js": "setTimeout(()=>document.querySelector('.head .moreb').click(),600)"
+ },
+ {
+  "name": "mchat",
+  "hash": "#/chat/7e20860d-f1a4-4fe9-957f-636fac5a29e7",
+  "wait": 4000
+ },
+ {
+  "name": "mchatset",
+  "hash": "#/chat/7e20860d-f1a4-4fe9-957f-636fac5a29e7",
+  "js": "setTimeout(()=>document.querySelector('[data-act=chatSettings]').click(),2500)",
+  "wait": 4000
  }
 ]

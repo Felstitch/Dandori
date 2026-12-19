@@ -38,8 +38,8 @@
   <button class="cmdk" id="cmdk" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></button>
   <a class="idebadge" id="idebadge" href="#/workspace" title="IDE mode is on: open the workspace" hidden>IDE</a>
 </header>
-<header id="mbar"><button id="menuBtn" aria-label="Menu" title="Menu"></button>
-  <a class="mtitle" href="#/" id="mtitle">dandori</a><b class="pill" id="mAttn"></b><a class="mbtn" href="#/assistant" aria-label="Assistant" id="mAssist"></a></header>
+<header id="mbar"><button id="mBack" type="button" aria-label="Back" title="Back" hidden></button>
+  <a class="mtitle" href="#/" id="mtitle">dandori</a><span class="mconn" id="mConn" hidden></span><a class="mbtn" href="#/assistant" aria-label="Assistant" title="Assistant" id="mAssist"></a><button class="mbtn" id="mLaunch" type="button" aria-label="New agent" title="New agent"></button></header>
 <div id="navback"></div>
 <aside id="nav">
   <div class="brand"><span id="brandMark"></span><a class="wm" href="#/">dandori</a><span class="ver" id="ver"></span>
@@ -66,9 +66,17 @@
   </div>
 </aside>
 <main id="view"></main>
+<nav id="tabbar" aria-label="Sections">
+  <a href="#/" data-tab="overview" data-ic="layout-dashboard"><span>Overview</span><b class="pill" id="tAttn"></b></a>
+  <a href="#/agents" data-tab="agents" data-ic="bot"><span>Agents</span><b class="pill" id="tAgents"></b></a>
+  <a href="#/projects" data-tab="projects" data-ic="kanban"><span>Projects</span></a>
+  <a href="#/history" data-tab="history" data-ic="history"><span>History</span></a>
+  <a href="#/more" data-tab="more" data-ic="ellipsis"><span>More</span><b class="pill warn" id="tMore"></b></a>
+</nav>
 <div id="modal" hidden></div>
 <div id="drawer" hidden></div>
 <div id="palette" hidden></div>
+<div id="sheet" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/icons.js"></script>
 <script src="/brand.js"></script>

@@ -76,6 +76,9 @@ const LEAD_MODELS = [['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet
 #modal .leadkb select { height: var(--control-h-sm); }
 @media (max-width: 900px) { .leadp .ctl, .leadp .intro { grid-template-columns: 1fr; } .leadp .ctl > div, .leadp .intro > div { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
   .leadp .trow { grid-template-columns: 6px minmax(0, 1fr) auto auto; } .leadp .trow .det, .leadp .trow .ago { display: none; } }
+/* narrow panel (phone, or a slim column): the header's action drops below the text at full width */
+.leadp { container-type: inline-size; }
+@container (max-width: 520px) { .leadp .lh { flex-wrap: wrap; } .leadp .lh .lbl { flex: 1 1 calc(100% - 48px); } .leadp .lh > .btn { flex: 1 1 100%; } }
 `;
   document.head.appendChild(s);
 })();

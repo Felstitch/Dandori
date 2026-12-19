@@ -56,7 +56,47 @@ function parseRoute() {
   if (h[0] === 'workspace') return { view: 'workspace', id: h[1] || null };
   return { view: h[0] || 'overview' };
 }
-window.addEventListener('hashchange', () => { document.body.classList.remove('navopen'); $('#view').scrollTop = 0; S.route = parseRoute(); if (!isChatView()) closeChat(); render(true); });
+// ---------------- app shell: one scroller, a navigation stack and remembered scroll positions ----------------
+// Below 840px the phone shell (top bar + bottom tabs) is used and the document scrolls; above it #view scrolls.
+const MQ_MOBILE = matchMedia('(max-width: 839.98px)');
+const isMobile = () => MQ_MOBILE.matches;
+const scroller = () => isMobile() ? document.scrollingElement : $('#view');
+const getScroll = () => scroller().scrollTop;
+const setScroll = y => { const el = scroller(); el.scrollTop = y; if (isMobile()) window.scrollTo(0, y); };
+// which bottom tab a route belongs to
+const TAB_OF = { overview: 'overview', agents: 'agents', chat: 'agents', run: 'agents', projects: 'projects', project: 'projects', workspace: 'projects', pipeline: 'projects', history: 'history', more: 'more', settings: 'more', setup: 'more', assistant: 'more' };
+const TAB_ROOT = { overview: '#/', agents: '#/agents', projects: '#/projects', history: '#/history', more: '#/more' };
+const tabOf = r => TAB_OF[r.view] || 'more';
+const curHash = () => location.hash || '#/';
+S.nav = { stack: [curHash()], scroll: {}, tabs: {}, restore: null };
+window.addEventListener('hashchange', e => {
+  document.body.classList.remove('navopen');
+  const from = e.oldURL ? (e.oldURL.split('#')[1] ? '#' + e.oldURL.split('#')[1] : '#/') : null; const to = curHash();
+  if (from) { S.nav.scroll[from] = getScroll(); const ft = TAB_OF[S.route.view] || 'more'; S.nav.tabs[ft] = { hash: from, y: S.nav.scroll[from] }; }
+  // going back to the previous entry restores where the user was; a new page starts at the top
+  const st = S.nav.stack; let y = 0;
+  if (st.length > 1 && st[st.length - 2] === to) { st.pop(); y = S.nav.scroll[to] || 0; } else { st.push(to); if (st.length > 60) st.shift(); }
+  if (S.nav.restore != null) { y = S.nav.restore; S.nav.restore = null; }
+  S.route = parseRoute(); if (!isChatView()) closeChat(); render(true);
+  setScroll(y); requestAnimationFrame(() => setScroll(y));
+});
+// Bottom tabs: switching returns to where that tab was left; tapping the current tab goes to its top level.
+function tabGo(tab) {
+  const cur = tabOf(S.route);
+  if (tab === cur) { if (curHash() === TAB_ROOT[tab]) { scroller().scrollTo({ top: 0, behavior: 'smooth' }); return; } location.hash = TAB_ROOT[tab]; return; }
+  S.nav.tabs[cur] = { hash: curHash(), y: getScroll() };
+  const saved = S.nav.tabs[tab];
+  const target = saved ? saved.hash : TAB_ROOT[tab];
+  if (target === curHash()) return;
+  S.nav.restore = saved ? saved.y : 0; location.hash = target;
+}
+// Back in the top bar: the previous page if there is one, otherwise the section's top level.
+function goBack() {
+  if (S.nav.stack.length > 1) history.back();
+  else location.hash = S.route.view === 'project' && S.route.tab !== 'overview' ? '#/p/' + S.route.id : TAB_ROOT[tabOf(S.route)];
+}
+// Folding or unfolding a phone crosses the 840px line: keep the page and the scroll position, just re-render.
+MQ_MOBILE.addEventListener('change', () => { const y = (isMobile() ? $('#view') : document.scrollingElement).scrollTop; render(true); requestAnimationFrame(() => setScroll(y)); });
 // The Assistant's conversation lives on the Assistant page; the chat engine serves both.
 const asTarget = () => S.route.view !== 'assistant' || S.route.sid === 'new' ? null : (S.route.sid || (S.state && S.state.assistantCurrent) || null);
 const isChatView = () => S.route.view === 'chat' || !!asTarget();
@@ -67,10 +107,15 @@ async function poll() {
   try {
     S.state = await api('GET', '/api/state');
     $('#live').classList.remove('down'); $('#live span').textContent = 'Service operational'; $('#live').title = 'Connected to the Dandori server';
+    S.lostAt = null; $('#mConn').hidden = true; document.body.classList.remove('offline');
     if (S.route.view === 'project') await loadProject(S.route.id);
     if (S.route.view === 'pipeline' && pipePid()) await loadProject(pipePid());
     render();
-  } catch (e) { $('#live').classList.add('down'); $('#live span').textContent = 'Disconnected'; $('#live').title = 'Cannot reach the Dandori server. Retrying every few seconds.'; }
+  } catch (e) {
+    // the phone shows that this device lost the server, which is not the same as agents stopping
+    if (!S.lostAt) S.lostAt = Date.now(); document.body.classList.add('offline');
+    const m = $('#mConn'); m.hidden = false; m.innerHTML = ic('wifi-off', 14) + '<span>Offline</span>'; m.title = `Can't reach the Dandori server since ${new Date(S.lostAt).toLocaleTimeString()}. Agents keep running; showing what was last loaded. Retrying.`;
+    $('#live').classList.add('down'); $('#live span').textContent = 'Disconnected'; $('#live').title = 'Cannot reach the Dandori server. Retrying every few seconds.'; }
 }
 async function loadProject(id, force) {
   try { const prev = S.proj[id]; const next = await api('GET', `/api/projects/${id}${force ? '?git=force' : ''}`); S.proj[id] = next; trackBoardChanges(id, prev, next); } catch (e) { S.proj[id] = { error: e.message }; }
@@ -89,7 +134,7 @@ function render(force) {
   const v = S.route.view;
   if (v === 'workspace') return renderWorkspace();
   if (wsMounted) unmountWorkspace();
-  const html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : viewOverview();
+  const html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : v === 'projects' ? viewProjects() : v === 'more' ? viewMore() : viewOverview();
   if (html !== lastHtml || force) { const vw = $('#view'); const y = vw.scrollTop; vw.innerHTML = html; lastHtml = html; if (!force) vw.scrollTop = y; afterRender(); }
 }
 // IDE mode: the workspace owns #view while its route is active (public/workspace.js).
@@ -133,7 +178,7 @@ const navClosed = () => JSON.parse(localStorage.db_navsec || '{}');
 function initShell() {
   for (const a of $$('#mainNav a[data-ic]')) a.insertAdjacentHTML('afterbegin', ic(a.dataset.ic, 16));
   $('#brandMark').innerHTML = BRAND.mark(18); $('#addProj').innerHTML = ic('plus', 14); $('#gear').innerHTML = ic('settings', 16);
-  $('#launchBtn').insertAdjacentHTML('afterbegin', ic('plus', 15)); $('#launchBtn').title = 'New agent (Ctrl+Alt+N)'; $('#menuBtn').innerHTML = ic('list', 22); $('#mAssist').innerHTML = ic('message-square-text', 20);
+  $('#launchBtn').insertAdjacentHTML('afterbegin', ic('plus', 15)); $('#launchBtn').title = 'New agent (Ctrl+Alt+N)'; $('#mAssist').innerHTML = ic('message-square-text', 20);
   $('#mtitle').innerHTML = BRAND.mark(16) + '<span>dandori</span>';
   const setCollapseIcon = () => { const c = document.documentElement.classList.contains('nav-collapsed'); $('#collapseBtn').innerHTML = ic(c ? 'panel-left-open' : 'panel-left-close', 16); $('#collapseBtn').title = c ? 'Expand sidebar' : 'Collapse sidebar'; };
   setCollapseIcon(); window.refreshCollapseIcon = setCollapseIcon;
@@ -145,6 +190,32 @@ function initShell() {
     sec.addEventListener('click', e => { if (e.target.closest('button')) return; const n = navClosed(); n[sec.dataset.sec] = !n[sec.dataset.sec]; localStorage.db_navsec = JSON.stringify(n); apply(); });
   }
   $('#cmdk').addEventListener('click', () => window.PALETTE && PALETTE.open());
+  for (const a of $$('#tabbar a[data-ic]')) { a.insertAdjacentHTML('afterbegin', ic(a.dataset.ic, 20)); a.addEventListener('click', e => { e.preventDefault(); tabGo(a.dataset.tab); }); }
+  $('#mBack').innerHTML = ic('arrow-left', 22); $('#mBack').addEventListener('click', goBack);
+  $('#mLaunch').innerHTML = ic('plus', 22); $('#mLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
+}
+// The phone shell: top bar title and back button, tab selection and badges, and an offline marker.
+const TOP_LEVEL = new Set(['overview', 'agents', 'projects', 'history', 'more']);
+function renderMobileShell() {
+  const st = S.state, r = S.route, tab = tabOf(r);
+  for (const a of $$('#tabbar a')) { const on = a.dataset.tab === tab; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  const top = TOP_LEVEL.has(r.view);
+  $('#mBack').hidden = top;
+  let title = CRUMB[r.view] || r.view;
+  if (r.view === 'project') title = projById(r.id)?.name || 'Project';
+  else if (r.view === 'chat') { const a = st.agents.find(x => x.sessionId === r.sid); title = a ? a.name : (st.labels || {})[r.sid] || 'Conversation'; }
+  else if (r.view === 'workspace') title = (r.id && projById(r.id)?.name) || 'Workspace';
+  const th = top ? BRAND.mark(16) + '<span>dandori</span>' : `<span>${esc(title)}</span>`;
+  if ($('#mtitle').innerHTML !== th) $('#mtitle').innerHTML = th;
+  $('#mtitle').setAttribute('href', TAB_ROOT[tab]);
+  const high = st.attention.filter(a => a.level === 'high').length;
+  const waiting = st.agents.filter(a => a.state === 'waiting' || (a.permRequests || []).length).length;
+  const su = st.setup; const setupBad = !su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin;
+  $('#tAttn').textContent = high || ''; $('#tAttn').title = high ? `${high} need attention` : '';
+  $('#tAgents').textContent = waiting || ''; $('#tAgents').title = waiting ? `${waiting} awaiting you` : '';
+  $('#tMore').textContent = setupBad ? '!' : ''; $('#tMore').title = setupBad ? 'Setup needs attention' : '';
+  // full-screen tasks (a conversation, the IDE) hide the tabs to give the screen to the work
+  document.body.classList.toggle('immersive', r.view === 'chat' || r.view === 'run' || r.view === 'workspace' || (r.view === 'assistant' && !!asTarget()));
 }
 // ---------- update banner: shown only when a newer release exists; never forced ----------
 function renderUpdateBar() {
@@ -162,7 +233,7 @@ function renderUpdateBar() {
   if (el.innerHTML !== html) el.innerHTML = html;
   el.hidden = !html;
 }
-const CRUMB = { overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Setup', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
+const CRUMB = { projects: 'Projects', more: 'More', overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Setup', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
 function renderCrumbs() {
   const r = S.route; const parts = ['dandori'];
   if (r.view === 'project') { const p = projById(r.id); parts.push(p ? p.name : r.id, (TABS.find(t => t[0] === r.tab) || [0, 'Overview'])[1]); }
@@ -178,9 +249,9 @@ function renderNav() {
   $('#gear').classList.toggle('on', S.route.view === 'settings');
   const ide = !!st.app?.ideMode; $('#navWorkspace').hidden = !ide; $('#idebadge').hidden = !ide;
   if (st.version) $('#ver').textContent = 'v' + st.version.replace(/\.0$/, '');
-  renderUsageNav(); renderCrumbs(); renderUpdateBar();
+  renderUsageNav(); renderCrumbs(); renderUpdateBar(); renderMobileShell();
   const high = st.attention.filter(a => a.level === 'high').length;
-  $('#navAttn').textContent = high || ''; $('#mAttn').textContent = high || '';
+  $('#navAttn').textContent = high || '';
   const busy = st.agents.filter(a => a.state === 'working').length; const waiting = st.agents.filter(a => a.state === 'waiting').length;
   $('#navBusy').textContent = busy || ''; $('#navBusy').title = `${busy} working, ${waiting} awaiting input`;
   const su = st.setup; $('#navSetup').textContent = (!su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin) ? '!' : '';
@@ -277,6 +348,35 @@ function projectCard(p) {
       <span class="${m.openBugs ? 'alert' : ''}"><b>${m.openBugs}</b> bugs</span><span><b>${m.openDebt}</b> debt</span>
       ${p.git?.conflicts ? `<span class="alert"><b>${p.git.conflicts}</b> conflicts</span>` : ''}${p.git?.error ? `<span class="faint" title="${esc(p.git.error)}">git unavailable</span>` : ''}</div>
     ${ag.length ? `<div class="avatars">${ag.map(a => `<span class="av" title="${esc(a.name)}: ${stateOf(a)[0]}"><i style="background:${stateOf(a)[1]}"></i><span>${esc(a.name)}</span>${agentRank(a) === 0 ? `<span class="flag">${(a.permRequests || []).length ? 'approve' : 'input'}</span>` : ''}</span>`).join('')}</div>` : ''}
+  </div>`;
+}
+
+// ================= PROJECTS (phone tab; also reachable on desktop) =================
+function viewProjects() {
+  const ps = S.state.projects;
+  return `<div class="head"><div><h1>Projects</h1><div class="sub">${ps.length} project${ps.length === 1 ? '' : 's'}</div></div><div class="grow"></div>
+    <button class="btn" data-act="addProject">${ic('plus', 14)}Project</button></div>
+  ${ps.length ? `<div class="plist">${ps.map(projectCard).join('')}</div>` : `<div class="empty"><b>No projects yet</b>Add one with Project. A project is a repo (plus any other folders) that agents work in.</div>`}
+  ${S.state.app?.ideMode && ps.length ? `<h2>Workspace</h2><div class="mlist">${ps.filter(p => p.root).map(p => `<a class="mrow" href="#/workspace/${p.id}" style="--c:${p.color}"><i class="sq"></i><span class="t">${esc(p.name)}</span><span class="d">Open in the IDE</span>${ic('chevron-right', 16)}</a>`).join('')}</div>` : ''}`;
+}
+
+// ================= MORE (phone tab: everything outside the four main sections) =================
+function viewMore() {
+  const st = S.state, su = st.setup, u = st.usage;
+  const setupBad = !su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin;
+  const row = (href, icon, t, d, extra = '') => `<a class="mrow" href="${href}">${ic(icon, 18)}<span class="t">${t}</span><span class="d">${d}</span>${extra}${ic('chevron-right', 16)}</a>`;
+  const ls = mainLimits(u);
+  return `<div class="head"><div><h1>More</h1><div class="sub">Dandori ${st.version ? 'v' + esc(st.version) : ''} · ${S.lostAt ? 'offline' : 'connected'}${st.client?.device ? ' · ' + esc(st.client.device) : ''}</div></div></div>
+  <div class="mlist">
+    ${row('#/assistant', 'message-square-text', 'Assistant', 'Ask about your projects and agents')}
+    ${row('#/pipeline', 'workflow', 'Pipeline', 'Tasks across stages')}
+    ${st.app?.ideMode ? row('#/workspace', 'code', 'Workspace', 'IDE mode') : ''}
+  </div>
+  ${st.app?.usage.show && u ? `<h2>Plan usage</h2><div class="panel col">${ls.length ? ls.map(gauge).join('') : `<div class="muted small">Usage unavailable: ${esc(u.error || 'no data')}</div>`}${u.stale ? '<div class="muted small">Last refresh failed; showing earlier figures</div>' : ''}</div>` : ''}
+  <h2>App</h2>
+  <div class="mlist">
+    ${row('#/settings', 'settings', 'Settings', 'Appearance, notifications, phone access, usage')}
+    ${row('#/setup', 'plug', 'Setup', setupBad ? 'Needs attention' : 'Claude Code, hook and board tools', setupBad ? '<b class="pill warn">!</b>' : '')}
   </div>`;
 }
 
@@ -397,8 +497,8 @@ function viewProject() {
   const counts = { directives: b.directives.length, systems: b.systems.length, tasks: b.tasks.length, issues: m.openBugs + m.openDebt, git: d.git?.conflicts?.length || '', commits: '', activity: '' };
   const body = { pipeline: pipelineBody, overview: pOverview, directives: pDirectives, systems: pSystems, tasks: pTasks, issues: pIssues, git: pGit, commits: pCommits, activity: pActivity, settings: pSettings }[tab] || pOverview;
   return `<div class="head"><div class="row">${ring(m.completion, meta.color, 46)}<div><h1>${esc(meta.name)}</h1><div class="sub">${esc(meta.root || 'no folder')}${d.git && !d.git.error ? ` · base <b>${esc(d.git.base)}</b>` : ''}</div></div></div><div class="grow"></div>
-    ${S.state.app?.ideMode && meta.root ? `<a class="btn" href="#/workspace/${id}" title="Open this project in the workspace">${ic('code', 14)}Workspace</a>` : ''}<button class="btn" data-act="newItem" data-kind="task">${ic('plus', 14)}Task</button><button class="btn" data-act="newItem" data-kind="issue">${ic('bug', 14)}Bug / debt</button>
-    <button class="btn pri" data-act="launch" data-project="${id}">${ic('plus', 14)}Agent</button></div>
+    ${S.state.app?.ideMode && meta.root ? `<a class="btn sec" href="#/workspace/${id}" title="Open this project in the workspace">${ic('code', 14)}Workspace</a>` : ''}<button class="btn sec" data-act="newItem" data-kind="task">${ic('plus', 14)}Task</button><button class="btn sec" data-act="newItem" data-kind="issue">${ic('bug', 14)}Bug / debt</button>
+    <button class="btn pri" data-act="launch" data-project="${id}">${ic('plus', 14)}Agent</button>${moreBtn('Project actions')}</div>
   <div class="tabs">${TABS.map(([k, l]) => `<a href="#/p/${id}/${k}" class="${tab === k ? 'on' : ''}">${l}${counts[k] ? `<b>${counts[k]}</b>` : ''}</a>`).join('')}</div>
   ${body(d, meta)}`;
 }
@@ -866,10 +966,10 @@ function drawChatChrome() {
   const row = isAs ? `<div class="crow"><span class="aicon">${ic('message-square-text', 15)}</span><div class="ct"><b>Assistant</b><span>${meta}</span></div><span class="state" style="--c:${col}">${lbl}</span>
       <select id="ashist" title="Earlier conversations"><option value="">History…</option>${(asList || []).map(c => `<option value="${c.sessionId}" ${c.sessionId === C.sid ? 'disabled' : ''}>${esc(c.title)} · ${ago(c.lastActivity)}</option>`).join('')}</select>
       <button type="button" class="btn sm pri" data-act="asNew">${ic('plus', 13)}New chat</button></div>`
-    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>
+    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>
       ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
-      ${a && a.health.suggestFresh ? `<button class="btn sm" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
-      ${a ? `<button class="iconbtn danger" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}</div>`;
+      ${a && a.health.suggestFresh ? `<button class="btn sm sec" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
+      ${a ? `<button class="iconbtn danger sec" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger sec" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}${moreBtn('Agent actions')}</div>`;
   const PERM = { acceptEdits: 'Edit files', auto: 'Auto', plan: 'Plan only', bypassPermissions: 'Bypass all checks' };
   const strip = managed ? `<div class="strip">
       ${!isAs ? `<span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
@@ -879,8 +979,12 @@ function drawChatChrome() {
       <label class="chk" title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>Ultracode</label>
       ${!isAs ? `<span class="sep"></span>${prodControl(C.sid, managed)}<button class="btn sm ghost" data-act="addFolder" title="${esc((run.addDirs || []).length ? 'Extra folders: ' + run.addDirs.join(', ') : 'Give this agent access to another folder')}">${ic('folder-plus', 13)}Folder${(run.addDirs || []).length ? ` (${run.addDirs.length})` : ''}</button>` : ''}
     </div>` : (!isAs && a ? `<div class="strip"><span class="sl">Claude app session</span><span class="faint small">Settings are controlled in the Claude app.</span><span class="sep"></span>${prodControl(C.sid, false)}</div>` : '');
-  const head = row + strip;
+  // phones: a one-line summary of the settings opens them in a sheet (the strip is for wide screens)
+  const sumBits = managed ? [!isAs ? PERM[run.permissionMode] || run.permissionMode : '', run.effort ? (EFFORT_LABEL[run.effort] || run.effort) + ' effort' : 'Default effort', run.readOnly && !isAs ? 'Read-only' : '', run.ultracode ? 'Ultracode' : ''].filter(Boolean) : ['Settings in the Claude app'];
+  const csum = (managed || (!isAs && a)) ? `<div class="csum"><span>${esc(sumBits.join(' · '))}</span><button type="button" class="btn sm" data-act="chatSettings">${ic('sliders-horizontal', 14)}Configure</button></div>` : '';
+  const head = row + strip + csum;
   if (!$('#chead').contains(document.activeElement) && $('#chead').innerHTML !== head) $('#chead').innerHTML = head;
+  refreshChatSettings();
   if (isAs) { const ta = $('.cin textarea'); if (ta && !ta.dataset.as) { ta.dataset.as = 1; ta.placeholder = 'Ask anything…'; } }
 
   // status line
@@ -917,10 +1021,44 @@ function drawChatChrome() {
   if (cp && !typing && cp.dataset.key !== permKey) { cp.innerHTML = permHtml; cp.dataset.key = permKey; }
   maybeSuggest(state, perms.length > 0);
   // buttons + note
-  const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button class="btn sm pri">${ic('send', 13)}Send</button>`;
+  const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button class="btn sm pri">${ic('send', 13)}Send</button>`;
   if ($('#cbtns').innerHTML !== btns) $('#cbtns').innerHTML = btns;
   $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Setup so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
 }
+
+// The agent's settings as a vertical form (phones open it in a sheet). Same control ids as the wide strip;
+// the change handlers look them up inside whichever container the control is in.
+function chatSettingsForm() {
+  const d = C.data; if (!d) return '';
+  const a = d.agent, run = d.run, managed = !!run, isAs = S.route.view === 'assistant';
+  const PERM = { acceptEdits: 'Edit files: asks before commands', auto: 'Auto: approves safe actions', plan: 'Plan only: no changes', bypassPermissions: 'Bypass all checks' };
+  const f = (label, control, help = '') => `<div class="ff"><span class="fl">${label}</span>${control}${help ? `<span class="fh">${help}</span>` : ''}</div>`;
+  const tg = (label, control, help) => `<label class="ft">${control}<span><b>${label}</b>${help ? `<span class="fh">${help}</span>` : ''}</span></label>`;
+  const cwd = a?.cwd || run?.cwd || '';
+  if (!managed) return `<div class="csform">
+    <div class="note">This is a Claude app session: model, permissions and effort are set in the Claude app.</div>
+    ${f('Working directory', `<span class="fv mono">${esc(cwd || '—')}</span>`)}
+    ${!isAs && a ? f('Automatic prompting', prodControl(C.sid, false), 'Only agents launched from Dandori can be woken.') : ''}</div>`;
+  return `<div class="csform">
+    ${f('Model', `<span class="fv">${esc(a?.model ? modelName(a.model) : run.model ? modelName(run.model) : 'Default')}</span>`, 'Set when the agent starts.')}
+    ${!isAs ? f('Permissions', `<select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>`,
+      (run.permissionMode === 'bypassPermissions' ? `<span class="riskflag">${ic('shield-alert', 12)}No permission checks: every action runs without asking.</span> ` : '') + 'Controls which actions need your approval. Changing it restarts the agent after you confirm; the conversation is kept.') : ''}
+    ${f('Effort', `<select id="ceffort">${effortOpts(run.effort)}</select>`, 'Reasoning effort. Applies right away, without a restart.')}
+    <div class="fgroup">
+    ${!isAs ? tg('Read-only', `<input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}>`, 'Can read and use board tools; file-editing tools are off. Changing it restarts the agent after you confirm.') : ''}
+    ${tg('Ultracode', `<input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>`, esc(run.applied && !run.applied.ultracodeAvailable ? 'Not available on this model.' : ULTRA_HINT))}
+    </div>
+    ${!isAs ? f('Automatic prompting', prodControl(C.sid, true), 'When the agent has been idle this many minutes, nudge it to check the board for work.') : ''}
+    ${f('Working directory', `<span class="fv mono">${esc(cwd || '—')}</span>${(run.addDirs || []).length ? `<span class="fv mono">${run.addDirs.map(esc).join('<br>')}</span>` : ''}`)}
+    ${!isAs ? `<button type="button" class="btn" data-act="addFolder">${ic('folder-plus', 14)}Add a folder</button>` : ''}
+  </div>`;
+}
+function refreshChatSettings(force) {
+  const sh = $('#sheet'); if (sh.hidden || sh.dataset.kind !== 'chatset') return;
+  if (!force && sh.contains(document.activeElement) && /SELECT|INPUT/.test(document.activeElement.tagName)) return;
+  const box = sh.querySelector('.sitems'); const html = chatSettingsForm(); if (box && box.innerHTML !== html) box.innerHTML = html;
+}
+function chatSettingsOpen() { openSheet('Agent settings', chatSettingsForm()); $('#sheet').dataset.kind = 'chatset'; }
 
 async function chatSend(text, images = []) {
   const d = C.data; const managed = !!d?.run;
@@ -1096,7 +1234,7 @@ function viewAssistant() {
     <div class="ahead"><div class="aicon">${ic('message-square-text', 16)}</div><h1>Assistant</h1><div class="sub">A regular Claude chat that can see all of Dandori: every project, agent, task, bug and your usage. Ask about your work or anything else.</div></div>
     <form class="acompose" data-form="assistant">
       <textarea id="asText" name="text" rows="3" placeholder="Ask anything… e.g. “What are my agents doing right now?” or “Which project is closest to done?”">${esc(draft)}</textarea>
-      <div class="arow"><select name="model" title="Model"><option value="">Default model</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select><select name="effort" title="Reasoning effort">${effortOpts(agentDefaults().effort)}</select><label class="chk small" title="${esc(ULTRA_HINT)}"><input type="checkbox" name="ultracode" ${agentDefaults().ultracode ? 'checked' : ''}> Ultracode</label><span class="faint small">Enter to send · Shift+Enter for a new line</span><button class="btn pri">Ask</button></div>
+      <div class="arow"><select name="model" title="Model"><option value="">Default model</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select><select name="effort" title="Reasoning effort">${effortOpts(agentDefaults().effort)}</select><label class="chk small" title="${esc(ULTRA_HINT)}"><input type="checkbox" name="ultracode" ${agentDefaults().ultracode ? 'checked' : ''}> Ultracode</label><span class="faint small kbdhint">Enter to send · Shift+Enter for a new line</span><button class="btn pri">Ask</button></div>
     </form>
     <div class="achips">${['Summarize what all my agents are doing', 'What needs my attention today?', 'Which project is closest to done, and what\'s left?', 'How much Claude usage do I have left this week?'].map(q => `<button type="button" class="chip" data-act="asAsk" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
     ${conv.length ? `<h2>Earlier conversations</h2><div class="alist">${conv.map(c => `<div class="aconv" data-href="#/assistant/${c.sessionId}"><i style="background:${st[c.state] || 'var(--faint)'}"></i><span class="t">${esc(c.title)}</span><span class="faint small">${c.state === 'stopped' ? '' : c.state + ' · '}${ago(c.lastActivity)}</span><button type="button" class="btn sm ghost" data-act="asForget" data-sid="${c.sessionId}" title="Remove from this list (the conversation stays in History)" aria-label="Remove from this list">${ic('x', 13)}</button></div>`).join('')}</div>` : ''}
@@ -1380,7 +1518,7 @@ async function openDrawer(id) {
   drawerRun = id; $('#drawer').hidden = false;
   $('#drawer').innerHTML = `<div class="dh"><span class="t">Agent</span><select id="dperm" title="Permissions — changing them restarts the agent; the conversation is kept"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">Bypass all checks (risky)</option></select>
     <label class="chk small" title="Can't change files"><input type="checkbox" id="dro"> read-only</label><button class="btn sm" data-act="interrupt">Interrupt</button><button class="btn sm danger" data-act="stopRun">Stop</button><button class="btn sm ghost" data-act="closeDrawer" title="Close" aria-label="Close">${ic('x', 14)}</button></div>
-    <div class="log" id="dlog"></div><form class="send" data-form="runMsg"><textarea name="text" placeholder="Reply… (Ctrl+Enter to send)"></textarea><button class="btn pri">Send</button></form>`;
+    <div class="log" id="dlog"></div><form class="send" data-form="runMsg"><textarea name="text" placeholder="Reply…"></textarea><button class="btn pri">Send</button></form>`;
   clearInterval(drawerTimer); await refreshDrawer(); drawerTimer = setInterval(refreshDrawer, 1500);
 }
 async function refreshDrawer() {
@@ -1397,7 +1535,49 @@ async function refreshDrawer() {
 function closeDrawer() { drawerRun = null; clearInterval(drawerTimer); $('#drawer').hidden = true; }
 
 // ---------------- actions ----------------
+// ---------- bottom sheet: contextual actions on phones (a small menu on desktop) ----------
+// openSheet(title, html): html holds ordinary links and [data-act] buttons, so the usual handlers run them.
+// The sheet adds a history entry, so the phone's back gesture closes it instead of leaving the page.
+function openSheet(title, html) {
+  const el = $('#sheet');
+  el.innerHTML = `<div class="sbk" data-sheet-close></div><div class="sbox" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="sgrab"></div>
+    <div class="shead"><b>${esc(title)}</b><button type="button" class="iconbtn" data-sheet-close title="Close" aria-label="Close">${ic('x', 18)}</button></div>
+    <div class="sitems">${html}</div></div>`;
+  el.hidden = false; el.dataset.kind = ''; document.body.classList.add('sheetopen');
+  if (!history.state || !history.state.sheet) history.pushState({ sheet: 1 }, '');
+  requestAnimationFrame(() => { el.classList.add('on'); const f = el.querySelector('.sitems a, .sitems button, .sitems input, .sitems select'); if (f) f.focus({ preventScroll: true }); });
+}
+function closeSheet(fromPop, then) {
+  const el = $('#sheet'); if (el.hidden) { if (then) then(); return; }
+  el.classList.remove('on'); el.hidden = true; document.body.classList.remove('sheetopen');
+  // leave the sheet's history entry first, then act, so a navigation lands on top of the page, not the sheet
+  if (!fromPop && history.state && history.state.sheet) { S.afterSheet = then || null; history.back(); }
+  else if (then) then();
+}
+window.addEventListener('popstate', () => { const f = S.afterSheet; S.afterSheet = null; if (!$('#sheet').hidden) closeSheet(true); if (f) setTimeout(f, 0); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+// an action inside the sheet closes it, then runs: links navigate, [data-act] buttons run their handler
+$('#sheet').addEventListener('click', e => {
+  if (e.target.closest('[data-sheet-close]')) { closeSheet(); return; }
+  const it = e.target.closest('a[href], [data-act], [data-href]'); if (!it || it.hasAttribute('data-keep')) return;
+  e.preventDefault(); e.stopPropagation();
+  const href = it.getAttribute('href') || it.dataset.href;
+  closeSheet(false, () => {
+    if (it.dataset.act && ACT[it.dataset.act]) ACT[it.dataset.act](it, e);
+    else if (href && href.startsWith('#')) location.hash = href;
+    else if (href) window.open(href, it.target || '_self', 'noopener');
+  });
+});
+// "More actions" in a page header: the header's secondary actions, in a sheet
+function headMore(el) {
+  const head = el.closest('.head, .chead, [data-more-scope]'); if (!head) return;
+  const items = [...head.querySelectorAll('.sec')].map(x => { const c = x.cloneNode(true); c.classList.remove('sec', 'sm', 'ghost', 'iconbtn'); c.classList.add('srow'); if (c.title && !c.textContent.trim()) c.insertAdjacentText('beforeend', c.title); return c.outerHTML; }).join('');
+  openSheet(el.dataset.title || 'Actions', items);
+}
+const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
+
 const ACT = {
+  headMore, chatSettings: chatSettingsOpen,
   async addProject(el) { projectModal(el.dataset.root); },
   closeModal, closeDrawer,
   launch(el) { launchModal({ projectId: el.dataset.project, worktree: el.dataset.worktree }).catch(fail); },
@@ -1568,9 +1748,10 @@ document.addEventListener('change', e => {
   }
   if (el.id === 'cperm' || el.id === 'cro') {
     const run = C.data?.run; if (!run) return;
-    const body = { permissionMode: $('#cperm').value, readOnly: $('#cro').checked };
+    const box = el.closest('.strip, .csform') || document;
+    const body = { permissionMode: box.querySelector('#cperm').value, readOnly: box.querySelector('#cro').checked };
     confirmBox('Change permissions?', `This restarts the agent with <b>${esc(body.permissionMode)}${body.readOnly ? ', read-only' : ''}</b>. Its conversation is kept; anything it is doing right now stops.`, 'Restart with these').then(ok => {
-      if (!ok) return drawChatChrome();
+      if (!ok) { drawChatChrome(); refreshChatSettings(true); return; }
       api('POST', `/api/runs/${run.id}/reconfigure`, body).then(() => { toast('Permissions changed — send a message to continue'); chatFetch(false); }).catch(fail);
     });
   }
@@ -1716,8 +1897,7 @@ setInterval(() => { if (S.state) render(); }, 1000);
 document.addEventListener('input', e => { if (S.openItem && e.target.closest('#modal form[data-form=item]')) S.openItem.dirty = true; });
 document.addEventListener('change', e => { if (S.openItem && e.target.closest('#modal form[data-form=item]')) S.openItem.dirty = true; });
 
-// phone layout: the sidebar slides in from the menu button
-document.getElementById('menuBtn').addEventListener('click', () => document.body.classList.toggle('navopen'));
+// (the phone shell uses bottom tabs; the sidebar drawer only closes now)
 document.getElementById('navback').addEventListener('click', () => document.body.classList.remove('navopen'));
 document.getElementById('nav').addEventListener('click', e => { if (e.target.closest('a[href], #launchBtn')) document.body.classList.remove('navopen'); });
 
