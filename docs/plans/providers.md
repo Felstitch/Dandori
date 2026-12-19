@@ -410,3 +410,11 @@ hide Claude-only controls (ultracode) for Codex agents.
   `host-runs.json`. `GET /api/history` is unchanged.
 - `handoffBrief()` falls back to a brief built from the chat log: original request,
   recent instructions, plan, last message, edited files, and the path to the log.
+
+## Implementation (T50): leads across providers
+
+- Lead record: `accounts` is `null` (any available account) or the account ids the user chose; `defaultAccount` is `''` or one of them. Set in the Appoint dialog or with the lead panel's Accounts row (`PATCH /api/projects/:id/lead { accounts: 'any' | [ids], defaultAccount }`). The choice is strict; the lead is told when it changes.
+- `lib/lead-accounts.js` (pure, tested in `test/lead.test.js`): which accounts are usable (can run, allowed, OpenRouter has a key, not Grok/xAI), how start_agent's `account` resolves (id, label, or provider name such as `claude`/`codex`/`openrouter`, giving that provider's default or first usable account), model and effort checks, and the usage text.
+- Models come from `providers.models(providerId, { accountId })` when it exists (T49); otherwise Claude's aliases (opus, sonnet, haiku, fable) and the account's own model. With a real model list, a model outside it is refused (OpenRouter accepts any model id).
+- `team_status` lists each member's account, provider, model and effort, and an "Accounts you may use" section with models, effort levels and usage from `usage.accountRows` (5-hour and weekly percent with headroom, or spend for OpenRouter; unknown stays unknown). start_agent warns when the account is nearly or fully out.
+- Members keep their account: resume, fresh-session handover and `resumeOpts` pass `accountId` (and effort). runner.start errors (old agent host, missing CLI, removed account) reach the lead with the account name and the other accounts it could use.
