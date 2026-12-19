@@ -1492,7 +1492,7 @@ function histSessions(m) {
   const cnt = `${list.length}${rows.length !== list.length ? ` in ${rows.length} rows` : ''}`; histSessions.cnt = cnt; const c = $('#hscnt'); if (c) c.textContent = cnt;
   if (!rows.length) return `<div class="empty small"><b>No sessions match</b>${q ? 'Try another word, or clear the filter.' : 'No sessions in this range.'}</div>`;
   const shown = rows.slice(0, HS.limit); let lastDay = null;
-  const sub = s => `${s.cwd ? `<span class="mono">${esc(s.cwd.split(/[\\/]/).filter(Boolean).pop())}</span> · ` : ''}${fmtDate(s.firstAt)} → ${fmtDate(s.lastAt)}`;
+  const sub = s => `${s.cwd ? `<span class="mono">${esc(s.cwd.split(/[\\/]/).filter(Boolean).pop())}</span> · ` : ''}${fmtDate(s.firstAt)} – ${fmtDate(s.lastAt)}`;
   const one = (s, inner) => `<a class="hsr ${inner ? 'in' : ''}" href="#/chat/${esc(s.sessionId)}">
       <span class="hst">${inner ? '' : `<span class="sq" style="--c:${hPcolor(s.pid)}"></span>`}<b>${esc(s.title || clipTxt(s.firstPrompt, 70) || s.sessionId.slice(0, 8))}</b></span>
       <span class="hsv"><span>${hUnit('turns', s.rTurns)}</span><span class="hcost" ${s.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(s.cost)}</span></span>
@@ -1508,7 +1508,7 @@ function histSessions(m) {
     return `${day}<div class="hsg ${open ? 'open' : ''}"><button type="button" class="hsr" data-hopen="s:${esc(r.key)}" aria-expanded="${open}">
       <span class="hst"><span class="sq" style="--c:${hPcolor(s0.pid)}"></span><b>${esc(s0.title)}</b><span class="tag">${r.items.length} sessions</span></span>
       <span class="hsv"><span>${hUnit('turns', r.turns)}</span><span class="hcost" ${r.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(r.cost)}</span>${ic('chevron-down', 16)}</span>
-      <span class="hss">${esc(hPname(s0.pid))} · ${fmtDate(r.firstAt)} → ${fmtDate(r.lastAt)}${r.cost != null && r.costN < r.items.length ? ` · cost recorded for ${r.costN} of ${r.items.length}` : ''}</span></button>
+      <span class="hss">${esc(hPname(s0.pid))} · ${fmtDate(r.firstAt)} – ${fmtDate(r.lastAt)}${r.cost != null && r.costN < r.items.length ? ` · cost recorded for ${r.costN} of ${r.items.length}` : ''}</span></button>
       ${open ? `<div class="hsgi">${r.items.map(s => one(s, true)).join('')}</div>` : ''}</div>`;
   }).join('') + (rows.length > shown.length ? `<div class="hsmore"><button type="button" class="btn" data-hmore>Show ${Math.min(40, rows.length - shown.length)} more <span class="faint">of ${rows.length - shown.length}</span></button></div>` : '');
 }

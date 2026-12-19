@@ -1,13 +1,14 @@
 // Responsive QA of a running sandbox: screenshots every page in shots.json at several widths and
 // reports horizontal page overflow and the elements that cause it.
-//   npx electron scripts/_qa/mobile.js <outdir> <port> [widths, default 320,360,390,430,600,768,1024,1440] [page names]
+//   npx electron scripts/_qa/mobile.js <outdir> <port> [widths, default 320,360,390,430,600,768,1024,1440] [page names | all] [html classes]
 // Writes <outdir>/<page>-<width>.png and <outdir>/report.json; prints a summary.
 const { app, BrowserWindow } = require('electron'); const fs = require('fs'); const path = require('path');
 app.on('window-all-closed', () => {});
 const args = process.argv.slice(process.argv.findIndex(a => /mobile\.js$/.test(a)) + 1);
 const [outDir, port] = args;
 const widths = (args[2] || '320,360,390,430,600,768,1024,1440').split(',').map(Number);
-const only = args[3] ? args[3].split(',') : null;
+const only = args[3] && args[3] !== 'all' ? args[3].split(',') : null;
+const extraClasses = args[4] ? args[4].split(',') : []; // e.g. density-compact,nav-collapsed,reduce-motion
 app.setPath('userData', path.join(__dirname, 'profile'));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -37,7 +38,7 @@ app.whenReady().then(async () => {
     try {
       await win.loadURL(`http://localhost:${port}/${s.hash || ''}`); await wait(2000);
       // a phone or browser never has the desktop app's title bar
-      await win.webContents.executeJavaScript("document.documentElement.classList.remove('app-chrome')").catch(() => {});
+      await win.webContents.executeJavaScript("document.documentElement.classList.remove('app-chrome');" + extraClasses.map(c => `document.documentElement.classList.add(${JSON.stringify(c)});`).join('')).catch(() => {});
       if (s.js) await win.webContents.executeJavaScript(s.js).catch(e => { rec.jsError = e.message; });
       await wait(s.wait ? Math.min(s.wait, 6000) : 2500);
       Object.assign(rec, await win.webContents.executeJavaScript(PROBE));

@@ -702,6 +702,7 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
   :root { --fs-page: 1.5rem; --fs-section: 1.0625rem; --fs-panel: 1rem; --fs-body: .9375rem; --fs-nav: .9375rem; --fs-meta: .8125rem; --fs-label: .75rem; --fs-term: .8125rem; --fs-metric: 1.5rem; }
   html { font-size: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .ma { font-size: var(--fs-body); } .ma code { font-size: .92em; }
+  .prod input[type=number] { width: 64px; height: 32px; }
 }
 @supports (font: -apple-system-body) { @media (max-width: 839.98px) { html { font: -apple-system-body; font-family: var(--font-sans); } } }
 
