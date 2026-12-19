@@ -225,7 +225,19 @@ function create({ DATA_DIR, push, persist, guard }) {
   }
 
   function respond() { throw new Error('Antigravity agents have no approvals to answer: their permissions are fixed at launch.'); }
-  function setFlags(run) { run.applied = { ...(run.applied || {}), effort: run.effort || null, ultracode: false, ultracodeAvailable: false }; return { applied: run.applied, saved: true }; }
+  // Model and thinking level change live (session/set_config_option).
+  async function setFlags(run, what = {}) {
+    await run.cx.ready;
+    const sm = splitModel(run.model);
+    if (what.model && sm.model) { guard.assertAllowed({ model: sm.model }); if (!await setOption(run, 'model', sm.model)) throw new Error(`Antigravity does not offer the model "${sm.model}".`); }
+    const thought = (what.model && sm.thought) || (what.effort && EFFORT[run.effort]);
+    if (thought && !await setOption(run, 'thought_level', thought)) throw new Error(`Antigravity does not offer the thinking level "${thought}".`);
+    const cur = id => ((run.cx.options || []).find(o => o.id === id) || {}).currentValue || null;
+    run.model = cur('model') || run.model; writeMeta(run);
+    run.applied = { effort: cur('thought_level'), model: cur('model'), ultracode: false, ultracodeAvailable: false };
+    push(run, { kind: 'info', text: `Model ${run.applied.model || 'default'}, thinking ${run.applied.effort || 'default'}` });
+    return { applied: run.applied, appliesOn: 'now' };
+  }
 
   return { start, send, respond, interrupt, setFlags };
 }

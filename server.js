@@ -648,7 +648,27 @@ route('POST', '/api/runs/:id/permission', async ({ id }, b) => { const r = await
 route('DELETE', '/api/runs/:id', async ({ id }) => { const r = await runner.forget(id); agentCache.at = 0; return r; });
 route('POST', '/api/runs/:id/stop', async ({ id }) => { await runner.stop(id); return { ok: true }; });
 route('POST', '/api/host/restart', async () => runner.restartHost());
-route('POST', '/api/runs/:id/flags', async ({ id }, b) => { const r = await runner.setFlags(id, { effort: b.effort, ultracode: b.ultracode }); agentCache.at = 0; return r; });
+// Model and effort for a running (or stopped) agent, for every provider. Checked against the
+// provider's catalog and the Grok guard; the reply echoes what was applied ({ model, effort, applied, appliesOn }).
+route('POST', '/api/runs/:id/flags', async ({ id }, b) => {
+  const run = liveRuns().find(r => r.id === id); if (!run) throw new Error('No such agent');
+  const flags = { effort: b.effort, ultracode: b.ultracode };
+  if (b.model !== undefined || b.effort) {
+    // the run's account picks the catalog; if that account was removed, fall back to the run's provider
+    const { provider, opts } = accounts.raw(run.accountId || accounts.DEFAULT_ID) ? accounts.catalogFor(run.accountId || accounts.DEFAULT_ID) : { provider: run.provider || 'claude', opts: {} };
+    if (b.model !== undefined) { providers.assertAllowed({ model: b.model }); await providers.checkModel(provider, b.model, opts); flags.model = b.model; }
+    if (b.effort) {
+      const cat = await providers.models(provider, opts); const base = (b.model !== undefined ? b.model : run.model) || '';
+      const m = cat.models.find(x => x.id === base || x.id === base.replace(/-(low|medium|high|xhigh)$/, '') || (provider === 'claude' && base.includes(x.id)));
+      const ok = m && m.efforts.length ? m.efforts : cat.efforts;
+      if (ok.length && !ok.includes(b.effort)) { const e = new Error(`${m ? m.label : 'This model'} does not support effort "${b.effort}". Choose ${ok.join(', ')}.`); e.status = 400; throw e; }
+    }
+  }
+  const r = await runner.setFlags(id, flags); agentCache.at = 0; return r;
+});
+// Model and effort catalogs: { models: [{ id, label, efforts, default }], efforts, source, error? }
+route('GET', '/api/providers/:id/models', ({ id }, b, url) => providers.models(id, { force: !!url.searchParams.get('fresh') }));
+route('GET', '/api/accounts/:id/models', ({ id }, b, url) => { const c = accounts.catalogFor(id); return providers.models(c.provider, { ...c.opts, force: !!url.searchParams.get('fresh') }); });
 route('POST', '/api/runs/:id/interrupt', ({ id }) => { runner.interrupt(id); return { ok: true }; });
 // ---------------- assistant conversations ----------------
 const ASSIST_DIR = path.join(store.DATA_DIR, 'assistant');

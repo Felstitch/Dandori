@@ -115,7 +115,7 @@ function create({ DATA_DIR, push, persist, onExit }) {
     run.busy = true; run.statusSince = Date.now();
     chat(run, { kind: 'user', text, images: (images || []).map(im => `data:${im.type || 'image/png'};base64,${im.data}`).filter(u => u.length < 4_000_000) });
     try {
-      const r = await request(run, 'turn/start', { threadId: run.sessionId, input: input(text, images), ...(run.effort ? { effort: run.effort === 'max' ? 'xhigh' : run.effort } : {}) });
+      const r = await request(run, 'turn/start', { threadId: run.sessionId, input: input(text, images), ...(run.model ? { model: run.model } : {}), ...(run.effort ? { effort: run.effort } : {}) });
       run.cx.turnId = r && r.turn ? r.turn.id : run.cx.turnId;
     } catch (e) { run.busy = false; push(run, { kind: 'error', text: e.message }); next(run); }
     persist();
@@ -249,8 +249,8 @@ function create({ DATA_DIR, push, persist, onExit }) {
     }
   }
 
-  // Effort applies from the next turn (turn/start carries it); nothing to change live.
-  function setFlags(run) { run.applied = { ...(run.applied || {}), effort: run.effort || null, ultracode: false, ultracodeAvailable: false }; return { applied: run.applied, saved: true }; }
+  // Model and effort apply from the next turn (turn/start carries both).
+  async function setFlags(run) { run.applied = { ...(run.applied || {}), effort: run.effort || null, model: run.model || null, ultracode: false, ultracodeAvailable: false }; push(run, { kind: 'info', text: `From the next turn: ${run.model || 'default model'}, effort ${run.effort || 'default'}` }); return { applied: run.applied, appliesOn: 'next-turn' }; }
 
   return { start, send, respond, interrupt, setFlags };
 }

@@ -15,7 +15,7 @@ const codexDriver = require(path.join(__dirname, 'codex-driver.js'));
 // Antigravity agents (agy acp); also copied next to this file.
 const agyDriver = require(path.join(__dirname, 'agy-driver.js'));
 
-const VERSION = 11;
+const VERSION = 12;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // ~/.dandori, or the older ~/.dandori if that's where an existing install keeps its data
 const DATA_DIR = (process.env.DANDORI_DIR || process.env.DEVBOARD_DIR || (fs.existsSync(path.join(os.homedir(), '.devboard')) && !fs.existsSync(path.join(os.homedir(), '.dandori')) ? path.join(os.homedir(), '.devboard') : path.join(os.homedir(), '.dandori')));
@@ -83,7 +83,7 @@ function start(opts) {
   const run = {
     id, name: opts.name || 'Agent', projectId: opts.projectId || null, taskId: opts.taskId || null, cwd: opts.cwd, branch: opts.branch || null,
     accountId: opts.accountId || null, provider: opts.provider || 'claude', env: runEnv, secretKeys: Object.keys(secretEnv),
-    model: opts.model || '', effort: EFFORTS.includes(opts.effort) ? opts.effort : '', ultracode: !!opts.ultracode, applied: null, permissionMode: opts.permissionMode || 'auto', readOnly: !!opts.readOnly, handoffFrom: opts.handoffFrom || null,
+    model: opts.model || '', effort: validEffort(opts.provider, opts.effort), ultracode: !!opts.ultracode, applied: null, permissionMode: opts.permissionMode || 'auto', readOnly: !!opts.readOnly, handoffFrom: opts.handoffFrom || null,
     addDirs: (opts.addDirs || []).filter(Boolean), bin: opts.bin, systemPrompt: opts.systemPrompt || '', mcp: opts.mcp || null,
     sessionId: opts.resumeSessionId || null, startedAt: Date.now(), statusSince: Date.now(), alive: true, busy: true,
     pending: [], log: opts.log || [], cost: null, proc: null,
@@ -128,6 +128,9 @@ function start(opts) {
 }
 
 // Runs on another account (own config folder or provider) say nothing about this computer's own login.
+// Claude's effort levels are fixed; Codex and agy list their own (checked by the dashboard).
+function validEffort(provider, e) { return EFFORTS.includes(e) || ((provider === 'codex' || provider === 'antigravity') && /^[a-z]{2,20}$/.test(e || '')) ? e : ''; }
+
 const ownLogin = run => !run.env || !Object.keys(run.env).length;
 
 function onEvent(run, ev) {
@@ -240,17 +243,28 @@ function control(run, request, timeoutMs = 10000) {
 // Effort and ultracode: saved for later resumes, and applied live if the agent is running.
 async function setFlags(id, b) {
   const run = runs.get(id); if (!run) throw new Error('No such agent');
-  const patch = {};
-  if (b.effort !== undefined) { run.effort = EFFORTS.includes(b.effort) ? b.effort : ''; patch.effortLevel = run.effort || null; }
-  if (b.ultracode !== undefined) { run.ultracode = !!b.ultracode; patch.ultracode = run.ultracode; }
+  if (b.model !== undefined) guard.assertAllowed({ provider: run.provider, model: b.model });
+  const patch = {}; const prev = { model: run.model, effort: run.effort };
+  if (b.effort !== undefined) { run.effort = validEffort(run.provider, b.effort); patch.effortLevel = run.effort || null; }
+  if (b.ultracode !== undefined && !driverFor(run)) { run.ultracode = !!b.ultracode; patch.ultracode = run.ultracode; }
+  if (b.model !== undefined) run.model = String(b.model || '');
   persist();
-  if (!run.alive) return { applied: null, saved: true };
-  if (driverFor(run)) { const r = driverFor(run).setFlags(run); persist(); return r; }
-  await control(run, { subtype: 'apply_flag_settings', settings: patch });
+  // what was applied is echoed back; a reply without "model" means an older host that ignores it
+  const echo = extra => ({ model: run.model || null, effort: run.effort || null, ultracode: !!run.ultracode, saved: true, ...extra });
+  if (!run.alive) return echo({ applied: null, appliesOn: 'next-message' });
+  if (driverFor(run)) {
+    try { const r = await driverFor(run).setFlags(run, { model: b.model !== undefined, effort: b.effort !== undefined }); persist(); return echo(r); }
+    catch (e) { Object.assign(run, prev); persist(); throw e; }
+  }
+  if (b.model) {
+    try { const r = await control(run, { subtype: 'set_model', model: b.model }); run.model = r.model || b.model; push(run, { kind: 'info', text: `Model ${run.model}` }); }
+    catch (e) { run.model = prev.model; persist(); throw e; }
+  }
+  if (Object.keys(patch).length) await control(run, { subtype: 'apply_flag_settings', settings: patch });
   const s = await control(run, { subtype: 'get_settings' });
   run.applied = s.applied ? { effort: s.applied.effort || null, ultracode: !!s.applied.ultracode, ultracodeAvailable: s.applied.ultracodeAvailable !== false, model: s.applied.model || null } : null;
   push(run, { kind: 'info', text: `Effort ${run.applied && run.applied.effort || run.effort || 'default'}, ultracode ${run.applied ? (run.applied.ultracode ? 'on' : 'off') : (run.ultracode ? 'on' : 'off')}` });
-  persist(); return { applied: run.applied, saved: true };
+  persist(); return echo({ applied: run.applied, appliesOn: 'now' });
 }
 function interrupt(id) {
   const run = runs.get(id); if (!run || !run.alive) return;
