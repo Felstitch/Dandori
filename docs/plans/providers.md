@@ -217,3 +217,91 @@ printing any secret). Anything not confirmed is marked **unknown**.
 Nothing above requires xAI. OpenRouter serves xAI models (ids beginning `x-ai/`),
 so the refusal must also check model ids sent through OpenRouter, not only base
 URLs such as `api.x.ai`.
+
+## Implementation (T44)
+
+Back end only; the meter and account settings UI are T45.
+
+### Files
+
+| File | Role |
+|---|---|
+| `host/provider-guard.js` | The Grok / xAI refusal and agent env building. Standalone; the runner copies it next to the host in `<DANDORI_DIR>/bin`. |
+| `lib/providers.js` | Provider registry (claude, openrouter, codex, antigravity) and `agy` detection. |
+| `lib/accounts.js` | Accounts in `<DANDORI_DIR>/accounts.json` (owner-only). Builds each run's env. |
+| `lib/secret.js` | Key storage: DPAPI (current user) through PowerShell on Windows, plain text in the owner-only file elsewhere. The plain key only goes over stdin/stdout, never on a command line. |
+| `lib/usage.js` | Per-account usage rows. The old `get` / `refreshNow` (this computer's Claude login) still work. |
+| `test/providers.test.js` | Unit tests and a host test on port 4519. Run with `npm test` or `node --test test/providers.test.js`. |
+
+### Refusal
+
+`assertAllowed({ provider, label, model, baseUrl, env })` throws
+"Dandori does not support Grok or xAI models." It runs on account create and
+update, in the runner before every start, and again in the host on every start and
+resume. It matches whole words only: `grok`, `Grok-4`, `grok4`, `x-ai/grok-code`,
+`xai`, `x.ai`, `api.x.ai`, `grok.com` are refused; `groks`, `grokking`, `maxai`,
+`galaxai` are allowed. For env vars it checks only names that end in MODEL,
+BASE_URL, ENDPOINT, PROVIDER, API_URL or HOST, so a folder path that contains
+"grok" is not refused.
+
+### Accounts and agent launch
+
+- The built-in account `claude` is this computer's own login (`~/.claude` or
+  `CLAUDE_CONFIG_DIR`). Launching without `accountId`, or with `claude`, runs
+  agents exactly as before.
+- Extra Claude account: its own folder. Agents get `CLAUDE_CONFIG_DIR=<folder>`,
+  and any `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or
+  `CLAUDE_CODE_OAUTH_TOKEN` inherited from Dandori is removed. To sign the folder in,
+  run `claude` once in a terminal with `CLAUDE_CONFIG_DIR` set to that folder and
+  use `/login`.
+- OpenRouter account: agents run Claude Code with
+  `ANTHROPIC_BASE_URL=https://openrouter.ai/api`, `ANTHROPIC_API_KEY=""`, and the key in
+  `ANTHROPIC_AUTH_TOKEN`. An optional folder keeps its transcripts apart from the
+  normal login. An optional model applies when the launch does not name one.
+- Codex and Antigravity accounts can be added (for usage), but launching their
+  agents is refused for now ("Dandori cannot launch ... agents yet"). Only one
+  Antigravity account is allowed.
+- Session tracking (`lib/agents.js`) reads `sessions/` and `projects/` from every
+  Claude folder in use. Resuming a conversation Dandori did not start uses the
+  account whose folder holds its transcript.
+
+### Agent host v8
+
+- `POST /start` takes `accountId`, `provider`, `env` (non-secret; `null` removes a
+  variable) and `secretEnv`. `env` is saved with the run. `secretEnv` is kept only in
+  the host's memory: it is not in `host-runs.json`, the run's MCP file, or any reply.
+  Only its key names are saved (`secretKeys`), and secret values are replaced with
+  `[redacted]` in the run log.
+- To resume a stopped run, the runner sends `secretEnv` with `POST /runs/:id/send`,
+  so a resume works after a host restart too.
+- The run's `CLAUDE_CONFIG_DIR` is passed to the board MCP server, so the board tools
+  find the session.
+- Login problems on other accounts don't change the dashboard's "Claude login"
+  status.
+- The runner refuses `accountId` on a host older than v8 and asks for a host restart.
+
+### Routes
+
+| Route | Body / reply |
+|---|---|
+| `GET /api/accounts` | `{ providers: [...], accounts: [{ id, provider, providerLabel, label, configDir, folder, model, hasKey, builtIn, canRun, usage, createdAt }], refusal }` |
+| `POST /api/accounts` | `{ provider, label, configDir?, model?, apiKey? }`, returns the account. `apiKey` is refused from a paired phone (403). |
+| `PATCH /api/accounts/:id` | `{ label?, configDir?, model?, apiKey? }`. The built-in account can only change its label. |
+| `DELETE /api/accounts/:id` | Refused while an agent on the account is running. |
+| `GET /api/usage/accounts[?fresh=1]` | `{ accounts: [{ accountId, provider, label, kind: 'limits', limits: [{ key: '5h' \| 'week', percent, resetsAt, group? }], error?, stale?, asOf?, at }` or `{ ..., kind: 'spend', spend: { last5h, since5h?, week, weekBasis: 'utc-week', today, total, currency: 'USD', limit, limitRemaining }, error?, stale?, at }], now }` |
+| `POST /api/runs`, `POST /api/assistant` | Take `accountId`. |
+
+Unknown values are `null`. `percent` is 0 to 100. `resetsAt` and `since5h` are
+epoch milliseconds. When `since5h` is present, `last5h` covers only the time since
+then (the samples are younger than 5 hours). A Codex row's `asOf` is the time of the
+Codex session the numbers come from.
+
+### Known limits
+
+- An OpenRouter agent's own tools (Bash) can read `ANTHROPIC_AUTH_TOKEN` from the
+  agent's environment. OpenRouter's documented Claude Code setup has the same
+  exposure.
+- Claude plan usage on macOS is not read (the login is in the Keychain).
+- The `agy usage --json` reader recognises a set of likely field names. Its real
+  output is unknown until agy is installed; anything it does not recognise shows as
+  unknown.

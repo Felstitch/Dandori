@@ -8,8 +8,10 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+// The Grok/xAI refusal and env building, shared with the dashboard (copied next to this file).
+const guard = require(path.join(__dirname, 'provider-guard.js'));
 
-const VERSION = 7;
+const VERSION = 8;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // ~/.dandori, or the older ~/.dandori if that's where an existing install keeps its data
 const DATA_DIR = (process.env.DANDORI_DIR || process.env.DEVBOARD_DIR || (fs.existsSync(path.join(os.homedir(), '.devboard')) && !fs.existsSync(path.join(os.homedir(), '.dandori')) ? path.join(os.homedir(), '.devboard') : path.join(os.homedir(), '.dandori')));
@@ -22,6 +24,8 @@ let TOKEN; try { TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch {}
 if (!TOKEN) { TOKEN = crypto.randomBytes(24).toString('hex'); fs.writeFileSync(TOKEN_FILE, TOKEN, { mode: 0o600 }); }
 
 const runs = new Map();
+// Account secrets (API keys) per run: memory only, never written to host-runs.json or returned.
+const secrets = new Map();
 let auth = { checked: 0, ok: null, message: '' };
 let fresh = true;
 
@@ -49,7 +53,7 @@ try {
   }
 } catch {}
 
-const push = (run, e) => { run.log.push({ at: Date.now(), ...e }); if (run.log.length > 400) run.log.splice(0, run.log.length - 400); };
+const push = (run, e) => { if (e.text && secrets.has(run.id)) e = { ...e, text: guard.redact(e.text, secrets.get(run.id)) }; run.log.push({ at: Date.now(), ...e }); if (run.log.length > 400) run.log.splice(0, run.log.length - 400); };
 const newId = () => 'run-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
 
 const mcpKey = run => (run.mcp && /^[a-z]+$/.test(run.mcp.name || '') ? run.mcp.name : 'devboard');
@@ -57,22 +61,27 @@ function mcpConfigFile(run) {
   if (!run.mcp) return null;
   const file = path.join(DATA_DIR, 'runs', run.id + '.mcp.json');
   fs.writeFileSync(file, JSON.stringify({ mcpServers: { [mcpKey(run)]: { type: 'stdio', command: run.mcp.command, args: run.mcp.args,
-    env: { ...(run.mcp.env || {}), DEVBOARD_AGENT: run.id } } } }, null, 2));
+    env: { ...(run.mcp.env || {}), ...(run.env && run.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: run.env.CLAUDE_CONFIG_DIR } : {}), DEVBOARD_AGENT: run.id } } } }, null, 2));
   return file;
 }
 
 // ---------- process management ----------
 function start(opts) {
   if (!opts.bin || !fs.existsSync(opts.bin)) throw new Error('Claude Code CLI not found.');
+  const runEnv = guard.cleanEnv(opts.env), secretEnv = guard.cleanEnv(opts.secretEnv);
+  guard.assertAllowed({ provider: opts.provider, model: opts.model, env: { ...runEnv, ...secretEnv } });
+  if (opts.secretKeys && opts.secretKeys.some(k => !secretEnv[k])) throw new Error('This agent\'s account key is not available to the agent host. Send the message from the Dandori dashboard.');
   const id = newId();
   const run = {
     id, name: opts.name || 'Agent', projectId: opts.projectId || null, taskId: opts.taskId || null, cwd: opts.cwd, branch: opts.branch || null,
+    accountId: opts.accountId || null, provider: opts.provider || 'claude', env: runEnv, secretKeys: Object.keys(secretEnv),
     model: opts.model || '', effort: EFFORTS.includes(opts.effort) ? opts.effort : '', ultracode: !!opts.ultracode, applied: null, permissionMode: opts.permissionMode || 'auto', readOnly: !!opts.readOnly, handoffFrom: opts.handoffFrom || null,
     addDirs: (opts.addDirs || []).filter(Boolean), bin: opts.bin, systemPrompt: opts.systemPrompt || '', mcp: opts.mcp || null,
     sessionId: opts.resumeSessionId || null, startedAt: Date.now(), statusSince: Date.now(), alive: true, busy: true,
     pending: [], log: opts.log || [], cost: null, proc: null,
   };
   runs.set(id, run);
+  if (run.secretKeys.length) secrets.set(id, secretEnv);
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', run.permissionMode, '-n', run.name];
   const mcpFile = mcpConfigFile(run); if (mcpFile) args.push('--mcp-config', mcpFile);
   if (run.systemPrompt) args.push('--append-system-prompt', run.systemPrompt);
@@ -84,7 +93,7 @@ function start(opts) {
   if (run.effort) args.push('--effort', run.effort);
   if (run.ultracode) args.push('--settings', JSON.stringify({ ultracode: true }));
   if (opts.resumeSessionId) args.push('--resume', opts.resumeSessionId);
-  const env = { ...process.env, DEVBOARD_AGENT: id }; delete env.ELECTRON_RUN_AS_NODE; // don't leak Node mode into agents' tools
+  const env = guard.buildSpawnEnv(process.env, run.env, secretEnv, id); // also keeps Node mode out of agents' tools
   const proc = spawn(run.bin, args, { cwd: run.cwd, windowsHide: true, env });
   run.proc = proc; run.pid = proc.pid;
   run.exited = new Promise(res => proc.on('exit', res));
@@ -102,6 +111,9 @@ function start(opts) {
   persist();
   return run;
 }
+
+// Runs on another account (own config folder or provider) say nothing about this computer's own login.
+const ownLogin = run => !run.env || !Object.keys(run.env).length;
 
 function onEvent(run, ev) {
   if (ev.type === 'control_request' && ev.request && ev.request.subtype === 'can_use_tool') {
@@ -132,20 +144,20 @@ function onEvent(run, ev) {
     run.pending = []; run.busy = false; run.statusSince = Date.now(); run.cost = ev.total_cost_usd ?? run.cost;
     if (ev.is_error || /not logged in/i.test(ev.result || '')) {
       push(run, { kind: 'error', text: ev.result || ev.subtype });
-      if (/not logged in|login/i.test(ev.result || '')) auth = { checked: Date.now(), ok: false, message: ev.result };
-    } else { push(run, { kind: 'done', text: `Turn finished${ev.total_cost_usd != null ? ` · $${ev.total_cost_usd.toFixed(2)}` : ''}` }); auth = { checked: Date.now(), ok: true, message: '' }; }
+      if (ownLogin(run) && /not logged in|login/i.test(ev.result || '')) auth = { checked: Date.now(), ok: false, message: ev.result };
+    } else { push(run, { kind: 'done', text: `Turn finished${ev.total_cost_usd != null ? ` · $${ev.total_cost_usd.toFixed(2)}` : ''}` }); if (ownLogin(run)) auth = { checked: Date.now(), ok: true, message: '' }; }
     persist();
   }
 }
 
-function send(id, text, images) {
+function send(id, text, images, secretEnv) {
   const run = runs.get(id); if (!run) throw new Error('No such agent');
   if (!run.alive) {
     const live = [...runs.values()].find(r => r.alive && r.sessionId && r.sessionId === run.sessionId);
     if (live) return send(live.id, text, images);
     if (!run.sessionId) throw new Error('This agent never started a session; launch a new one.');
-    const next = start({ ...run, resumeSessionId: run.sessionId, prompt: text, promptImages: images, log: run.log.slice(-200) });
-    runs.delete(id); persist();
+    const next = start({ ...run, resumeSessionId: run.sessionId, prompt: text, promptImages: images, log: run.log.slice(-200), secretEnv: (secretEnv && Object.keys(secretEnv).length ? secretEnv : secrets.get(id)) || {} });
+    runs.delete(id); secrets.delete(id); persist();
     return next;
   }
   const content = images && images.length
@@ -232,7 +244,7 @@ function forget(id) {
   const run = runs.get(id); if (!run) throw new Error('No such agent');
   if (run.alive) throw new Error('Shut it down first.');
   const sid = run.sessionId;
-  for (const [k, r] of runs) if (k === id || (sid && r.sessionId === sid && !r.alive)) runs.delete(k);
+  for (const [k, r] of runs) if (k === id || (sid && r.sessionId === sid && !r.alive)) { runs.delete(k); secrets.delete(k); }
   persist(); return { ok: true };
 }
 
@@ -248,7 +260,7 @@ function importRuns(list) {
 }
 
 function summary(r) {
-  return { ...strip(r), bin: undefined, systemPrompt: undefined, mcp: undefined, waiters: undefined,
+  return { ...strip(r), bin: undefined, systemPrompt: undefined, mcp: undefined, waiters: undefined, env: undefined,
     pending: (r.pending || []).map(p => ({ ...p, input: p.toolName === 'AskUserQuestion' ? p.input : undefined, inputText: JSON.stringify(p.input, null, 1).slice(0, 4000) })),
     lastLog: r.log.slice(-1)[0] || null };
 }
@@ -263,7 +275,7 @@ const routes = {
 };
 const runRoutes = {
   'GET': (r) => ({ ...summary(r), log: r.log }),
-  'POST send': (r, b) => summary(send(r.id, b.text || '', b.images)),
+  'POST send': (r, b) => summary(send(r.id, b.text || '', b.images, b.secretEnv)),
   'POST stop': (r) => { stop(r.id); return { ok: true }; },
   'POST interrupt': (r) => { interrupt(r.id); return { ok: true }; },
   'POST flags': (r, b) => setFlags(r.id, b),

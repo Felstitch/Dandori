@@ -14,6 +14,8 @@ const agents = require('./lib/agents');
 const runner = require('./lib/runner');
 const { nodeRuntime, hookCommand } = require('./lib/node-runtime');
 const usage = require('./lib/usage');
+const accounts = require('./lib/accounts');
+const providers = require('./lib/providers');
 const remote = require('./lib/remote');
 const updater = require('./lib/update');
 const APP_VERSION = require('./package.json').version;
@@ -278,9 +280,10 @@ async function agentTool({ tool, args = {}, agent, project, cwd }) {
 
 // ---------------- setup status ----------------
 function setupStatus() {
-  const home = os.homedir();
-  let settings = ''; try { settings = fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'); } catch {}
-  let cj = ''; try { cj = fs.readFileSync(path.join(home, '.claude.json'), 'utf8'); } catch {}
+  // this computer's own Claude config: ~/.claude and ~/.claude.json, or both inside CLAUDE_CONFIG_DIR
+  const dir = providers.defaultClaudeDir();
+  let settings = ''; try { settings = fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'); } catch {}
+  let cj = ''; try { cj = fs.readFileSync(process.env.CLAUDE_CONFIG_DIR ? path.join(dir, '.claude.json') : path.join(os.homedir(), '.claude.json'), 'utf8'); } catch {}
   return {
     claude: runner.status(), hookInstalled: settings.includes('inbox-hook.js'), mcpInstalled: /"(dandori|devboard)"\s*:/.test(cj),
     hookPath: HOOK_PATH, mcpPath: MCP_PATH, node: nodeRuntime().command, nodeEnv: nodeRuntime().env, hookCommand: hookCommand(BIN, HOOK_PATH), dataDir: store.DATA_DIR,
@@ -398,7 +401,7 @@ route('POST', '/api/sessions/:sid/message', async ({ sid }, b) => {
     const info = agents.sessionInfo(sid); if (!info) throw new Error('No transcript for this conversation.');
     if (!info.cwd || !fs.existsSync(info.cwd)) throw new Error(`Its folder no longer exists: ${info.cwd || 'unknown'}`);
     const mode = ['auto', 'acceptEdits', 'bypassPermissions', 'plan'].includes(info.permissionMode) ? info.permissionMode : 'auto';
-    const r = await runner.start({ name: info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, permissionMode: mode, prompt: b.text || '', promptImages: images, ...(isAssistantSession(sid) ? assistantRunOpts() : {}), ...((plugins.lead && plugins.lead.resumeOpts && plugins.lead.resumeOpts(sid)) || {}) });
+    const r = await runner.start({ name: info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, accountId: accounts.claudeAccountForDir(info.claudeDir), permissionMode: mode, prompt: b.text || '', promptImages: images, ...(isAssistantSession(sid) ? assistantRunOpts() : {}), ...((plugins.lead && plugins.lead.resumeOpts && plugins.lead.resumeOpts(sid)) || {}) });
     agentCache.at = 0; return { delivered: 'continued', runId: r.id };
   }
   // Claude app sessions only take text through the hook: save images and point the agent at the files.
@@ -430,7 +433,7 @@ route('POST', '/api/sessions/:sid/takeover', async ({ sid }) => {
   const queued = store.takeInbox(sid); store.saveGlobal();
   const prompt = queued.length ? (queued.length === 1 ? queued[0].text : 'Messages from the user, sent while you were idle:\n' + queued.map(m => '- ' + m.text).join('\n')) : '';
   const mode = ['auto', 'acceptEdits', 'bypassPermissions', 'plan', 'default'].includes(info.permissionMode) ? info.permissionMode : 'auto';
-  const r = await runner.start({ name: a.name || info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, permissionMode: mode, prompt, ...(isAssistantSession(sid) ? assistantRunOpts() : {}), ...((plugins.lead && plugins.lead.resumeOpts && plugins.lead.resumeOpts(sid)) || {}) });
+  const r = await runner.start({ name: a.name || info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, accountId: accounts.claudeAccountForDir(info.claudeDir), permissionMode: mode, prompt, ...(isAssistantSession(sid) ? assistantRunOpts() : {}), ...((plugins.lead && plugins.lead.resumeOpts && plugins.lead.resumeOpts(sid)) || {}) });
   agentCache.at = 0; return { runId: r.id, delivered: queued.length };
 });
 function retireSession(oldSid, newSid) {
@@ -559,6 +562,20 @@ route('POST', '/api/update/install', async (q, b, u, req) => {
 setTimeout(() => { if (appSettings().updateCheck !== false) updater.check(APP_VERSION).catch(() => {}); }, 20000).unref();
 route('POST', '/api/app-settings', (q, b) => saveAppSettings(b));
 route('GET', '/api/usage', () => usage.refreshNow());
+
+// ---------------- providers and accounts ----------------
+// Keys go in, never out: responses only say whether an account has one (hasKey).
+const keyFromPhone = (req, b) => { if (req.remote && b && b.apiKey !== undefined) { const e = new Error('API keys can only be entered on the PC.'); e.status = 403; throw e; } };
+route('GET', '/api/accounts', () => ({ providers: providers.list(), accounts: accounts.list(), refusal: providers.REFUSAL }));
+route('POST', '/api/accounts', (q, b, u, req) => { keyFromPhone(req, b); return accounts.create(b); });
+route('PATCH', '/api/accounts/:id', ({ id }, b, u, req) => { keyFromPhone(req, b); return accounts.update(id, b); });
+route('DELETE', '/api/accounts/:id', ({ id }) => {
+  const busy = liveRuns().filter(r => r.alive && r.accountId === id).length;
+  if (busy) throw new Error(`${busy} running agent${busy > 1 ? 's use' : ' uses'} this account; stop ${busy > 1 ? 'them' : 'it'} first.`);
+  return accounts.remove(id);
+});
+// One row per account for the compact usage meter: 5-hour and weekly limits, or spend.
+route('GET', '/api/usage/accounts', async (q, b, url) => ({ accounts: await usage.accountRows(url.searchParams.get('fresh') ? 0 : appSettings().usage.refreshMin * 60000), now: Date.now() }));
 // Light feed for the desktop app's tray and notifications.
 route('GET', '/api/notify-feed', () => ({ settings: appSettings(), usage: usageNow(), attention: attention().filter(a => a.level === 'high'),
   agents: agentList().map(a => ({ sessionId: a.sessionId, name: a.name, state: a.state, runId: a.runId || null })),
@@ -583,7 +600,7 @@ route('POST', '/api/runs', async (q, b) => {
   if (b.taskId && meta) prompt = taskBrief(meta.id, b.taskId) + (prompt ? '\n\n## Extra instructions\n' + prompt : '');
   if (b.handoffFrom) prompt = agents.handoffBrief(b.handoffFrom) + (prompt ? '\n\n## Extra instructions\n' + prompt : '');
   if (!prompt) throw new Error('Give the agent something to do');
-  const run = await runner.start({ name: b.name || (b.taskId ? b.taskId : 'Agent'), projectId: b.projectId, taskId: b.taskId, cwd, branch, prompt, model: b.model, effort: b.effort, ultracode: !!b.ultracode, permissionMode: b.permissionMode, readOnly: !!b.readOnly, handoffFrom: b.handoffFrom || null, addDirs: (b.addDirs || []).filter(d => d && fs.existsSync(d)) });
+  const run = await runner.start({ name: b.name || (b.taskId ? b.taskId : 'Agent'), projectId: b.projectId, taskId: b.taskId, cwd, branch, prompt, accountId: b.accountId || undefined, model: b.model, effort: b.effort, ultracode: !!b.ultracode, permissionMode: b.permissionMode, readOnly: !!b.readOnly, handoffFrom: b.handoffFrom || null, addDirs: (b.addDirs || []).filter(d => d && fs.existsSync(d)) });
   if (b.handoffFrom) {
     G().sessionNotes[b.handoffFrom] = { ...(G().sessionNotes[b.handoffFrom] || {}), replacedByName: run.name }; store.saveGlobal();
     // A fresh session replaces the old one: retire the old agent as soon as the new one is
@@ -646,7 +663,7 @@ route('POST', '/api/assistant', async (q, b) => {
   if (!(b.text || '').trim() && !images.length) throw new Error('Type a message');
   fs.mkdirSync(ASSIST_DIR, { recursive: true });
   const title = (b.text || 'Image').replace(/\s+/g, ' ').trim().slice(0, 40);
-  const run = await runner.start({ name: 'Assistant: ' + title, cwd: ASSIST_DIR, prompt: b.text || '', promptImages: images, permissionMode: 'default', model: b.model || '', effort: b.effort || '', ultracode: !!b.ultracode, ...assistantRunOpts() });
+  const run = await runner.start({ name: 'Assistant: ' + title, cwd: ASSIST_DIR, prompt: b.text || '', promptImages: images, permissionMode: 'default', accountId: b.accountId || undefined, model: b.model || '', effort: b.effort || '', ultracode: !!b.ultracode, ...assistantRunOpts() });
   const a = assistantStore(); a.runs[run.id] = { title, startedAt: Date.now() }; store.saveGlobal();
   // wait for the conversation's session id so the page can show it right away
   for (let i = 0; i < 60; i++) {
@@ -778,6 +795,9 @@ for (const name of ['ide', 'lead']) {
   try { plugins[name] = require('./lib/' + name); if (plugins[name].attach) plugins[name].attach(pluginCtx); }
   catch (e) { if (e.code !== 'MODULE_NOT_FOUND' || !String(e.message).includes('lib' + path.sep + name) && !String(e.message).includes('lib/' + name)) console.error(`Module ${name} failed to load:`, e.message); plugins[name] = null; }
 }
+
+// OpenRouter has no rolling 5-hour figure; sample each key's total so the meter can show one.
+usage.startSampling(5 * 60000);
 
 const ready = new Promise((resolve, reject) => {
   server.once('error', reject);
