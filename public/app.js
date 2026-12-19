@@ -1159,35 +1159,323 @@ function viewRun() {
 }
 
 // ================= HISTORY =================
-let histCache = null, histAt = 0;
-function viewHistory() {
-  if (!histCache || Date.now() - histAt > 60000) { histAt = Date.now(); api('GET', '/api/history').then(h => { histCache = h; render(true); }).catch(fail); if (!histCache) return '<div class="muted">Loading history…</div>'; }
-  const h = histCache; const pf = S.histProject;
-  const sessions = h.sessions.filter(s => !pf || s.projectId === pf || (pf === '-' && !s.projectId));
-  // daily activity heat map (last 20 weeks)
-  const days = {}; for (const s of sessions) for (const [d, v] of Object.entries(s.days || {})) days[d] = (days[d] || 0) + v.turns + v.tools / 10;
-  for (const [pid, cs] of Object.entries(h.commits)) if (!pf || pf === pid) for (const c of cs) { const d = c.at.slice(0, 10); days[d] = (days[d] || 0) + 1; }
-  const end = new Date(); end.setHours(0, 0, 0, 0); const start = new Date(end); start.setDate(start.getDate() - 7 * 20 - end.getDay());
-  const max = Math.max(1, ...Object.values(days)); let cells = '';
-  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) { const k = d.toISOString().slice(0, 10); const v = days[k] || 0;
-    cells += `<i title="${k}: ${Math.round(v)} activity" style="${v ? `background:color-mix(in srgb, var(--accent-primary) ${15 + 85 * Math.sqrt(v / max)}%, var(--bg-surface))` : ''}"></i>`; }
-  // lanes: last 30 days of session spans
-  const t0 = Date.now() - 30 * 86400000; const span = Date.now() - t0;
-  const recent = sessions.filter(s => s.lastAt > t0).slice(0, 30);
-  const totalCost = sessions.reduce((a, s) => a + (s.cost || 0), 0);
-  const perProject = {}; for (const s of h.sessions) { const k = s.projectId || '-'; (perProject[k] ||= { n: 0, cost: 0, turns: 0, commits: 0 }); perProject[k].n++; perProject[k].cost += s.cost || 0; perProject[k].turns += s.turns; }
-  for (const [pid, cs] of Object.entries(h.commits)) (perProject[pid] ||= { n: 0, cost: 0, turns: 0, commits: 0 }).commits = cs.length;
-  return `<div class="head"><div><h1>History</h1><div class="sub">${sessions.length} sessions · $${totalCost.toFixed(2)} recorded spend</div></div><div class="grow"></div>
-    <select data-act="histProject"><option value="">All projects</option>${h.projects.map(p => `<option value="${p.id}" ${pf === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="-" ${pf === '-' ? 'selected' : ''}>Not in a project</option></select></div>
-  <div class="kpis">${Object.entries(perProject).map(([pid, v]) => `<div class="kpi" style="border-top:2px solid ${pid === '-' ? 'var(--faint)' : pcolor(pid)}"><div class="l">${esc(pid === '-' ? 'Not in a project' : projById(pid)?.name || pid)}</div><div class="v">${v.n}</div><div class="s">sessions · ${v.turns} prompts · ${v.commits} commits · $${v.cost.toFixed(0)}</div></div>`).join('')}</div>
-  <h2>Activity, last 20 weeks</h2><div class="panel"><div class="heat">${cells}</div></div>
-  <h2>Sessions, last 30 days</h2><div class="panel lanes">${recent.map(s => `<div class="lane"><span title="${esc(s.title || s.firstPrompt)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(s.title || clipTxt(s.firstPrompt, 40) || s.sessionId.slice(0, 8))}</span>
-    <div class="bars"><span style="left:${Math.max(0, (s.firstAt - t0) / span * 100)}%;width:${Math.max(.4, (s.lastAt - Math.max(s.firstAt, t0)) / span * 100)}%;background:${s.projectId ? pcolor(s.projectId) : 'var(--faint)'}" title="${fmtDate(s.firstAt)} → ${fmtDate(s.lastAt)}"></span></div></div>`).join('') || '<span class="faint">No sessions in the last 30 days.</span>'}
-    <div class="lane faint small"><span></span><div class="row" style="justify-content:space-between"><span>${fmtDay(t0)}</span><span>${fmtDay(t0 + span / 2)}</span><span>today</span></div></div></div>
-  <h2>All sessions</h2><div class="panel" style="padding:4px 8px"><table class="t"><tr><th>Session</th><th>Project</th><th>When</th><th>Prompts</th><th>Context peak</th><th>Cost</th></tr>
-    ${sessions.slice(0, 200).map(s => `<tr><td><a href="#/chat/${s.sessionId}" style="color:inherit"><b>${esc(s.title || 'Untitled')}</b></a><div class="faint small">${esc(clipTxt(s.firstPrompt, 110))}</div></td><td class="small">${s.projectId ? `<span class="tag c" style="--c:${pcolor(s.projectId)}">${esc(projById(s.projectId)?.name)}</span>` : `<span class="faint">${esc((s.cwd || '').split(/[\\/]/).pop())}</span>`}</td>
-    <td class="small muted">${fmtDate(s.firstAt)}<br><span class="faint">→ ${ago(s.lastAt)} ago</span></td><td class="small">${s.turns}</td><td class="small">${s.compactions ? s.compactions + '× compacted' : ''}</td><td class="small">${s.cost != null ? '$' + s.cost.toFixed(2) : '—'}</td></tr>`).join('')}</table></div>`;
+// One filter row (range, project) scopes everything on the page. Spend is only what Claude Code
+// recorded for a session (its cost record); a session without one shows "—" and is never estimated.
+// Interactions here use their own data-h* attributes and listeners, so they stay out of ACT.
+let histCache = null, histAt = 0, histErr = null;
+const DAY = 86400000;
+const HS = { range: ['7', '30', '90', 'all'].includes(localStorage.db_histRange) ? localStorage.db_histRange : '30',
+  sort: ['spend', 'activity', 'commits', 'sessions'].includes(localStorage.db_histSort) ? localStorage.db_histSort : 'activity',
+  measure: 'turns', ssort: 'recent', q: '', group: localStorage.db_histGroup !== '0', table: false, open: new Set(), sel: null, day: null, limit: 40 };
+const H_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All time']];
+const H_SORTS = [['activity', 'Activity'], ['spend', 'Spend'], ['commits', 'Commits'], ['sessions', 'Sessions']];
+const H_MEASURES = { turns: ['Prompts', 'prompt', 'prompts'], tools: ['Tool calls', 'tool call', 'tool calls'], commits: ['Commits', 'commit', 'commits'] };
+const hDay = t => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
+const hKey = t => new Date(t).toISOString().slice(0, 10);
+const hDate = (t, y) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...(y ? { year: 'numeric' } : {}) });
+const hNum = n => n == null ? '—' : Math.round(n).toLocaleString();
+const hMoney = v => v == null ? '—' : '$' + (v >= 1000 ? Math.round(v).toLocaleString() : v.toFixed(2));
+const hUnit = (m, n) => `${hNum(n)} ${n === 1 ? H_MEASURES[m][1] : H_MEASURES[m][2]}`;
+const hPname = pid => pid === '-' ? 'Not in a project' : pid === '+' ? 'Other projects' : projById(pid)?.name || histCache?.projects.find(p => p.id === pid)?.name || pid;
+const hPcolor = pid => pid === '-' || pid === '+' ? 'var(--text-tertiary)' : pcolor(pid);
+// plot width available to the chart and heat map: measured once drawn, estimated before that
+function hWidth() {
+  const el = $('#hplotw'); if (el && el.clientWidth) return el.clientWidth;
+  const vw = $('#view'); const w = vw ? vw.clientWidth : innerWidth;
+  return Math.max(200, w - (isMobile() ? (innerWidth < 600 ? 24 : 32) : 48) - 34 - 40);
 }
+// the width the last render laid out for; a later render measures again and redraws if it moved
+let histUsedW = 0;
+function histCheckWidth() { if (S.route.view === 'history' && histCache && Math.abs(hWidth() - histUsedW) >= 14) histRerender(); }
+
+// Everything the page shows, for the current range and project, computed once per render.
+function histModel(h) {
+  const pf = S.histProject; const inP = pid => !pf || (pf === '-' ? !pid : pid === pf);
+  const today = hDay(Date.now()); const end = today + DAY;
+  let start;
+  if (HS.range === 'all') { let first = today; for (const s of h.sessions) if (inP(s.projectId) && s.firstAt) first = Math.min(first, hDay(s.firstAt));
+    for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) first = Math.min(first, hDay(c.at)); start = first; }
+  else start = today - (Number(HS.range) - 1) * DAY;
+  const sk = hKey(start);
+  const sessions = [];
+  for (const s of h.sessions) {
+    if (!inP(s.projectId) || !s.lastAt || s.lastAt < start) continue;
+    let turns = 0, tools = 0; const days = {};
+    for (const [k, v] of Object.entries(s.days || {})) if (k >= sk) { turns += v.turns; tools += v.tools; days[k] = v; }
+    sessions.push({ ...s, pid: s.projectId || '-', rTurns: turns, rTools: tools, rDays: days });
+  }
+  // commits: git reads a limited window, so a project without a snapshot is unknown, not zero
+  const gitKnown = pid => pid !== '-' && !!(h.commits && h.commits[pid]);
+  const commits = [];
+  for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) if (c.at >= start && c.at < end) commits.push({ ...c, pid });
+  const commitsKnown = pf ? gitKnown(pf) : Object.keys(h.commits || {}).length > 0;
+  const commitWindow = h.commitDays || 120;
+  const commitsPartial = commitsKnown && (end - start) / DAY > commitWindow;
+  // per day, per project
+  const daily = {};
+  const dayOf = k => daily[k] ||= { turns: {}, tools: {}, commits: {}, sessions: new Set() };
+  for (const s of sessions) for (const [k, v] of Object.entries(s.rDays)) { const d = dayOf(k); d.turns[s.pid] = (d.turns[s.pid] || 0) + v.turns; d.tools[s.pid] = (d.tools[s.pid] || 0) + v.tools; d.sessions.add(s.sessionId); }
+  for (const c of commits) { const d = dayOf(hKey(c.at)); d.commits[c.pid] = (d.commits[c.pid] || 0) + 1; }
+  // per project
+  const proj = {};
+  const P = pid => proj[pid] ||= { pid, sessions: 0, turns: 0, tools: 0, cost: 0, costN: 0, commits: gitKnown(pid) ? 0 : null, lastAt: 0, names: {} };
+  for (const s of sessions) { const p = P(s.pid); p.sessions++; p.turns += s.rTurns; p.tools += s.rTools; if (s.cost != null) { p.cost += s.cost; p.costN++; } p.lastAt = Math.max(p.lastAt, s.lastAt);
+    const n = (s.title || '').trim(); if (n) p.names[n] = (p.names[n] || 0) + 1; }
+  for (const c of commits) { const p = P(c.pid); p.commits = (p.commits || 0) + 1; p.lastAt = Math.max(p.lastAt, c.at); }
+  const costN = sessions.filter(s => s.cost != null).length;
+  return { pf, start, end, today, sessions, commits, commitsKnown, commitsPartial, commitWindow, daily, proj: Object.values(proj),
+    turns: sessions.reduce((a, s) => a + s.rTurns, 0), tools: sessions.reduce((a, s) => a + s.rTools, 0),
+    cost: costN ? sessions.reduce((a, s) => a + (s.cost || 0), 0) : null, costN, activeDays: Object.values(daily).filter(d => d.sessions.size).length };
+}
+
+// Bins for the column chart: days when they fit, otherwise weeks, otherwise months.
+function histBins(m) {
+  const days = Math.round((m.end - m.start) / DAY); const w = hWidth();
+  const unit = w / days >= 10 ? 'day' : w / Math.ceil(days / 7) >= 10 ? 'week' : 'month';
+  const bins = [];
+  if (unit === 'day') for (let t = m.start; t < m.end; t += DAY) bins.push({ a: t, b: t + DAY });
+  else if (unit === 'week') for (let b = m.end; b > m.start; b -= 7 * DAY) bins.unshift({ a: Math.max(m.start, b - 7 * DAY), b });
+  else { const d = new Date(m.start); let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+    while (t < m.end) { const n = new Date(t); const nx = Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 1); bins.push({ a: Math.max(t, m.start), b: Math.min(nx, m.end) }); t = nx; } }
+  for (const bin of bins) {
+    bin.turns = {}; bin.tools = {}; bin.commits = {}; bin.sessions = new Set();
+    for (let t = bin.a; t < bin.b; t += DAY) { const d = m.daily[hKey(t)]; if (!d) continue;
+      for (const k of ['turns', 'tools', 'commits']) for (const [pid, v] of Object.entries(d[k])) bin[k][pid] = (bin[k][pid] || 0) + v;
+      for (const s of d.sessions) bin.sessions.add(s); }
+    bin.label = unit === 'day' ? hDate(bin.a) : unit === 'week' ? `${hDate(bin.a)} – ${hDate(bin.b - DAY)}` : new Date(bin.a).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    bin.short = unit === 'month' ? new Date(bin.a).toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' }) : hDate(bin.a);
+  }
+  return { unit, bins };
+}
+const hSum = o => Object.values(o).reduce((a, v) => a + v, 0);
+// axis maximum whose half is a whole number too
+const hNice = v => { if (v <= 10) return Math.max(2, Math.ceil(v / 2) * 2); const p = 10 ** Math.floor(Math.log10(v)); const f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 4 ? 4 : f <= 5 ? 5 : f <= 6 ? 6 : f <= 8 ? 8 : 10) * p; };
+const hAxis = n => n >= 10000 ? Math.round(n / 1000) + 'K' : n.toLocaleString();
+
+function viewHistory() {
+  // refresh once a minute; after a failure wait 15 s, so an error screen never turns into a request loop
+  if ((!histCache && !histErr) || Date.now() - histAt > (histErr ? 15000 : 60000)) {
+    histAt = Date.now();
+    api('GET', '/api/history').then(h => { histCache = h; histErr = null; render(true); }).catch(e => { histErr = e.message || String(e); if (!histCache) render(true); else fail(e); });
+  }
+  const head = sub => `<div class="head"><div><h1>History</h1><div class="sub">${sub}</div></div></div>`;
+  if (!histCache && histErr) return `${head('—')}<div class="empty"><b>Couldn't load history</b>${esc(histErr)}<div style="margin-top:12px"><button class="btn" data-hretry>Try again</button></div></div>`;
+  if (!histCache) return `${head('Loading…')}<div class="empty"><b>Loading history</b>Reading session transcripts and git logs.</div>`;
+  const h = histCache; const m = histModel(h); const pf = m.pf;
+  histUsedW = hWidth(); requestAnimationFrame(histCheckWidth);
+  const pfName = pf ? hPname(pf) : 'All projects';
+  const filters = `<div class="hfilters" role="group" aria-label="History filters">
+    <div class="seg" role="group" aria-label="Range">${H_RANGES.map(([k, l]) => `<button type="button" class="btn sm ${HS.range === k ? 'on' : ''}" data-hrange="${k}" aria-pressed="${HS.range === k}">${l}</button>`).join('')}</div>
+    <select data-hproj aria-label="Project"><option value="">All projects</option>${h.projects.map(p => `<option value="${esc(p.id)}" ${pf === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}<option value="-" ${pf === '-' ? 'selected' : ''}>Not in a project</option></select></div>`;
+  const kpis = `<div class="kpis hkpis">
+    <div class="kpi"><div class="l">Sessions</div><div class="v">${hNum(m.sessions.length)}</div><div class="s">${m.activeDays} active ${m.activeDays === 1 ? 'day' : 'days'}</div></div>
+    <div class="kpi"><div class="l">Prompts</div><div class="v">${hNum(m.turns)}</div><div class="s">${hNum(m.tools)} tool calls</div></div>
+    <div class="kpi"><div class="l">Commits</div><div class="v">${m.commitsKnown ? hNum(m.commits.length) : '—'}</div><div class="s">${!m.commitsKnown ? (pf === '-' ? 'not tracked outside projects' : 'no git data') : m.commitsPartial ? `last ${m.commitWindow} days only` : 'all branches'}</div></div>
+    <div class="kpi"><div class="l">Recorded spend</div><div class="v">${hMoney(m.cost)}</div><div class="s">${m.sessions.length ? `recorded for ${m.costN} of ${m.sessions.length}` : 'no sessions'}</div></div></div>`;
+  const rangeTxt = `${hDate(m.start, true)} – ${hDate(m.today, true)}`;
+  if (!m.sessions.length && !m.commits.length) return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
+    <div class="empty" style="margin-top:var(--s6)"><b>No activity in this range</b>${HS.range === 'all' ? 'No sessions have been recorded for this filter.' : 'Try a longer range or another project.'}</div>`;
+  const sessHtml = histSessions(m);
+  return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
+    ${histChart(m)}
+    ${histHeat(h, m)}
+    ${histProjects(m)}
+    <h2>Sessions <span class="cnt" id="hscnt">${histSessions.cnt}</span></h2>
+    <div class="hsbar"><input type="search" data-hq value="${esc(HS.q)}" placeholder="Filter by name, prompt or folder" aria-label="Filter sessions">
+      <select data-hss aria-label="Sort sessions">${[['recent', 'Most recent'], ['spend', 'Recorded spend'], ['turns', 'Most prompts']].map(([k, l]) => `<option value="${k}" ${HS.ssort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="chk"><input type="checkbox" data-hgroup ${HS.group ? 'checked' : ''}> Group repeated names</label></div>
+    <div class="panel hsess" id="hsess">${sessHtml}</div>
+    <div class="note hnote">Spend is the cost Claude Code recorded in each session's transcript, counted in full for every session active in the range. Sessions without a cost record show — and are not estimated. Commits come from git (all branches, last ${m.commitWindow} days).</div>`;
+}
+
+// ---- column chart: one measure, stacked by project, one axis; tap a column for its exact values ----
+function histChart(m) {
+  const me = HS.measure; const { unit, bins } = histBins(m);
+  const tot = {}; for (const b of bins) for (const [pid, v] of Object.entries(b[me])) tot[pid] = (tot[pid] || 0) + v;
+  // at most six named projects; the rest fold into one "Other" series
+  const ranked = Object.entries(tot).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([pid]) => pid);
+  const named = ranked.filter(p => p !== '-').slice(0, 6); const rest = ranked.filter(p => !named.includes(p));
+  const restKey = rest.length ? (rest.every(p => p === '-') ? '-' : '+') : null;
+  const series = restKey ? [...named, restKey] : named; const fold = pid => named.includes(pid) ? pid : restKey;
+  for (const b of bins) { b.ser = {}; for (const [pid, v] of Object.entries(b[me])) if (v) { const k = fold(pid); b.ser[k] = (b.ser[k] || 0) + v; } b.total = hSum(b[me]); }
+  const max = hNice(Math.max(1, ...bins.map(b => b.total)));
+  if (HS.sel == null || HS.sel >= bins.length) HS.sel = bins.length - 1;
+  histChart.last = { bins, series, me, unit, ck: m.commitsKnown };
+  const unitTxt = { day: 'per day', week: 'per week', month: 'per month' }[unit];
+  const mBtns = Object.entries(H_MEASURES).map(([k, [l]]) => { const off = k === 'commits' && !m.commitsKnown;
+    return `<button type="button" class="btn sm ${me === k ? 'on' : ''}" data-hmeasure="${k}" aria-pressed="${me === k}" ${off ? 'disabled title="No git data for this filter"' : ''}>${l}</button>`; }).join('');
+  const legend = series.length > 1 ? `<div class="legend hlegend">${series.map(pid => `<span><i style="background:${hPcolor(pid)}"></i>${esc(hPname(pid))}</span>`).join('')}</div>` : '';
+  const head = `<h2 class="hh">${H_MEASURES[me][0]} ${unitTxt}<span class="act"><span class="seg" role="group" aria-label="Measure">${mBtns}</span>
+    <button type="button" class="btn sm ghost" data-htable aria-pressed="${HS.table}" title="${HS.table ? 'Show the chart' : 'Show the values as a table'}">${ic(HS.table ? 'activity' : 'list', 14)}${HS.table ? 'Chart' : 'Table'}</button></span></h2>`;
+  if (HS.table) return `${head}<div class="panel hpad0"><table class="t htab"><tr><th>${unit === 'day' ? 'Day' : unit === 'week' ? 'Week' : 'Month'}</th><th class="n">Prompts</th><th class="n">Tool calls</th><th class="n">Commits</th><th class="n">Sessions</th></tr>
+    ${bins.slice().reverse().map(b => `<tr><td>${esc(b.label)}</td><td class="n">${hNum(hSum(b.turns))}</td><td class="n">${hNum(hSum(b.tools))}</td><td class="n">${m.commitsKnown ? hNum(hSum(b.commits)) : '—'}</td><td class="n">${b.sessions.size}</td></tr>`).join('')}</table></div>`;
+  const every = Math.max(1, Math.ceil(bins.length / Math.max(2, Math.floor(hWidth() / 64))));
+  const cols = bins.map((b, i) => {
+    const segs = series.filter(pid => b.ser[pid]).map(pid => `<i style="flex-grow:${b.ser[pid]};background:${hPcolor(pid)}"></i>`).join('');
+    return `<button type="button" class="hcol ${i === HS.sel ? 'on' : ''}" data-hbin="${i}" tabindex="${i === HS.sel ? 0 : -1}" aria-label="${esc(b.label)}: ${esc(hUnit(me, b.total))}"><span class="stk" style="height:${b.total / max * 100}%">${segs}</span></button>`;
+  }).join('');
+  // labels counted back from the newest bin, so the latest period is always named
+  const xl = bins.map((b, i) => (bins.length - 1 - i) % every === 0 ? `<span style="grid-column:${i + 1}" class="${i === 0 ? 'first' : i === bins.length - 1 ? 'last' : ''}">${esc(b.short)}</span>` : '').join('');
+  return `${head}<div class="panel hchartp">${legend}
+    <div class="hchart"><div class="hy" aria-hidden="true"><span style="bottom:100%">${hAxis(max)}</span><span style="bottom:50%">${hAxis(max / 2)}</span><span style="bottom:0">0</span></div>
+      <div class="hplot" id="hplotw"><i class="hg" style="bottom:50%"></i><i class="hg" style="bottom:100%"></i>
+        <div class="hcols" role="group" aria-label="${H_MEASURES[me][0]} ${unitTxt}" style="grid-template-columns:repeat(${bins.length},minmax(0,1fr))">${cols}</div></div>
+      <div></div><div class="hx" aria-hidden="true" style="grid-template-columns:repeat(${bins.length},minmax(0,1fr))">${xl}</div></div>
+    <div class="hread" id="hread" aria-live="polite">${histReadout()}</div></div>`;
+}
+function histReadout() {
+  const L = histChart.last; if (!L) return ''; const b = L.bins[HS.sel]; if (!b) return '';
+  const parts = L.series.filter(pid => b.ser[pid]).map(pid => `<span><i style="background:${hPcolor(pid)}"></i><b>${hNum(b.ser[pid])}</b> ${esc(hPname(pid))}</span>`).join('');
+  const other = Object.keys(H_MEASURES).filter(k => k !== L.me).map(k => k === 'commits' && !L.ck ? '' : hUnit(k, hSum(b[k]))).filter(Boolean);
+  return `<div class="hrv"><b>${hNum(b.total)}</b> ${b.total === 1 ? H_MEASURES[L.me][1] : H_MEASURES[L.me][2]}<span class="faint"> · ${esc(b.label)}</span></div>
+    <div class="hrs faint">${[...other, `${b.sessions.size} ${b.sessions.size === 1 ? 'session' : 'sessions'}`].join(' · ')}</div>
+    ${L.series.length > 1 && parts ? `<div class="legend hrp">${parts}</div>` : ''}`;
+}
+function histSelect(i, focus) {
+  const L = histChart.last; if (!L || i < 0 || i >= L.bins.length) return; HS.sel = i;
+  for (const c of $$('#view .hcol')) { const on = Number(c.dataset.hbin) === i; c.classList.toggle('on', on); c.tabIndex = on ? 0 : -1; if (on && focus) c.focus(); }
+  const r = $('#hread'); if (r) r.innerHTML = histReadout();
+}
+
+// ---- heat map: as many weeks as fit the width (up to a year), one cell per day ----
+function histHeat(h, m) {
+  const me = HS.measure; const cell = isMobile() ? 14 : 12, gap = 2;
+  const weeks = Math.max(4, Math.min(53, Math.floor((hWidth() + 40 - 30 + gap) / (cell + gap))));
+  const pf = m.pf; const inP = pid => !pf || (pf === '-' ? !pid : pid === pf);
+  // the heat map covers its own span (not the range), so it reads the raw data
+  const val = {};
+  if (me === 'commits') { for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const k = hKey(c.at); val[k] = (val[k] || 0) + 1; } }
+  else for (const s of h.sessions) if (inP(s.projectId)) for (const [k, v] of Object.entries(s.days || {})) val[k] = (val[k] || 0) + v[me];
+  const wd = (new Date(m.today).getUTCDay() + 6) % 7; // Monday = 0
+  const first = m.today - (wd + 7 * (weeks - 1)) * DAY;
+  let max = 0; for (let t = first; t <= m.today; t += DAY) max = Math.max(max, val[hKey(t)] || 0);
+  // five steps on a square-root scale, so a few busy days don't wash out the rest
+  const th = [1, .25, .5, .75].map((f, i) => i === 0 ? 1 : Math.max(2, Math.ceil(max * f * f)));
+  const lvl = v => !v ? 0 : v >= th[3] ? 4 : v >= th[2] ? 3 : v >= th[1] ? 2 : 1;
+  let cells = '', months = '';
+  for (let w = 0; w < weeks; w++) {
+    const ws = first + w * 7 * DAY; const d = new Date(ws);
+    if (d.getUTCDate() <= 7 && w > 0 || w === 0) months += `<span style="grid-column:${w + 1}">${w === 0 && d.getUTCDate() > 14 ? '' : d.toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' })}</span>`;
+    for (let i = 0; i < 7; i++) { const t = ws + i * DAY; if (t > m.today) { cells += '<i class="fut"></i>'; continue; } const k = hKey(t); const v = val[k] || 0;
+      cells += `<i class="l${lvl(v)} ${HS.day === k ? 'on' : ''}" data-hday="${k}" data-v="${v}"></i>`; }
+  }
+  const sel = HS.day && HS.day >= hKey(first) ? HS.day : null;
+  const unitTxt = H_MEASURES[me][2];
+  const rng = n => `${hNum(n[0])}${n[1] > n[0] ? '–' + hNum(n[1]) : ''}`;
+  const keyRows = max ? [[0, 0], [1, th[1] - 1], [th[1], th[2] - 1], [th[2], th[3] - 1], [th[3], max]].map((r, i) => r[1] < r[0] && i ? '' : `<span><i class="l${i}"></i>${i ? rng(r) : '0'}</span>`).join('') : '';
+  return `<h2>Daily ${unitTxt}, last ${weeks} weeks</h2><div class="panel hheatp">
+    <div class="hheat" style="--cell:${cell}px;--weeks:${weeks}">
+      <div class="hmon" aria-hidden="true">${months}</div>
+      <div class="hwd" aria-hidden="true"><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span></span></div>
+      <div class="hcells" role="img" aria-label="Daily ${unitTxt} for the last ${weeks} weeks; the table view and the session list carry the values">${cells}</div></div>
+    <div class="hheatf"><div class="hday" id="hday" aria-live="polite">${sel ? histDayTxt(sel, val[sel] || 0) : `<span class="faint">${isMobile() ? 'Tap' : 'Select'} a day for its value</span>`}</div>
+      ${keyRows ? `<div class="legend hkey" aria-label="Scale">${keyRows}</div>` : ''}</div></div>`;
+}
+const histDayTxt = (k, v) => `<b>${hNum(v)}</b> ${v === 1 ? H_MEASURES[HS.measure][1] : H_MEASURES[HS.measure][2]}<span class="faint"> · ${new Date(k + 'T00:00:00Z').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span>`;
+
+// ---- projects: expandable rows, sortable ----
+function histProjects(m) {
+  if (!m.proj.length) return '';
+  const key = { spend: p => p.costN ? p.cost : -1, activity: p => p.turns, commits: p => p.commits ?? -1, sessions: p => p.sessions }[HS.sort];
+  const rows = m.proj.slice().sort((a, b) => key(b) - key(a) || b.lastAt - a.lastAt);
+  const cell = (k, label, v) => `<span class="hm ${HS.sort === k ? 'on' : ''}"><span class="hml">${label}</span>${v}</span>`;
+  return `<h2 class="hh">Projects <span class="cnt">${rows.length}</span><span class="act"><span class="seg" role="group" aria-label="Sort projects by">${H_SORTS.map(([k, l]) => `<button type="button" class="btn sm ${HS.sort === k ? 'on' : ''}" data-hsort="${k}" aria-pressed="${HS.sort === k}">${l}</button>`).join('')}</span></span></h2>
+  <div class="panel hprojs">${rows.map(p => {
+    const open = HS.open.has('p:' + p.pid);
+    const names = Object.entries(p.names).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const meta = projById(p.pid);
+    return `<div class="hprow ${open ? 'open' : ''}"><button type="button" class="hph" data-hopen="p:${esc(p.pid)}" aria-expanded="${open}">
+      <span class="sq" style="--c:${hPcolor(p.pid)}"></span><span class="hpn">${esc(hPname(p.pid))}</span>
+      ${cell('activity', 'Prompts', hNum(p.turns))}${cell('sessions', 'Sessions', hNum(p.sessions))}${cell('commits', 'Commits', hNum(p.commits))}${cell('spend', 'Spend', p.costN ? hMoney(p.cost) : '—')}
+      ${ic('chevron-down', 16)}</button>
+      ${open ? `<div class="hpd"><dl class="hdl">
+        <div><dt>Sessions</dt><dd>${hNum(p.sessions)}</dd></div><div><dt>Prompts</dt><dd>${hNum(p.turns)}</dd></div><div><dt>Tool calls</dt><dd>${hNum(p.tools)}</dd></div>
+        <div><dt>Commits</dt><dd>${hNum(p.commits)}</dd></div><div><dt>Recorded spend</dt><dd>${p.costN ? hMoney(p.cost) : '—'}</dd></div><div><dt>Cost records</dt><dd>${p.costN} of ${p.sessions}</dd></div>
+        <div><dt>Last active</dt><dd>${p.lastAt ? fmtDate(p.lastAt) : '—'}</dd></div></dl>
+        ${names.length ? `<div class="hpnames"><span class="faint">Most used session names</span> ${names.map(([n, c]) => `<span class="tag">${esc(n)}${c > 1 ? ` <span class="num">×${c}</span>` : ''}</span>`).join(' ')}</div>` : ''}
+        <div class="hpacts">${meta ? `<a class="btn sm" href="#/p/${esc(p.pid)}">${ic('folder-open', 14)}Open project</a>` : ''}<button type="button" class="btn sm ghost" data-hfocus="${esc(p.pid)}">${ic('filter', 14)}Show only this</button></div></div>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+
+// ---- sessions: a filterable chronological list; repeated names fold into one expandable row ----
+function histSessions(m) {
+  const q = HS.q.trim().toLowerCase();
+  let list = m.sessions;
+  if (q) list = list.filter(s => [s.title, s.firstPrompt, s.cwd, hPname(s.pid), s.branch].some(x => x && String(x).toLowerCase().includes(q)));
+  // group by name within a project; untitled sessions stay on their own
+  let rows = [];
+  if (HS.group) { const g = new Map();
+    for (const s of list) { const n = (s.title || '').trim(); const k = n ? s.pid + '|' + n : s.sessionId; if (!g.has(k)) { const r = { key: k, items: [] }; g.set(k, r); rows.push(r); } g.get(k).items.push(s); } }
+  else rows = list.map(s => ({ key: s.sessionId, items: [s] }));
+  for (const r of rows) { const it = r.items; r.lastAt = Math.max(...it.map(s => s.lastAt)); r.firstAt = Math.min(...it.map(s => s.firstAt || s.lastAt)); r.turns = it.reduce((a, s) => a + s.rTurns, 0);
+    r.costN = it.filter(s => s.cost != null).length; r.cost = r.costN ? it.reduce((a, s) => a + (s.cost || 0), 0) : null; }
+  const k = { recent: r => r.lastAt, spend: r => r.cost ?? -1, turns: r => r.turns }[HS.ssort];
+  rows.sort((a, b) => k(b) - k(a) || b.lastAt - a.lastAt);
+  const cnt = `${list.length}${rows.length !== list.length ? ` in ${rows.length} rows` : ''}`; histSessions.cnt = cnt; const c = $('#hscnt'); if (c) c.textContent = cnt;
+  if (!rows.length) return `<div class="empty small"><b>No sessions match</b>${q ? 'Try another word, or clear the filter.' : 'No sessions in this range.'}</div>`;
+  const shown = rows.slice(0, HS.limit); let lastDay = null;
+  const sub = s => `${s.cwd ? `<span class="mono">${esc(s.cwd.split(/[\\/]/).filter(Boolean).pop())}</span> · ` : ''}${fmtDate(s.firstAt)} → ${fmtDate(s.lastAt)}`;
+  const one = (s, inner) => `<a class="hsr ${inner ? 'in' : ''}" href="#/chat/${esc(s.sessionId)}">
+      <span class="hst">${inner ? '' : `<span class="sq" style="--c:${hPcolor(s.pid)}"></span>`}<b>${esc(s.title || clipTxt(s.firstPrompt, 70) || s.sessionId.slice(0, 8))}</b></span>
+      <span class="hsv"><span>${hUnit('turns', s.rTurns)}</span><span class="hcost" ${s.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(s.cost)}</span></span>
+      <span class="hss">${inner ? '' : `${esc(hPname(s.pid))} · `}${sub(s)}</span>
+      ${s.title && s.firstPrompt && !inner ? `<span class="hsp">${esc(clipTxt(s.firstPrompt, 160))}</span>` : ''}</a>`;
+  return shown.map(r => {
+    let day = '';
+    // the list shows local times, so it groups by local day
+    if (HS.ssort === 'recent') { const d = new Date(r.lastAt).toDateString(); if (d !== lastDay) { lastDay = d; const t0 = new Date(); t0.setHours(0, 0, 0, 0); const t1 = new Date(r.lastAt); t1.setHours(0, 0, 0, 0); const dd = Math.round((t0 - t1) / DAY);
+      day = `<div class="hsday">${dd === 0 ? 'Today' : dd === 1 ? 'Yesterday' : t1.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</div>`; } }
+    if (r.items.length === 1) return day + one(r.items[0]);
+    const s0 = r.items[0]; const open = HS.open.has('s:' + r.key);
+    return `${day}<div class="hsg ${open ? 'open' : ''}"><button type="button" class="hsr" data-hopen="s:${esc(r.key)}" aria-expanded="${open}">
+      <span class="hst"><span class="sq" style="--c:${hPcolor(s0.pid)}"></span><b>${esc(s0.title)}</b><span class="tag">${r.items.length} sessions</span></span>
+      <span class="hsv"><span>${hUnit('turns', r.turns)}</span><span class="hcost" ${r.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(r.cost)}</span>${ic('chevron-down', 16)}</span>
+      <span class="hss">${esc(hPname(s0.pid))} · ${fmtDate(r.firstAt)} → ${fmtDate(r.lastAt)}${r.cost != null && r.costN < r.items.length ? ` · cost recorded for ${r.costN} of ${r.items.length}` : ''}</span></button>
+      ${open ? `<div class="hsgi">${r.items.map(s => one(s, true)).join('')}</div>` : ''}</div>`;
+  }).join('') + (rows.length > shown.length ? `<div class="hsmore"><button type="button" class="btn" data-hmore>Show ${Math.min(40, rows.length - shown.length)} more <span class="faint">of ${rows.length - shown.length}</span></button></div>` : '');
+}
+
+// re-render keeping the scroll position (the phone scrolls the page, the desktop scrolls #view)
+function histRerender() {
+  const vw = $('#view'), se = document.scrollingElement; const a = vw.scrollTop, b = se.scrollTop;
+  render(true); vw.scrollTop = a; se.scrollTop = b;
+}
+document.addEventListener('click', e => {
+  if (S.route.view !== 'history') return;
+  const t = e.target.closest('[data-hrange],[data-hsort],[data-hmeasure],[data-hopen],[data-hbin],[data-hday],[data-hmore],[data-htable],[data-hretry],[data-hfocus]'); if (!t) return;
+  const d = t.dataset;
+  if (d.hbin != null) return histSelect(Number(d.hbin));
+  if (d.hday != null) { HS.day = d.hday; for (const c of $$('#view .hcells i.on')) c.classList.remove('on'); t.classList.add('on'); const el = $('#hday'); if (el) el.innerHTML = histDayTxt(d.hday, Number(d.v) || 0); return; }
+  if (d.hrange) { HS.range = d.hrange; localStorage.db_histRange = d.hrange; HS.sel = null; HS.limit = 40; }
+  else if (d.hsort) { HS.sort = d.hsort; localStorage.db_histSort = d.hsort; }
+  else if (d.hmeasure) HS.measure = d.hmeasure;
+  else if (d.htable != null) HS.table = !HS.table;
+  else if (d.hopen) { if (HS.open.has(d.hopen)) HS.open.delete(d.hopen); else HS.open.add(d.hopen); }
+  else if (d.hmore != null) HS.limit += 40;
+  else if (d.hfocus) { S.histProject = d.hfocus; HS.sel = null; }
+  else if (d.hretry != null) { histAt = 0; histErr = null; }
+  histRerender();
+});
+document.addEventListener('change', e => {
+  if (S.route.view !== 'history') return; const el = e.target;
+  if (el.matches('[data-hproj]')) { S.histProject = el.value; HS.sel = null; HS.limit = 40; histRerender(); }
+  else if (el.matches('[data-hss]')) { HS.ssort = el.value; histRerender(); }
+  else if (el.matches('[data-hgroup]')) { HS.group = el.checked; localStorage.db_histGroup = el.checked ? '1' : '0'; histRerender(); }
+});
+// typing filters the list in place, so the field keeps focus
+document.addEventListener('input', e => {
+  if (S.route.view !== 'history' || !e.target.matches('[data-hq]') || !histCache) return;
+  HS.q = e.target.value; HS.limit = 40; const box = $('#hsess'); if (box) box.innerHTML = histSessions(histModel(histCache));
+});
+// arrow keys move along the chart's columns (one tab stop for the whole chart)
+document.addEventListener('keydown', e => {
+  const c = e.target.closest && e.target.closest('.hcol'); if (!c || !histChart.last) return;
+  const n = histChart.last.bins.length; const i = Number(c.dataset.hbin);
+  const j = e.key === 'ArrowLeft' ? i - 1 : e.key === 'ArrowRight' ? i + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null;
+  if (j == null) return; e.preventDefault(); histSelect(Math.max(0, Math.min(n - 1, j)), true);
+});
+// the chart's bins and the heat map's weeks follow the width
+{ let raf = 0; new ResizeObserver(() => { cancelAnimationFrame(raf); raf = requestAnimationFrame(histCheckWidth); }).observe($('#view')); }
 const clipTxt = (s, n) => !s ? '' : s.length > n ? s.slice(0, n - 1) + '…' : s;
 
 // ================= SETUP =================
