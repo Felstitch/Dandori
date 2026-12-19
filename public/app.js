@@ -119,19 +119,38 @@ const asTarget = () => S.route.view !== 'assistant' || S.route.sid === 'new' ? n
 const isChatView = () => S.route.view === 'chat' || !!asTarget();
 const chatSid = () => S.route.view === 'chat' ? S.route.sid : asTarget();
 
+// ---------------- connection: offline marking (this device lost the server; agents keep running) ----------------
+function markOffline() {
+  if (!S.lostAt) S.lostAt = Date.now(); document.body.classList.add('offline');
+  const m = $('#mConn'); m.hidden = false; m.innerHTML = ic('wifi-off', 14) + '<span>Offline</span>'; m.title = `Can't reach the Dandori server since ${new Date(S.lostAt).toLocaleTimeString()}. Agents keep running; showing what was last loaded. Retrying.`;
+  renderStale();
+}
+function renderStale() {
+  let el = $('#stale');
+  if (!S.lostAt) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'stale'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  const t = new Date(S.lostAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const html = `${ic('wifi-off', 14)}<span>This device can't reach Dandori since ${t}. What you see is from then; agents keep running on the PC. Retrying.</span>`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
 // ---------------- polling ----------------
 async function poll() {
   try {
-    S.state = await api('GET', '/api/state');
+    const res = await fetch('/api/state'); const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.error) throw new Error(j.error || res.statusText);
+    S.state = j;
+    // served by the service worker from this device's last copy: show it, but as stale
+    if (res.headers.get('x-dandori-cache')) { markOffline(); render(); return; }
     $('#live').classList.remove('down'); $('#live span').textContent = 'Service operational'; $('#live').title = 'Connected to the Dandori server';
-    S.lostAt = null; $('#mConn').hidden = true; document.body.classList.remove('offline');
+    const was = S.lostAt; S.lostAt = null; $('#mConn').hidden = true; document.body.classList.remove('offline'); if (was) { renderStale(); if (isChatView()) chatFetch(false); }
+    webNotify(S.state);
     if (S.route.view === 'project') await loadProject(S.route.id);
     if (S.route.view === 'pipeline' && pipePid()) await loadProject(pipePid());
     render();
   } catch (e) {
     // the phone shows that this device lost the server, which is not the same as agents stopping
-    if (!S.lostAt) S.lostAt = Date.now(); document.body.classList.add('offline');
-    const m = $('#mConn'); m.hidden = false; m.innerHTML = ic('wifi-off', 14) + '<span>Offline</span>'; m.title = `Can't reach the Dandori server since ${new Date(S.lostAt).toLocaleTimeString()}. Agents keep running; showing what was last loaded. Retrying.`;
+    markOffline();
     $('#live').classList.add('down'); $('#live span').textContent = 'Disconnected'; $('#live').title = 'Cannot reach the Dandori server. Retrying every few seconds.'; }
 }
 async function loadProject(id, force) {
@@ -1414,7 +1433,12 @@ function acctProvSync() {
 function viewSettings() {
   const a = S.state.app; const n = a.notify; const u = S.state.usage;
   const appOnly = IS_APP ? '' : 'off';
-  const nOff = !n.enabled || !IS_APP ? 'off' : '';
+  const nOff = !n.enabled || (!IS_APP && !webNotifyOn()) ? 'off' : '';
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const webDesc = perm === 'granted' ? 'System notifications while Dandori is in the background, and banners while you are looking at it. Each opens the agent it is about.'
+    : perm === 'denied' ? 'System notifications are blocked in this browser\'s settings; banners still appear while Dandori is open.'
+    : perm === 'unsupported' ? 'This browser can\'t show system notifications, so banners appear while Dandori is open. On iPhone, add Dandori to the Home Screen first.'
+    : 'Turning this on asks the browser for permission. Banners appear while Dandori is open either way.';
   return `<div class="head"><div><h1>Settings</h1><div class="sub">How Dandori runs, what it tells you about, and your Claude plan usage.</div></div></div>
   <div class="settings">
   ${IS_APP ? '' : `<div class="note">You're viewing Dandori in a browser. Tray, startup and desktop notification options take effect in the Dandori desktop app (<span class="mono">Start Dandori App.cmd</span>); you can still change them here.</div>`}
@@ -1425,6 +1449,7 @@ function viewSettings() {
   </div>
   <h2>Phone &amp; remote access</h2>${remotePanel()}
   <h2>Notifications</h2><div class="panel">
+    ${IS_APP ? '' : srow('Notifications on this device', webDesc, `<label class="switch"><input type="checkbox" id="webnotify" ${webNotifyOn() ? 'checked' : ''}><i></i></label>`)}
     ${srow('Desktop notifications', 'Windows notifications from Dandori. Clicking one opens the agent or item it is about.', sw('notify.enabled', n.enabled), appOnly)}
     ${srow('An agent needs you', 'Permission prompts, questions, and agents waiting on your answer.', sw('notify.needsYou', n.needsYou), 'sub ' + nOff)}
     ${srow('An agent finishes', 'An agent finished working and is idle.', sw('notify.finished', n.finished), 'sub ' + nOff)}
@@ -1916,6 +1941,7 @@ document.addEventListener('change', e => {
     });
   }
   if (el.dataset.act === 'acctProv') { acctProvSync(); return; }
+  if (el.id === 'webnotify') { webNotifyEnable(el.checked); return; }
   if (el.dataset.act === 'histProject') { S.histProject = el.value; render(true); }
   if (el.dataset.act === 'pipeProject') { S.pipeProject = el.value; loadProject(el.value).then(() => render(true)); }
   if (el.name === 'where') { const c = $('#modal [data-custom]'); if (c) c.hidden = el.value !== 'custom'; }
@@ -2049,6 +2075,63 @@ document.addEventListener('keydown', e => {
   document.addEventListener('mouseout', e => { if (cur && !cur.contains(e.relatedTarget)) hide(); });
   document.addEventListener('mousedown', hide, true); window.addEventListener('blur', hide);
 })();
+
+// ---------------- notifications in a browser or on a phone (the desktop app has its own, in electron/main.js) ----------------
+// Same rules and settings as the desktop app: things that need you, agents that finished, agents that
+// stopped with an error. In view: a banner with Open. Away (tab hidden): a system notification if this
+// device allowed them. Each one opens the agent it is about.
+const WN = { attn: null, agents: new Map(), idleOnce: new Set(), runs: new Map() };
+const webNotifyOn = () => localStorage.db_webnotify === 'on';
+function notifyOut(title, body, hash) {
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    const opts = { body, icon: '/icons/icon-192.png', tag: hash, data: { hash } };
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification(title, opts)).catch(() => {});
+    else { try { const n = new Notification(title, opts); n.onclick = () => { window.focus(); location.hash = hash; n.close(); }; } catch {} }
+    return;
+  }
+  if (!document.hidden) banner(title, body, hash);
+}
+function banner(title, body, hash) {
+  let el = $('#notice'); if (!el) { el = document.createElement('div'); el.id = 'notice'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite'); document.body.appendChild(el); }
+  el.innerHTML = `<div class="nt"><b>${esc(title)}</b><span>${esc(body)}</span></div><a class="btn sm pri" href="${esc(hash)}">Open</a><button type="button" class="iconbtn" title="Dismiss" aria-label="Dismiss">${ic('x', 15)}</button>`;
+  el.className = 'on'; clearTimeout(el._h); el._h = setTimeout(() => el.className = '', 9000);
+  el.querySelector('a').onclick = () => { el.className = ''; }; el.querySelector('button').onclick = () => { el.className = ''; };
+}
+function webNotify(st) {
+  if (IS_APP || !st) return;
+  const n = (st.app && st.app.notify) || {}; const on = n.enabled !== false && webNotifyOn();
+  const first = WN.attn === null; const keys = new Set(st.attention.filter(a => a.level === 'high').map(a => a.key));
+  if (!first && on) for (const a of st.attention.filter(a => a.level === 'high')) {
+    if (WN.attn.has(a.key)) continue;
+    const needsYou = /^(perm|needs):/.test(a.key); if (needsYou ? !n.needsYou : !n.problems) continue;
+    const hash = a.ref && a.ref.session ? `#/chat/${a.ref.session}` : a.ref && a.ref.project ? `#/p/${a.ref.project}/${a.ref.tab || ''}` : a.ref && a.ref.view ? `#/${a.ref.view}` : '#/';
+    notifyOut(needsYou ? 'An agent needs you' : 'Dandori', a.text, hash);
+  }
+  WN.attn = keys;
+  for (const a of st.agents) {
+    const prev = WN.agents.get(a.sessionId);
+    if (a.state === 'idle' && (prev === 'working' || WN.idleOnce.has(a.sessionId))) {
+      if (WN.idleOnce.has(a.sessionId)) { WN.idleOnce.delete(a.sessionId); if (on && n.finished && !(S.route.view === 'chat' && S.route.sid === a.sessionId && !document.hidden)) notifyOut(`${a.name} finished`, 'It is idle and ready for its next message.', `#/chat/${a.sessionId}`); }
+      else { WN.idleOnce.add(a.sessionId); continue; }
+    } else WN.idleOnce.delete(a.sessionId);
+    WN.agents.set(a.sessionId, a.state);
+  }
+  // a Dandori agent whose process ended on an error
+  for (const r of st.runs || []) {
+    const failed = !r.alive && ((r.exitCode != null && r.exitCode !== 0) || (r.lastLog && r.lastLog.kind === 'error'));
+    const was = WN.runs.get(r.id); WN.runs.set(r.id, failed);
+    if (was === false && failed && on && n.problems && r.sessionId) notifyOut(`${(st.labels || {})[r.sessionId] || r.name} stopped with an error`, (r.lastLog && r.lastLog.text || '').slice(0, 140), `#/chat/${r.sessionId}`);
+  }
+}
+async function webNotifyEnable(on) {
+  if (on && 'Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch {} }
+  localStorage.db_webnotify = on ? 'on' : 'off'; render(true);
+}
+// offline copy and notification clicks (secure origins only: the Tailscale address or localhost)
+if (!IS_APP && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'goto') location.hash = e.data.hash; });
+}
 
 S.route = parseRoute();
 initShell(); a11yPass(); syncTitleBar();

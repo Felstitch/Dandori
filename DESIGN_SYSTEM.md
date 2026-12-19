@@ -697,6 +697,13 @@ Each agent in the monitoring grid. Panels sit in `.mongrid` (1px dividers). The 
 
 Opened from the top bar `.cmdk` or Ctrl+Shift+P. Every new action should also be reachable from the palette.
 
+### Connection and notifications
+
+- **Offline**: when this device can't reach the server, `#mConn` (phone top bar) and `#stale` (a strip under the top bar) say so and from when, and that agents keep running on the PC. A disconnected client is never shown as stopped agents. Polling retries every few seconds and clears both on reconnect.
+- **Offline copy**: `public/sw.js` (browsers on https or localhost; not the desktop app) is network first for everything, so an online device always gets current code and data. When the network fails it serves the last copy of the app, `/api/state`, projects, conversations and history, marked with `x-dandori-cache`; the page then shows the stale strip.
+- **Notifications outside the desktop app**: Settings > Notifications > *Notifications on this device* (per device). The same categories as the desktop app (needs you, finished, problems) plus agents that stopped with an error. In view: a `#notice` banner with **Open**. In the background: a system notification if the browser allows it. Both open the agent they are about. iPhone needs Dandori added to the Home Screen for system notifications.
+- **Text size**: below 840px the type tokens are in `rem` and, on iOS, the root follows Dynamic Type, so larger system text sizes apply. Layouts are checked at 131% text.
+
 ### Bottom sheet
 
 `openSheet(title, html)` / `closeSheet()` in `app.js`, rendered into `#sheet`. On phones it rises from the bottom (grab handle, up to 82dvh, safe area padding); on wide screens it is a small centred menu. Contents are ordinary links and `[data-act]` buttons: the sheet closes, then runs them. It adds a history entry, so the back gesture closes it. Rows use `.shrow` (48px, icon plus label; `.danger` gets a divider above). Use it for contextual actions and settings, not for navigation between sections.
