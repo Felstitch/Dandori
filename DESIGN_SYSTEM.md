@@ -600,6 +600,14 @@ Settings > Accounts lists every account (this computer's Claude sign-in first), 
 
 Model and effort lists come from the account's provider (`GET /api/accounts/:id/models`, cached 10 minutes); Claude-based accounts fall back to Claude's list, other providers to Default only, and nothing lists a model the provider does not offer. New agent shows **Account** whenever there is more than one, and its Model and Effort lists follow it; Ultracode is for Claude-based accounts only. A running agent's settings (strip and phone sheet) show its account and let you change model and effort; a change is reported only when the server confirms it. Claude model ids read as "Opus 5.5"; other providers' ids are shown as they are. When an account needs a newer agent host, the dialog says so before launching.
 
+### Project lead: accounts and team
+
+The project lead panel (`public/lead.js`, styles embedded there under `.leadp`) is part of the optional Lead feature.
+
+- **Accounts row** (`.leadp .accts`): a `.k` label, one line saying which accounts the lead may start agents on ("any available account", or the chosen labels, plus the default), and a Change button (`sliders-horizontal`). It appears only when more than one account can run agents or the user has made a choice. Chosen accounts that can't run show below it as a `.note.attn` with the reason; if none can run, a `.note.err` says the lead can't start agents. Below 520px of panel width the text wraps under the label instead of truncating, so it reads without hover.
+- **Accounts dialog** (`#leadAcc`, also inside the Appoint dialog when more than one account can run agents): a two-way `.seg` (Any available, Chosen accounts), a list of `label.chk` checkboxes (accounts that can't run are disabled with the reason in `.why`), and a Default account select whose options outside the chosen set are disabled. The choice is strict: the lead is refused any other account.
+- **Team rows**: under each agent's call-sign, a mono `.pm` line gives provider, model and effort ("OpenAI Codex · gpt-5-codex · high"); unknown values read "default model" or "unknown provider", never a guess. It shows at every width.
+
 ### Tabs
 
 ```html

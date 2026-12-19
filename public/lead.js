@@ -47,6 +47,14 @@ const LEAD_MODELS = [['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet
 .leadp .trow { display: grid; grid-template-columns: 6px minmax(110px, 1.1fr) auto minmax(0, 2fr) auto auto auto; align-items: center; gap: var(--s3); padding: 7px var(--s4); border-bottom: 1px solid var(--border-subtle); font-size: var(--fs-body); }
 .leadp .trow:last-child { border-bottom: 0; }
 .leadp .trow.off { opacity: .55; }
+.leadp .trow .who { display: flex; flex-direction: column; min-width: 0; }
+.leadp .trow .pm { color: var(--text-tertiary); font: 400 var(--fs-meta)/1.3 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leadp .accts { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s4); border-top: 1px solid var(--border-subtle); min-width: 0; }
+.leadp .accts .v { flex: 1; min-width: 0; color: var(--text-secondary); font-size: var(--fs-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#modal .leadacc { display: flex; flex-direction: column; gap: var(--s2); }
+#modal .leadacc .alist { display: flex; flex-direction: column; gap: 4px; padding: var(--s2) var(--s3); border: 1px solid var(--border-subtle); border-radius: var(--radius-medium); }
+#modal .leadacc .alist .why { color: var(--text-tertiary); }
+#modal .leadacc select { align-self: flex-start; max-width: 100%; }
 .leadp .trow .nm { color: var(--text-primary); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .leadp .trow .nm:hover { text-decoration: underline; text-decoration-color: var(--border-strong); }
 .leadp .trow .det { color: var(--text-secondary); font-size: var(--fs-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -78,7 +86,7 @@ const LEAD_MODELS = [['', 'Default model'], ['opus', 'Opus'], ['sonnet', 'Sonnet
   .leadp .trow { grid-template-columns: 6px minmax(0, 1fr) auto auto; } .leadp .trow .det, .leadp .trow .ago { display: none; } }
 /* narrow panel (phone, or a slim column): the header's action drops below the text at full width */
 .leadp { container-type: inline-size; }
-@container (max-width: 520px) { .leadp .lh { flex-wrap: wrap; } .leadp .lh .lbl { flex: 1 1 calc(100% - 48px); } .leadp .lh > .btn { flex: 1 1 100%; } }
+@container (max-width: 520px) { .leadp .accts { flex-wrap: wrap; } .leadp .accts .v { flex-basis: 100%; order: 3; white-space: normal; } .leadp .accts .btn { margin-left: auto; } .leadp .lh { flex-wrap: wrap; } .leadp .lh .lbl { flex: 1 1 calc(100% - 48px); } .leadp .lh > .btn { flex: 1 1 100%; } }
 `;
   document.head.appendChild(s);
 })();
@@ -124,8 +132,10 @@ function leadPanel(pid) {
     : L.current ? (L.state === 'working' ? esc(L.current) : 'Last said: ' + esc(leadPlain(L.current))) : L.alive ? 'Starting up…' : 'Stopped. Send it a message from its chat to resume.';
   const slots = Array.from({ length: Math.max(max, used) }, (_, i) => `<i class="${i < used ? (i >= max ? 'over' : 'on') : ''}"></i>`).join('');
   const pr = (S.state.prods || {})[L.sessionId];
+  const pm = m => `${m.providerLabel || 'unknown provider'} · ${m.model || 'default model'}${m.effort ? ' · ' + m.effort : ''}`;
   const row = m => `<div class="trow ${m.alive ? '' : 'off'}">${leadLed(m.state)}
-      ${m.sessionId ? `<a class="nm" href="#/chat/${esc(m.sessionId)}" title="Open the conversation">${esc(m.name)}</a>` : `<span class="nm">${esc(m.name)}</span>`}
+      <span class="who">${m.sessionId ? `<a class="nm" href="#/chat/${esc(m.sessionId)}" title="Open the conversation">${esc(m.name)}</a>` : `<span class="nm">${esc(m.name)}</span>`}
+        <span class="pm" title="Account ${esc(m.accountLabel || m.accountId || 'unknown')}: ${esc(pm(m))}">${esc(pm(m))}</span></span>
       ${m.taskId ? `<span class="tag" title="${esc(m.taskTitle || '')}${m.taskStage ? ' · ' + esc(m.taskStage.replace('_', ' ')) : ''}">${esc(m.taskId)}</span>` : '<span></span>'}
       <span class="det" title="${esc(m.permission || m.current || '')}">${m.permission ? `<em>Needs your permission:</em> ${esc(m.permission)}` : m.alive ? esc(leadPlain(m.current) || (m.branch ? 'Branch ' + m.branch : '')) : `Stopped ${m.endedAt ? ago(m.endedAt) + ' ago' : ''}`}</span>
       <span class="ago">${m.alive && m.lastActivity ? ago(m.lastActivity) : ''}</span>
@@ -158,12 +168,75 @@ function leadPanel(pid) {
         <div class="kb" style="margin-top:6px"><label class="switch" title="When a team agent's session gets heavy, continue it in a fresh session (same name, folder, branch and task) and remove the heavy one"><input type="checkbox" data-lead-fresh="${esc(pid)}" ${L.autoFresh !== false ? 'checked' : ''}><i></i></label> Refresh heavy agents automatically</div>
         <div class="h">${!L.keepBusy ? 'Off: the lead only acts when an agent reports back or you message it.' : L.prodPaused ? 'Resting: it found no work. It wakes when the board changes.' : pr && pr.count ? `Nudged ${pr.count}× so far.` : 'Checks the board for new work when idle.'}</div></div>
     </div>
+    ${leadAccountsRow(pid, L)}
     <div class="team">
       <div class="tt"><span class="k">Team</span></div>
       ${running.length ? running.map(row).join('') : `<div class="tempty">${L.paused ? 'No agents running.' : 'No agents running yet. The lead starts them as it finds work.'}</div>`}
       ${stopped.length ? stopped.map(row).join('') : ''}
     </div>
   </div>`;
+}
+
+// ---------------- accounts the lead may start team agents on
+// Accounts that can run agents (S.accounts comes from app.js loadAccounts). Loaded once on demand.
+function leadRunnable() {
+  if (!S.accounts && !LEAD.acctLoading) LEAD.acctLoading = loadAccounts().then(() => render()).finally(() => { LEAD.acctLoading = null; });
+  return (S.accounts?.accounts || []).filter(a => a.canRun);
+}
+// The panel row: shown when there is a choice to make (two or more accounts) or the user made one.
+function leadAccountsRow(pid, L) {
+  const runnable = leadRunnable();
+  if (runnable.length < 2 && !L.accounts) return '';
+  const bad = L.accountsUnavailable || [];
+  return `<div class="accts"><span class="k">Accounts</span><span class="v" title="${esc(L.accountsText || '')}">${esc(L.accountsText || 'Any available account')}</span>
+      <button class="btn sm" data-act="leadAccounts" data-pid="${esc(pid)}" title="Choose which accounts and providers the lead may start agents on">${ic('sliders-horizontal', 14)} Change</button></div>
+    ${!L.accountsUsable ? '<div class="note err">None of the accounts the lead may use can run agents right now, so it can\'t start any. Change the accounts, or fix them in Settings.</div>'
+      : bad.length ? `<div class="note attn">Not usable right now: ${bad.map(u => `${esc(u.label)} (${esc(u.reason)})`).join('; ')}.</div>` : ''}`;
+}
+// Form fields for the choice (appoint and change dialogs). cur: { accounts: null | [ids], defaultAccount }.
+function leadAccountFields(cur) {
+  const all = S.accounts?.accounts || [];
+  const runnable = all.filter(a => a.canRun);
+  const chosen = Array.isArray(cur.accounts); const sel = new Set(chosen ? cur.accounts : runnable.map(a => a.id));
+  const why = a => !a.canRun ? `Dandori can't launch ${a.providerLabel} agents yet` : a.provider === 'openrouter' && !a.hasKey ? 'no key saved' : '';
+  return `<div class="leadacc" id="leadAcc">
+    <label>Providers this lead may use<div class="seg" style="align-self:flex-start">
+      <button type="button" class="btn sm ${chosen ? '' : 'on'}" data-act="leadAccMode" data-v="any">Any available</button>
+      <button type="button" class="btn sm ${chosen ? 'on' : ''}" data-act="leadAccMode" data-v="chosen">Chosen accounts</button></div>
+      <span class="hint">${chosen ? 'The lead only starts agents on the accounts you tick.' : 'The lead may start agents on any account that can run them, including ones you add later.'}</span></label>
+    <div class="alist" ${chosen ? '' : 'hidden'}>${all.map(a => `<label class="chk"><input type="checkbox" data-lead-acc value="${esc(a.id)}" ${sel.has(a.id) && a.canRun ? 'checked' : ''} ${a.canRun ? '' : 'disabled'}><span>${esc(a.label)} · ${esc(a.providerLabel)}${why(a) ? ` <span class="why">(${esc(why(a))})</span>` : ''}</span></label>`).join('')}</div>
+    <label>Default account <span class="hint">used when the lead doesn't name one</span><select name="defaultAccount">
+      <option value="">Automatic (this computer's Claude login when allowed)</option>
+      ${runnable.map(a => `<option value="${esc(a.id)}" ${cur.defaultAccount === a.id ? 'selected' : ''} ${chosen && !sel.has(a.id) ? 'disabled' : ''}>${esc(a.label)} · ${esc(a.providerLabel)}</option>`).join('')}</select></label>
+  </div>`;
+}
+// The form's choice as the API wants it, or a message when it can't be sent.
+function leadAccountValue(f) {
+  const box = f.querySelector('#leadAcc'); if (!box) return {};
+  const chosen = box.querySelector('[data-act=leadAccMode].on').dataset.v === 'chosen';
+  const ids = [...box.querySelectorAll('[data-lead-acc]:checked')].map(x => x.value);
+  if (chosen && !ids.length) return { error: 'Tick at least one account, or allow any available account.' };
+  const def = box.querySelector('[name=defaultAccount]').value;
+  return { accounts: chosen ? ids : 'any', defaultAccount: chosen && def && !ids.includes(def) ? '' : def };
+}
+function leadAccSync() {
+  const box = $('#leadAcc'); if (!box) return;
+  const chosen = box.querySelector('[data-act=leadAccMode].on').dataset.v === 'chosen';
+  const ids = new Set([...box.querySelectorAll('[data-lead-acc]:checked')].map(x => x.value));
+  box.querySelector('.alist').hidden = !chosen;
+  box.querySelector('.hint').textContent = chosen ? 'The lead only starts agents on the accounts you tick.' : 'The lead may start agents on any account that can run them, including ones you add later.';
+  const s = box.querySelector('[name=defaultAccount]');
+  for (const o of s.options) if (o.value) o.disabled = chosen && !ids.has(o.value);
+  if (s.selectedOptions[0] && s.selectedOptions[0].disabled) s.value = '';
+}
+function leadAccountsModal(pid) {
+  const L = LEAD.data[pid]?.lead; if (!L) return;
+  modal(`<h3>Accounts for the lead's agents</h3>
+  <p class="muted small" style="margin-top:0">Which accounts and providers ${esc(L.name)} may start team agents on. Agents already running keep their account. The lead sees each account's models and usage, and spreads work across them.</p>
+  <div class="form" id="leadAccForm" data-pid="${esc(pid)}">
+    ${leadAccountFields(L)}
+    <div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button type="button" class="btn pri" data-act="leadAccountsGo">${ic('check', 14)} Save</button></div>
+  </div>`);
 }
 
 // ---------------- appoint
@@ -187,6 +260,7 @@ function leadAppointModal(pid) {
       <label>Model <span class="hint">planning and reviewing benefit from a strong model</span><select name="model">${LEAD_MODELS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
       <label>Effort<select name="effort">${effortOpts(def.effort)}</select></label>
     </div>
+    ${(S.accounts?.accounts || []).filter(a => a.canRun).length > 1 ? leadAccountFields({ accounts: null, defaultAccount: '' }) : ''}
     <div class="leadkb"><label class="switch"><input type="checkbox" name="keepBusy" checked><i></i></label> Keep it busy: after <select name="prodMinutes">${[5, 10, 15, 30, 60].map(n => `<option value="${n}" ${n === 15 ? 'selected' : ''}>${n} min</option>`).join('')}</select> idle, nudge it to look for more work</div>
     <label>Notes for the lead <span class="hint">optional: priorities, areas to leave alone, how to test</span><textarea name="instructions" placeholder="e.g. Focus on the open bugs first. Run npm test before marking anything tested."></textarea></label>
     <div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button type="button" class="btn pri" data-act="leadAppointGo">${ic('user-cog', 14)} Appoint lead</button></div>
@@ -194,7 +268,16 @@ function leadAppointModal(pid) {
 }
 
 Object.assign(ACT, {
-  async leadAppoint(el) { const pid = el.dataset.pid; await leadLoad(pid); leadAppointModal(pid); },
+  async leadAppoint(el) { const pid = el.dataset.pid; await Promise.all([leadLoad(pid), S.accounts ? null : loadAccounts()]); leadAppointModal(pid); },
+  async leadAccounts(el) { const pid = el.dataset.pid; await loadAccounts(); leadAccountsModal(pid); },
+  leadAccMode(el) { const box = $('#leadAcc'); if (!box) return; $$('[data-act=leadAccMode]', box).forEach(b => b.classList.toggle('on', b === el)); leadAccSync(); },
+  async leadAccountsGo(el) {
+    const f = $('#leadAccForm'); if (!f) return; const pid = f.dataset.pid;
+    const v = leadAccountValue(f); if (v.error) return toast(v.error, true);
+    el.disabled = true;
+    try { const d = await api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, v); leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); closeModal(); toast('Accounts saved. The lead has been told.'); render(true); }
+    catch (e) { el.disabled = false; fail(e); }
+  },
   leadSrc(el) {
     const f = $('#leadForm'); if (!f) return;
     $$('.leadsrc .opt', f).forEach(b => b.classList.toggle('on', b === el));
@@ -211,6 +294,7 @@ Object.assign(ACT, {
     const promote = $('.leadsrc .opt.on', f).dataset.v === 'promote';
     const body = { maxAgents: Number(v('maxAgents')) || 3, mode: $('[data-act=leadModeSel].on', f).dataset.v, keepBusy: f.querySelector('[name=keepBusy]').checked,
       prodMinutes: Number(v('prodMinutes')) || 15, instructions: (v('instructions') || '').trim() };
+    const acc = leadAccountValue(f); if (acc.error) return toast(acc.error, true); Object.assign(body, acc);
     if (promote) { body.sessionId = v('sessionId'); if (!body.sessionId) return toast('Pick an agent to promote', true); }
     else { body.model = v('model'); body.effort = v('effort'); }
     el.disabled = true; el.textContent = promote ? 'Promoting…' : 'Starting…';
@@ -275,7 +359,8 @@ Object.assign(ACT, {
 
 document.addEventListener('change', e => {
   const el = e.target;
-  if (el.dataset && el.dataset.leadKeep) {
+  if (el.dataset && el.dataset.leadAcc !== undefined) leadAccSync();
+  else if (el.dataset && el.dataset.leadKeep) {
     const pid = el.dataset.leadKeep;
     api('PATCH', `/api/projects/${encodeURIComponent(pid)}/lead`, { keepBusy: el.checked }).then(d => { leadKeepPending(pid, d); LEAD.data[pid] = d; LEAD.at[pid] = Date.now(); toast(el.checked ? 'The lead will look for work when idle' : 'Keep busy off'); poll(); }).catch(fail);
   } else if (el.dataset && el.dataset.leadFresh) {
