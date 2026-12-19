@@ -1605,7 +1605,7 @@ async function loadModels(id) {
   document.dispatchEvent(new CustomEvent('dandori:models', { detail: id }));
 }
 const provLabel = p => ({ claude: 'Claude', openrouter: 'OpenRouter', codex: 'OpenAI Codex', antigravity: 'Antigravity' })[p || 'claude'] || p;
-const EFFORT_NAME = { '': 'Default effort', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+const EFFORT_NAME = { '': 'Default effort', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra', persistent: 'Persistent' };
 function modelOpts(cat, v) { const list = cat.models.slice(); if (v && !list.some(m => m.id === v)) list.push({ id: v, label: v }); return list.map(m => `<option value="${esc(m.id)}" ${(v || '') === m.id ? 'selected' : ''}>${esc(m.label || m.id)}</option>`).join(''); }
 function effortOptsFor(cat, model, v, offeredOnly) {
   const m = cat.models.find(x => x.id === (model || '')); const list = ['', ...((m && m.efforts) || cat.efforts || []).filter(e => e)];
