@@ -666,6 +666,14 @@ Each agent in the monitoring grid. Panels sit in `.mongrid` (1px dividers). The 
 
 `.je.user.pending` marks a message not yet delivered. `.riskflag` is the only red label in the strip; use it for genuinely risky modes (bypassed permissions), with text.
 
+### Conversation behaviour (all widths)
+
+- **Tool runs**: a completed group folds to its header (`N steps · Completed`, chevron); a running group shows its latest three steps; a group with failures stays open showing the failed steps first. Each step expands on its own.
+- **Reading earlier messages is never interrupted**: new entries only scroll the log when you are already at the bottom. Away from the bottom, `#cjump` ("Latest", or "N new") sits above the composer.
+- **Long histories**: entries older than the last 30 use `content-visibility: auto`; earlier pages load on demand ("Load earlier entries").
+- **Sending**: Send is the dominant control; it reads **Queue** while the agent is mid-step (delivered when the step finishes) and **Sending** while a request is in flight, when it is disabled. Each message carries a client id; the server ignores a repeat within 10 minutes, so a retry on a bad connection never sends twice. A failed send puts the text back in the box. Drafts are kept per conversation on the device.
+- **Phones**: the conversation is fixed to the visible area and follows `window.visualViewport` (`--vvh`, `--vvtop`), so the composer stays above the software keyboard. Stop moves out of the composer into the header's actions sheet; the expand button opens full-screen composition.
+
 ### Command palette
 
 ```html

@@ -388,7 +388,17 @@ route('POST', '/api/sessions/:sid/meta', ({ sid }, b) => {
   }
   G().sessionNotes[sid] = note; store.saveGlobal(); agentCache.at = 0; return { ok: true, label: note.label || null };
 });
+// A phone on a poor connection may send the same message twice; the client id makes the repeat a no-op.
+const recentMsgs = new Map(); // sid:clientId -> { at, result }
 route('POST', '/api/sessions/:sid/message', async ({ sid }, b) => {
+  const key = b.clientId ? sid + ':' + String(b.clientId).slice(0, 40) : null;
+  for (const [k, v] of recentMsgs) if (Date.now() - v.at > 10 * 60000) recentMsgs.delete(k);
+  if (key && recentMsgs.has(key)) return { ...(await recentMsgs.get(key).result), repeated: true };
+  const p = deliverMessage(sid, b);
+  if (key) { recentMsgs.set(key, { at: Date.now(), result: p }); p.catch(() => recentMsgs.delete(key)); }
+  return p;
+});
+async function deliverMessage(sid, b) {
   const images = (b.images || []).filter(i => i && i.data).slice(0, 8);
   if (!b.text && !images.length) throw new Error('Empty message');
   // Dashboard-launched agent: send directly, or resume it if its process has ended.
@@ -417,7 +427,7 @@ route('POST', '/api/sessions/:sid/message', async ({ sid }, b) => {
   }
   store.pushInbox(sid, text, 'dashboard'); agentCache.at = 0;
   return { delivered: setupStatus().hookInstalled ? 'queued' : 'queued-no-hook' };
-});
+}
 // Move an idle Claude app session into Dandori: end the app's idle process (its conversation is
 // saved on disk), then resume the same conversation in the agent host with any queued messages.
 route('POST', '/api/sessions/:sid/takeover', async ({ sid }) => {

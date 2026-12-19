@@ -101,6 +101,17 @@ function goBack() {
   if (prev === curHash()) return;
   S.nav.up = true; S.nav.restore = S.nav.scroll[prev] || 0; location.hash = prev;
 }
+// The visible area shrinks when the software keyboard opens; full-height views follow it.
+if (window.visualViewport) {
+  const vv = window.visualViewport, root = document.documentElement;
+  const sync = () => {
+    root.style.setProperty('--vvh', vv.height + 'px'); root.style.setProperty('--vvtop', vv.offsetTop + 'px');
+    document.body.classList.toggle('kbd', window.innerHeight - vv.height > 120);
+    const f = document.querySelector('.cfoot'); if (f) root.style.setProperty('--cfoot-h', f.offsetHeight + 'px');
+  };
+  vv.addEventListener('resize', sync); vv.addEventListener('scroll', sync); sync();
+  document.addEventListener('focusin', () => setTimeout(sync, 50));
+}
 // Folding or unfolding a phone crosses the 840px line: keep the page and the scroll position, just re-render.
 MQ_MOBILE.addEventListener('change', () => { const y = (isMobile() ? $('#view') : document.scrollingElement).scrollTop; render(true); requestAnimationFrame(() => setScroll(y)); });
 // The Assistant's conversation lives on the Assistant page; the chat engine serves both.
@@ -859,6 +870,7 @@ function viewChat() {
   // static shell: the conversation is filled in by the chat poller so ticking timers don't rebuild it
   return `<div class="chat"><div class="chead" id="chead"></div>
     <div class="clog" id="clog"><div class="muted" style="padding:40px;text-align:center">Loading conversation…</div></div>
+    <button type="button" class="cjump" id="cjump" data-act="chatJump" hidden title="Jump to the latest message" aria-label="Jump to the latest message"></button>
     <div class="cfoot"><div id="cperms"></div><div id="cplan"></div><div class="cstatus" id="cstatus"></div><div class="csug" id="csug"></div>
       <form class="cin" data-form="chat"><div class="catt" id="catt"></div><textarea name="text" rows="1" placeholder="Enter instruction…" aria-label="Instruction"></textarea>
       <input type="file" id="cfile" accept="image/*" multiple hidden>
@@ -927,11 +939,14 @@ function xpanel(g) {
   const res = g.map(t => C.results[t.id]); const running = res.some(r => !r); const errs = res.filter(r => r && r.error).length;
   const st = running ? 'run' : errs ? 'err' : 'ok';
   const label = running ? 'Executing' : errs ? `${errs} error${errs > 1 ? 's' : ''}` : 'Completed';
-  const key = 'g:' + g[0].id; const showAll = C.open.has(key);
-  const shown = g.length > 5 && !showAll ? g.slice(-3) : g;
+  const key = 'g:' + g[0].id;
+  // completed groups fold to their header; running ones show the latest steps; failures stay open (and lead with the failures)
+  const showAll = st === 'err' ? !C.open.has(key + ':fold') : C.open.has(key);
+  const failed = g.filter(t => C.results[t.id] && C.results[t.id].error);
+  const shown = showAll ? g : st === 'ok' ? [] : st === 'err' ? failed : g.slice(-3);
   return `<div class="je"><div class="jm"><span class="jw">EXEC</span><span class="jt">${hms(g[0].at)}</span></div><div class="xpanel">
-    <div class="xhead" data-act="toggleTool" data-id="${key}" title="${showAll ? 'Collapse' : 'Show all steps'}">${ic('terminal', 13)}<span>${g.length} step${g.length > 1 ? 's' : ''}</span><span class="xs ${st}">${label}</span></div>
-    ${g.length > 5 && !showAll ? `<div class="xmore" data-act="toggleTool" data-id="${key}">${ic('chevron-right', 12)} ${g.length - 3} earlier steps</div>` : ''}${shown.map(toolLine).join('')}</div></div>`;
+    <div class="xhead" data-act="toggleTool" data-id="${st === 'err' ? key + ':fold' : key}" role="button" aria-expanded="${showAll}" title="${showAll ? 'Collapse' : 'Show all steps'}">${ic(showAll ? 'chevron-down' : 'chevron-right', 13)}${ic('terminal', 13)}<span>${g.length} step${g.length > 1 ? 's' : ''}</span><span class="xs ${st}">${label}</span></div>
+    ${!showAll && shown.length && shown.length < g.length ? `<div class="xmore" data-act="toggleTool" data-id="${key}">${ic('chevron-right', 12)} ${g.length - shown.length} other step${g.length - shown.length > 1 ? 's' : ''}</div>` : ''}${shown.map(toolLine).join('')}</div></div>`;
 }
 
 function drawChatLog(scrollToEnd) {
@@ -950,11 +965,25 @@ function drawChatLog(scrollToEnd) {
     else if (it.kind === 'divider') html.push(`<div class="cdiv"><span>${esc(it.text)}</span></div>`);
   }
   flush();
-  for (const p of C.pending) html.push(`<div class="je user pending"><div class="jm"><span class="jw">YOU</span><span class="jt">${p.how === 'inbox' ? (p.delivered ? 'delivered' : 'queued') : 'sending'}</span></div><div>${p.text ? `<div class="jb">${esc(p.text)}</div>` : ''}${imgs(p.images)}${p.how === 'inbox' && !p.delivered ? '<div class="faint small" style="margin-top:4px">Queued: delivered at its next step</div>' : ''}</div></div>`);
+  for (const p of C.pending) html.push(`<div class="je user pending"><div class="jm"><span class="jw">YOU</span><span class="jt">${p.how === 'inbox' ? (p.delivered ? 'delivered' : 'queued') : p.queued ? 'queued' : 'sending'}</span></div><div>${p.text ? `<div class="jb">${esc(p.text)}</div>` : ''}${imgs(p.images)}${p.how === 'inbox' && !p.delivered ? '<div class="faint small" style="margin-top:4px">Queued: delivered at its next step</div>' : ''}</div></div>`);
   if (!C.items.length && !C.pending.length) html.push(`<div class="empty small"><b>No entries yet</b>Send an instruction to begin.</div>`);
+  const before = log.childElementCount;
   log.innerHTML = html.join('');
-  if (atBottom) log.scrollTop = log.scrollHeight;
+  // entries off screen are laid out lazily (content-visibility), so heights settle over a few frames: stay pinned
+  if (atBottom) { const pin = n => { log.scrollTop = log.scrollHeight; if (n) requestAnimationFrame(() => pin(n - 1)); else syncJump(); }; pin(4); C.unseen = 0; }
+  else if (!scrollToEnd && log.childElementCount > before) C.unseen = (C.unseen || 0) + (log.childElementCount - before);
+  syncJump();
 }
+// Reading earlier messages never gets interrupted; a button offers the way back to the latest.
+function syncJump() {
+  const log = $('#clog'), b = $('#cjump'); if (!log || !b) return;
+  const away = log.scrollHeight - log.scrollTop - log.clientHeight > 160;
+  if (!away) C.unseen = 0;
+  b.hidden = !away;
+  const f = document.querySelector('.cfoot'); if (f) b.style.bottom = (f.offsetHeight + 12) + 'px';
+  b.innerHTML = ic('arrow-down', 15) + (C.unseen ? `<span>${C.unseen} new</span>` : '<span>Latest</span>');
+}
+document.addEventListener('scroll', e => { if (e.target && e.target.id === 'clog') syncJump(); }, true);
 
 function drawChatChrome() {
   const d = C.data; if (!d || !$('#chead')) return;
@@ -975,7 +1004,7 @@ function drawChatChrome() {
     : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>
       ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
       ${a && a.health.suggestFresh ? `<button class="btn sm sec" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
-      ${a ? `<button class="iconbtn danger sec" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger sec" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}${moreBtn('Agent actions')}</div>`;
+      ${a ? `<button class="iconbtn danger sec" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger sec" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}${managed && run.alive ? `<button type="button" class="btn danger msec" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 14)}Stop the agent</button>` : ''}${moreBtn('Agent actions')}</div>`;
   const PERM = { acceptEdits: 'Edit files', auto: 'Auto', plan: 'Plan only', bypassPermissions: 'Bypass all checks' };
   const strip = managed ? `<div class="strip">
       ${!isAs ? `<span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
@@ -1027,8 +1056,9 @@ function drawChatChrome() {
   if (cp && !typing && cp.dataset.key !== permKey) { cp.innerHTML = permHtml; cp.dataset.key = permKey; }
   maybeSuggest(state, perms.length > 0);
   // buttons + note
-  const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button class="btn sm pri">${ic('send', 13)}Send</button>`;
+  const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger cstop" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button class="btn sm pri csend" id="csend">${ic('send', 13)}Send</button>`;
   if ($('#cbtns').innerHTML !== btns) $('#cbtns').innerHTML = btns;
+  syncSendBtn();
   $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Setup so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
 }
 
@@ -1066,15 +1096,38 @@ function refreshChatSettings(force) {
 }
 function chatSettingsOpen() { openSheet('Agent settings', chatSettingsForm()); $('#sheet').dataset.kind = 'chatset'; }
 
+// Whether a message goes straight in, or waits for the agent to finish its current step.
+function chatQueues() {
+  const d = C.data; if (!d) return false; const run = d.run;
+  if (run) return !!(run.alive && run.busy);
+  return !!d.agent && d.agent.state === 'working';
+}
 async function chatSend(text, images = []) {
   const d = C.data; const managed = !!d?.run;
-  C.pending.push({ text, images: images.map(i => i.url), at: Date.now(), how: managed || !d?.agent ? 'run' : 'inbox' }); drawChatLog(true);
-  try { await api('POST', `/api/sessions/${C.sid}/message`, { text, images: images.map(({ name, type, data }) => ({ name, type, data })) }); setTimeout(() => chatFetch(false), 600); }
+  if (C.sending) return; C.sending = true; syncSendBtn();
+  const clientId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  C.pending.push({ text, images: images.map(i => i.url), at: Date.now(), how: managed || !d?.agent ? 'run' : 'inbox', queued: chatQueues() }); drawChatLog(true);
+  // one retry on a dropped connection; the client id lets the server ignore the copy if the first got through
+  const body = { text, clientId, images: images.map(({ name, type, data }) => ({ name, type, data })) };
+  try {
+    try { await api('POST', `/api/sessions/${C.sid}/message`, body); }
+    catch (e) { if (!/fetch|network|Failed/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500)); await api('POST', `/api/sessions/${C.sid}/message`, body); }
+    setTimeout(() => chatFetch(false), 600);
+  }
   catch (e) {
     C.pending = C.pending.filter(p => p.text !== text); drawChatLog(); fail(e);
     // give the text back so nothing is lost
     const ta = $('form[data-form=chat] textarea'); if (ta && !ta.value && text) { ta.value = text; draftSet(C.sid, text); }
   }
+  finally { C.sending = false; syncSendBtn(); }
+}
+function syncSendBtn() {
+  const b = $('#csend'); if (!b) return;
+  const q = chatQueues();
+  b.disabled = !!C.sending;
+  const html = C.sending ? `${ic('loader', 13)}Sending` : `${ic('send', 13)}${q ? 'Queue' : 'Send'}`;
+  if (b.innerHTML !== html) b.innerHTML = html;
+  b.title = q ? 'The agent is mid-step: your message is delivered when the step finishes' : 'Send now';
 }
 
 function imgs(list, cls = 'cim') { return list && list.length ? `<div class="${cls}">${list.map(u => `<img src="${esc(u)}" data-act="viewImg" alt="image">`).join('')}</div>` : ''; }
@@ -1577,7 +1630,7 @@ $('#sheet').addEventListener('click', e => {
 // "More actions" in a page header: the header's secondary actions, in a sheet
 function headMore(el) {
   const head = el.closest('.head, .chead, [data-more-scope]'); if (!head) return;
-  const items = [...head.querySelectorAll('.sec')].map(x => { const c = x.cloneNode(true); c.classList.remove('sec', 'sm', 'ghost', 'iconbtn'); c.classList.add('srow'); if (c.title && !c.textContent.trim()) c.insertAdjacentText('beforeend', c.title); return c.outerHTML; }).join('');
+  const items = [...head.querySelectorAll('.sec, .msec')].map(x => { const c = x.cloneNode(true); c.classList.remove('sec', 'msec', 'sm', 'ghost', 'iconbtn'); c.classList.add('srow'); if (c.title && !c.textContent.trim()) c.insertAdjacentText('beforeend', c.title); return c.outerHTML; }).join('');
   openSheet(el.dataset.title || 'Actions', items);
 }
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
@@ -1687,6 +1740,7 @@ const ACT = {
   gridDensity(el) { setAppearance({ grid: el.dataset.g }); render(true); },
   boardDensity(el) { setAppearance({ board: el.dataset.d }); render(true); },
   async enableIde() { await saveSetting('ideMode', true); wsMounted = null; render(true); },
+  chatJump() { const log = $('#clog'); if (!log) return; C.unseen = 0; const pin = n => { log.scrollTop = log.scrollHeight; if (n) requestAnimationFrame(() => pin(n - 1)); else syncJump(); }; pin(6); },
   chatExpand() { const f = $('.cin'); if (f) { f.classList.toggle('expanded'); f.querySelector('textarea').focus(); } },
   copyPre(el, e) { e.stopPropagation(); const pre = el.closest('pre'); const txt = [...pre.childNodes].filter(n => n !== el).map(n => n.textContent).join(''); navigator.clipboard.writeText(txt).then(() => toast('Copied'), fail); },
   compact() { S.compact = !S.compact; localStorage.db_compact = S.compact ? '1' : '0'; render(true); },
@@ -1819,7 +1873,7 @@ document.addEventListener('submit', async e => {
       }
       case 'chat': {
         const text = v.text.trim(); const imgs = C.attach.slice();
-        if (!text && !imgs.length) return;
+        if ((!text && !imgs.length) || C.sending) return;
         f.reset(); C.attach = []; drawAttach(); f.querySelector('textarea').style.height = ''; draftSet(C.sid, '');
         await chatSend(text, imgs); break;
       }

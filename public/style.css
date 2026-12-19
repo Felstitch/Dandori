@@ -640,6 +640,35 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
   .chead .crow .ct b { white-space: normal; }
 }
 
+/* ---------- conversation: reading, jumping back, composing ---------- */
+.cjump { all: unset; box-sizing: border-box; cursor: pointer; position: absolute; right: var(--s3); z-index: 5; bottom: calc(var(--cfoot-h, 120px) + var(--s3)); display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 var(--s3);
+  background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: var(--radius-medium); color: var(--text-primary); font-size: var(--fs-meta); box-shadow: 0 8px 20px -12px #000; }
+.cjump:hover { background: var(--bg-hover); } .cjump[hidden] { display: none; } .cjump:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+/* long histories: the browser skips layout and paint for entries far off screen */
+.clog > .je:nth-last-child(n+30) { content-visibility: auto; contain-intrinsic-size: auto 80px; }
+.ma, .jb { overflow-wrap: anywhere; } .ma code { overflow-wrap: anywhere; }
+.xhead .ic:first-child { color: var(--text-tertiary); }
+.msec { display: none !important; }
+#sheet .msec { display: flex !important; }
+.csend[disabled] { opacity: .6; }
+@media (max-width: 839.98px) {
+  /* the conversation fills the visible area and its composer stays above the software keyboard
+     (--vvh and --vvtop follow window.visualViewport, set in app.js) */
+  body.immersive .chat { position: fixed; left: env(safe-area-inset-left); right: env(safe-area-inset-right); max-width: none; margin: 0;
+    top: calc(var(--vvtop, 0px) + var(--mbar-h) + env(safe-area-inset-top)); height: calc(var(--vvh, 100dvh) - var(--mbar-h) - env(safe-area-inset-top)); padding: 0 var(--page-pad); box-sizing: border-box; }
+  body.immersive.kbd .chat { padding-bottom: var(--s2); }
+  body.immersive:not(.kbd) .chat { padding-bottom: calc(var(--s2) + env(safe-area-inset-bottom)); }
+  .cbtns .cstop { display: none; }
+  .cbtns { gap: var(--s2); }
+  .cbtns .csend { height: 40px; padding: 0 var(--s4); font-size: var(--fs-body); }
+  .cbtns .iconbtn { width: 40px; height: 40px; }
+  .cin textarea { font-size: 16px; max-height: 32vh; }
+  /* full-screen composition for long directives */
+  .cin.expanded { position: fixed; inset: calc(var(--vvtop, 0px) + var(--mbar-h) + env(safe-area-inset-top)) 0 auto 0; height: calc(var(--vvh, 100dvh) - var(--mbar-h) - env(safe-area-inset-top)); z-index: 30; border-radius: 0; border-width: 1px 0 0; }
+  .cin.expanded textarea { flex: 1; max-height: none; min-height: 0; }
+  .chead .crow { flex-wrap: wrap; row-gap: var(--s1); } .chead .crow .ct { flex: 1 1 100%; } .chead .crow .moreb { margin-left: auto; }
+}
+
 /* More / Projects lists: full-width rows with one action each */
 .mlist { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
 .mrow { display: flex; align-items: center; gap: var(--s3); min-height: 52px; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); text-decoration: none; }
