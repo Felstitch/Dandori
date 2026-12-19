@@ -1318,6 +1318,10 @@ async function loadAcctUsage() {
   catch (e) { S.acct = { ...S.acct, err: e.message }; }
 }
 loadAcctUsage(); setInterval(loadAcctUsage, 60000);
+// accounts and providers (Settings > Accounts, the New agent account picker)
+S.accounts = null;
+async function loadAccounts() { try { S.accounts = await api('GET', '/api/accounts'); } catch (e) { S.accounts = { error: e.message, accounts: [], providers: [] }; } return S.accounts; }
+loadAccounts();
 const money = v => v == null || isNaN(v) ? '—' : v >= 100 ? '$' + Math.round(v) : '$' + v.toFixed(2);
 function meterLevel(p) { const m = S.state?.app?.usage || {}; return p == null ? '' : p >= (m.critical || 90) ? 'critical' : p >= (m.warning || 75) ? 'warning' : ''; }
 function meterBar(l, which) {
@@ -1368,6 +1372,45 @@ function renderUsageNav() {
 }
 const sw = (key, on, extra = '') => `<label class="switch"><input type="checkbox" data-set="${key}" ${on ? 'checked' : ''} ${extra}><i></i></label>`;
 const srow = (title, desc, control, cls = '') => `<div class="srow ${cls}"><div class="lbl"><b>${title}</b>${desc ? `<div class="muted small">${desc}</div>` : ''}</div>${control}</div>`;
+// Only shown when there is a choice: accounts that can run agents (Claude folders, OpenRouter).
+function accountPicker() {
+  const list = (S.accounts?.accounts || []).filter(a => a.canRun);
+  if (list.length < 2) return '';
+  return `<label>Account <span class="hint">whose sign-in or key the agent uses</span><select name="accountId">${list.map(a => `<option value="${esc(a.id)}">${esc(a.label)} · ${esc(a.providerLabel)}</option>`).join('')}</select></label>`;
+}
+function accountsPanel() {
+  const d = S.accounts; if (!d) { loadAccounts().then(() => render(true)); return '<div class="panel"><div class="muted">Loading…</div></div>'; }
+  if (d.error) return `<div class="panel"><div class="note">Couldn't load accounts: ${esc(d.error)}</div></div>`;
+  const usage = Object.fromEntries((S.acct.rows || []).map(r => [r.accountId, r]));
+  const rows = d.accounts.map(a => {
+    const u = usage[a.id];
+    const facts = [esc(a.providerLabel), a.folder ? `<span class="mono">${esc(a.folder)}</span>` : '', a.hasKey ? 'key stored' : '', a.canRun ? 'runs agents' : 'usage only', u && u.error ? `<span style="color:var(--status-attention)">${esc(u.error)}</span>` : ''].filter(Boolean).join(' · ');
+    return srow(esc(a.label) + (a.builtIn ? ' <span class="tag">this computer</span>' : ''), facts,
+      `<span class="row" style="gap:4px;flex-wrap:nowrap"><button type="button" class="btn sm" data-act="acctRename" data-id="${esc(a.id)}" data-label="${esc(a.label)}">Rename</button>${a.builtIn ? '' : `<button type="button" class="btn sm ghost danger" data-act="acctRemove" data-id="${esc(a.id)}" data-label="${esc(a.label)}" title="Remove this account from Dandori (nothing is deleted on disk)">Remove</button>`}</span>`);
+  }).join('');
+  return `<div class="panel">${rows}<div class="srow"><div class="lbl"><b>Add an account</b><div class="muted small">Another Claude sign-in (for example a business account), OpenRouter, Codex or Antigravity. Dandori does not support Grok or xAI.</div></div><button type="button" class="btn" data-act="acctAdd">${ic('plus', 14)}Add account</button></div></div>`;
+}
+function acctAddModal() {
+  const ps = (S.accounts?.providers || []);
+  modal(`<h3>Add an account</h3><form class="form" data-form="acctAdd">
+    <label>Provider<select name="provider" data-act="acctProv">${ps.map(p => `<option value="${esc(p.id)}" ${p.installed === false ? '' : ''}>${esc(p.label)}${p.canRun ? '' : ' (usage only for now)'}</option>`).join('')}</select></label>
+    <label>Name<input name="label" placeholder="e.g. Claude business" maxlength="60"></label>
+    <label data-f="configDir">Folder <span class="hint" data-h="configDir"></span><input name="configDir" placeholder="C:\\Users\\you\\.claude-work"></label>
+    <label data-f="apiKey">API key <span class="hint">stored encrypted on this PC; never shown again</span><input name="apiKey" type="password" autocomplete="off" placeholder="sk-or-…"></label>
+    <div class="note" data-note></div>
+    <div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button class="btn pri">Add</button></div></form>`);
+  acctProvSync();
+}
+function acctProvSync() {
+  const f = $('#modal form[data-form=acctAdd]'); if (!f) return;
+  const p = (S.accounts?.providers || []).find(x => x.id === f.provider.value) || {};
+  f.querySelector('[data-f=configDir]').hidden = !p.configDir || p.id === 'openrouter';
+  f.querySelector('[data-f=apiKey]').hidden = !p.needsKey;
+  if (S.state.client?.remote && p.needsKey) f.querySelector('[data-f=apiKey]').innerHTML = '<span class="muted">API keys can only be entered on the PC.</span>';
+  f.querySelector('[data-h=configDir]').textContent = p.id === 'claude' ? 'its own folder. Then sign in to it once: in PowerShell run $env:CLAUDE_CONFIG_DIR="<folder>"; claude and use /login' : p.id === 'codex' ? 'its CODEX_HOME folder (the default is your .codex folder)' : '';
+  const note = f.querySelector('[data-note]'); note.textContent = p.note || ''; note.hidden = !p.note;
+}
+
 function viewSettings() {
   const a = S.state.app; const n = a.notify; const u = S.state.usage;
   const appOnly = IS_APP ? '' : 'off';
@@ -1390,6 +1433,7 @@ function viewSettings() {
     ${srow('Only when Dandori is in the background', "Skip notifications while you're looking at the Dandori window. The taskbar button still flashes.", sw('notify.onlyWhenAway', n.onlyWhenAway), 'sub ' + nOff)}
     ${srow('Play a sound', '', sw('notify.sound', n.sound), 'sub ' + nOff)}
   </div>
+  <h2>Accounts</h2>${accountsPanel()}
   <h2>Claude usage</h2><div class="panel">
     ${srow('Show usage in the sidebar', 'Your 5-hour and weekly plan usage, read from the Claude account Claude Code is logged in with.', sw('usage.show', a.usage.show))}
     ${srow('Refresh every', '', `<select data-set="usage.refreshMin" data-num="1" ${a.usage.show ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30].map(m => `<option value="${m}" ${a.usage.refreshMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select>`, 'sub ' + (a.usage.show ? '' : 'off'))}
@@ -1584,6 +1628,7 @@ async function launchModal(opts = {}) {
     <pre class="brief" data-brief ${opts.brief ? '' : 'hidden'}>${esc(opts.brief || '')}</pre>` : ''}
     <label>Extra folders it can access <span class="hint">optional, one per line — e.g. a second repo or a game install</span><textarea name="addDirs" style="min-height:44px" placeholder="D:\\Other project">${esc((opts.addDirs || []).join('\n'))}</textarea></label>
     <label>${opts.handoffFrom ? 'Extra instructions' : 'Instructions'}<textarea name="prompt" placeholder="${opts.handoffFrom || opts.taskId ? 'Optional' : 'What should it do?'}"></textarea></label>
+    ${accountPicker()}
     <div class="two"><label>Model<select name="model"><option value="">Default</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="fable">Fable</option></select></label>
     <label>Permissions<select name="permissionMode"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">Bypass all checks (risky)</option></select></label></div>
     <div class="two"><label>Effort<select name="effort">${effortOpts(agentDefaults().effort)}</select></label>
@@ -1675,13 +1720,16 @@ $('#sheet').addEventListener('click', e => {
 // "More actions" in a page header: the header's secondary actions, in a sheet
 function headMore(el) {
   const head = el.closest('.head, .chead, [data-more-scope]'); if (!head) return;
-  const items = [...head.querySelectorAll('.sec, .msec')].map(x => { const c = x.cloneNode(true); c.classList.remove('sec', 'msec', 'sm', 'ghost', 'iconbtn'); c.classList.add('srow'); if (c.title && !c.textContent.trim()) c.insertAdjacentText('beforeend', c.title); return c.outerHTML; }).join('');
+  const items = [...head.querySelectorAll('.sec, .msec')].map(x => { const c = x.cloneNode(true); c.classList.remove('sec', 'msec', 'sm', 'ghost', 'iconbtn'); c.classList.add('shrow'); if (c.title && !c.textContent.trim()) c.insertAdjacentText('beforeend', c.title); return c.outerHTML; }).join('');
   openSheet(el.dataset.title || 'Actions', items);
 }
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
-  headMore, acctDetail, chatSettings: chatSettingsOpen,
+  headMore, acctDetail,
+  acctAdd() { (S.accounts ? Promise.resolve() : loadAccounts()).then(acctAddModal); },
+  acctRename(el) { modal(`<h3>Rename account</h3><form class="form" data-form="acctRename" data-id="${esc(el.dataset.id)}"><label>Name<input name="label" value="${esc(el.dataset.label)}" maxlength="60" required></label><div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button class="btn pri">Rename</button></div></form>`); },
+  async acctRemove(el) { if (!await confirmBox('Remove this account?', `<b>${esc(el.dataset.label)}</b> is removed from Dandori. Its folder and sign-in stay on disk; a stored key is deleted.`, 'Remove')) return; try { await api('DELETE', `/api/accounts/${el.dataset.id}`); await loadAccounts(); await loadAcctUsage(); render(true); toast('Removed'); } catch (e) { fail(e); } }, chatSettings: chatSettingsOpen,
   async addProject(el) { projectModal(el.dataset.root); },
   closeModal, closeDrawer,
   launch(el) { launchModal({ projectId: el.dataset.project, worktree: el.dataset.worktree }).catch(fail); },
@@ -1867,6 +1915,7 @@ document.addEventListener('change', e => {
       api('POST', `/api/runs/${drawerRun}/reconfigure`, body).then(() => { toast('Permissions changed — send a message to continue'); refreshDrawer(); }).catch(fail);
     });
   }
+  if (el.dataset.act === 'acctProv') { acctProvSync(); return; }
   if (el.dataset.act === 'histProject') { S.histProject = el.value; render(true); }
   if (el.dataset.act === 'pipeProject') { S.pipeProject = el.value; loadProject(el.value).then(() => render(true)); }
   if (el.name === 'where') { const c = $('#modal [data-custom]'); if (c) c.hidden = el.value !== 'custom'; }
@@ -1905,8 +1954,16 @@ document.addEventListener('submit', async e => {
       case 'launch': {
         const body = { addDirs: (v.addDirs || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean), projectId: v.projectId || null, name: v.name, taskId: v.taskId || null, prompt: v.prompt, model: v.model, effort: v.effort || '', ultracode: v.ultracode === 'on', permissionMode: v.permissionMode, readOnly: v.readOnly === 'on', handoffFrom: v.handoffFrom || null };
         if (v.where === 'new') body.worktree = 'new'; else body.cwd = v.where === 'custom' ? v.cwd : v.where;
+        if (v.accountId) body.accountId = v.accountId;
         const btn = f.querySelector('.btn.pri'); btn.disabled = true; btn.textContent = 'Launching…';
         const r = await api('POST', '/api/runs', body); closeModal(); toast(`Launched in ${r.cwd}`); location.hash = `#/run/${r.id}`; setTimeout(poll, 1500); break;
+      }
+      case 'acctRename': { await api('PATCH', `/api/accounts/${f.dataset.id}`, { label: v.label }); closeModal(); toast('Renamed'); await loadAccounts(); await loadAcctUsage(); render(true); break; }
+      case 'acctAdd': {
+        const body = { provider: v.provider, label: v.label || undefined };
+        if (v.configDir && !f.querySelector('[data-f=configDir]').hidden) body.configDir = v.configDir;
+        if (v.apiKey) body.apiKey = v.apiKey;
+        await api('POST', '/api/accounts', body); closeModal(); toast('Account added'); await loadAccounts(); await loadAcctUsage(); render(true); break;
       }
       case 'renameAgent': { await api('POST', `/api/sessions/${f.dataset.sid}/meta`, { label: v.label }); closeModal(); toast('Renamed'); await poll(); break; }
       case 'message': { const r = await api('POST', `/api/sessions/${f.dataset.sid}/message`, v); closeModal(); toast(r.delivered === 'now' ? 'Sent' : 'Queued for delivery'); poll(); break; }

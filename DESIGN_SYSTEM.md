@@ -566,6 +566,10 @@ States: default (success fill), `.warning` (attention), `.critical` (error fill 
 
 `usageMeter({ wide })` renders one row per account from `GET /api/usage/accounts` (refreshed every minute): the account name on the left, then the **5-hour** and **weekly** bars side by side in two columns (thin bar plus percentage; warning and critical colours follow the usage settings). Pay-per-use accounts (OpenRouter) replace the bars with spend: last 5 hours, last week, and total. Unknown values are an em dash; an account with an error or stale figures shows `!` after its name. Every name is a button that opens the exact figures, reset times and any error in a sheet, so nothing depends on hover. Used in the sidebar footer, on Overview and on More; the older single-account gauges remain as a fallback.
 
+### Accounts
+
+Settings > Accounts lists every account (this computer's Claude sign-in first), with provider, folder, whether a key is stored, whether it can run agents, and any usage error. Add opens a form whose fields follow the provider: a folder for Claude and Codex, an API key for OpenRouter (PC only; stored encrypted and never shown again). The New agent dialog shows an Account picker only when more than one account can run agents. Grok and xAI are refused with a plain message.
+
 ### Tabs
 
 ```html
@@ -695,7 +699,7 @@ Opened from the top bar `.cmdk` or Ctrl+Shift+P. Every new action should also be
 
 ### Bottom sheet
 
-`openSheet(title, html)` / `closeSheet()` in `app.js`, rendered into `#sheet`. On phones it rises from the bottom (grab handle, up to 82dvh, safe area padding); on wide screens it is a small centred menu. Contents are ordinary links and `[data-act]` buttons: the sheet closes, then runs them. It adds a history entry, so the back gesture closes it. Rows use `.srow` (48px, icon plus label; `.danger` gets a divider above). Use it for contextual actions and settings, not for navigation between sections.
+`openSheet(title, html)` / `closeSheet()` in `app.js`, rendered into `#sheet`. On phones it rises from the bottom (grab handle, up to 82dvh, safe area padding); on wide screens it is a small centred menu. Contents are ordinary links and `[data-act]` buttons: the sheet closes, then runs them. It adds a history entry, so the back gesture closes it. Rows use `.shrow` (48px, icon plus label; `.danger` gets a divider above). Use it for contextual actions and settings, not for navigation between sections.
 
 ### Vertical form
 

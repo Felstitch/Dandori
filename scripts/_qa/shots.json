@@ -94,5 +94,20 @@
   "name": "acctsheet",
   "hash": "#/more",
   "js": "setTimeout(()=>document.querySelectorAll('#view .meter .mn')[3].click(),900)"
+ },
+ {
+  "name": "acctadd",
+  "hash": "#/settings",
+  "js": "setTimeout(()=>document.querySelector('[data-act=acctAdd]').click(),1200)"
+ },
+ {
+  "name": "launchacct",
+  "hash": "#/",
+  "js": "setTimeout(()=>ACT.launch({dataset:{}}),1200)"
+ },
+ {
+  "name": "settingsacct",
+  "hash": "#/settings",
+  "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.startsWith('Accounts'));h.scrollIntoView();},1500)"
  }
 ]
