@@ -397,3 +397,16 @@ transcripts.
 
 Runs and agents now carry `provider` (`claude`, `openrouter`, `codex`), so the UI can
 hide Claude-only controls (ultracode) for Codex agents.
+
+### B3: Codex sessions in history and handoff
+
+- The host (v10) writes `<DANDORI_DIR>/chats/<thread>.meta.json` next to each chat log,
+  with `provider`, `name`, `cwd`, `branch`, `model`, `projectId` and `accountId`.
+  File-change chat items now also carry the full `files` paths.
+- `lib/agents.js history()` adds one row per Codex chat log, in the same shape as
+  Claude rows plus `provider: 'codex'`. `cost` is `null`, because Codex reports no
+  cost; `linesAdded` and `linesRemoved` are 0. Logs are read incrementally. Logs from
+  hosts older than v10 have no meta file, so their folder, name and model come from
+  `host-runs.json`. `GET /api/history` is unchanged.
+- `handoffBrief()` falls back to a brief built from the chat log: original request,
+  recent instructions, plan, last message, edited files, and the path to the log.
