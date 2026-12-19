@@ -174,6 +174,45 @@ test('chat: Codex sessions read from the host\'s chat log with paging offsets', 
   assert.throws(() => agents.chatItems('../etc'), /No transcript/);
 });
 
+test('B3: Codex sessions in history (same shape plus provider) and handoff briefs from the chat log', () => {
+  const agents = require('../lib/agents');
+  const dir = path.join(process.env.DANDORI_DIR, 'chats'); fs.mkdirSync(dir, { recursive: true });
+  const day = Date.UTC(2026, 11, 19, 10);
+  const items = [
+    { kind: 'user', text: 'Fix the login bug', at: day }, { kind: 'assistant', text: 'Looking.', at: day + 1000 },
+    { kind: 'tool', id: 'c1', name: 'Shell', rawName: 'Bash', detail: 'npm test', at: day + 2000 }, { kind: 'result', id: 'c1', text: 'ok', at: day + 3000 },
+    { kind: 'tool', id: 'e1', name: 'Edit', rawName: 'Edit', files: ['C:/repo/src/login.js'], detail: 'src/login.js', at: day + 4000 },
+    { kind: 'plan', input: { todos: [{ content: 'Find cause', status: 'completed' }, { content: 'Write fix', status: 'in_progress' }] }, at: day + 5000 },
+    { kind: 'divider', text: 'Conversation compacted', at: day + 6000 },
+    { kind: 'user', text: 'Also add a test', at: day + 7000 }, { kind: 'assistant', text: 'Fixed; adding a test next.', at: day + 8000 }];
+  fs.writeFileSync(path.join(dir, 'thr-b3.jsonl'), items.map(i => JSON.stringify(i)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'thr-b3.meta.json'), JSON.stringify({ sessionId: 'thr-b3', provider: 'codex', name: 'Login fix', cwd: 'C:/repo', branch: 'dandori/login', model: 'gpt-x' }));
+  // an older log with no meta file: details come from the host's saved runs
+  fs.writeFileSync(path.join(dir, 'thr-old.jsonl'), JSON.stringify({ kind: 'user', text: 'Old task', at: day - 86400000 }) + '\n');
+  fs.writeFileSync(path.join(process.env.DANDORI_DIR, 'host-runs.json'), JSON.stringify({ runs: [{ id: 'run-o', sessionId: 'thr-old', provider: 'codex', name: 'Old agent', cwd: 'C:/old', model: 'gpt-o', startedAt: 1 }] }));
+
+  const hist = agents.history();
+  const h = hist.find(x => x.sessionId === 'thr-b3');
+  const claudeKeys = ['sessionId', 'title', 'cwd', 'branch', 'firstAt', 'lastAt', 'turns', 'toolCalls', 'cost', 'compactions', 'model', 'days', 'firstPrompt', 'linesAdded', 'linesRemoved', 'projectId'];
+  assert.deepStrictEqual(Object.keys(h), [...claudeKeys, 'provider'], 'same fields as Claude rows, plus provider');
+  assert.deepStrictEqual({ title: h.title, cwd: h.cwd, branch: h.branch, model: h.model, turns: h.turns, toolCalls: h.toolCalls, compactions: h.compactions, firstPrompt: h.firstPrompt, provider: h.provider, firstAt: h.firstAt, lastAt: h.lastAt },
+    { title: 'Login fix', cwd: 'C:/repo', branch: 'dandori/login', model: 'gpt-x', turns: 2, toolCalls: 2, compactions: 1, firstPrompt: 'Fix the login bug', provider: 'codex', firstAt: day, lastAt: day + 8000 });
+  assert.deepStrictEqual(h.days, { '2026-12-19': { turns: 2, tools: 2 } });
+  const old = hist.find(x => x.sessionId === 'thr-old');
+  assert.deepStrictEqual([old.title, old.cwd, old.model], ['Old agent', 'C:/old', 'gpt-o']);
+  assert.ok(hist.indexOf(h) < hist.indexOf(old), 'newest first');
+
+  // the log grows: read incrementally
+  fs.appendFileSync(path.join(dir, 'thr-b3.jsonl'), JSON.stringify({ kind: 'user', text: 'One more', at: day + 9000 }) + '\n');
+  assert.strictEqual(agents.history().find(x => x.sessionId === 'thr-b3').turns, 3);
+
+  const brief = agents.handoffBrief('thr-b3');
+  for (const want of ['earlier Codex session ("Login fix")', '- Folder: C:/repo', '- Branch: dandori/login', '## Original request\nFix the login bug',
+    '- Also add a test', '- [x] Find cause', '- [>] Write fix', '## Its last message\nFixed; adding a test next.', '- C:/repo/src/login.js', path.join(dir, 'thr-b3.jsonl')])
+    assert.ok(brief.includes(want), 'brief should include: ' + want);
+  assert.throws(() => agents.handoffBrief('thr-missing'), /Transcript not found/);
+});
+
 test('usage: agy output read only where fields are recognised', () => {
   assert.deepStrictEqual(usage._test.parseAgy('not json'), null);
   assert.deepStrictEqual(usage._test.parseAgy(JSON.stringify({ limits: [{ group: 'Gemini', window: 'five_hour', used_percent: 20 }, { group: 'Claude and GPT', window: 'five_hour', used_percent: 70 }, { group: 'Gemini', window: 'weekly', remaining_percent: 90 }, { name: 'gemini-5-pro', used_percent: 5 }] })),
@@ -206,7 +245,7 @@ test('host: secrets never reach host-runs.json, run files or replies; Grok refus
   let token = '';
   for (let i = 0; i < 50 && !token; i++) { await new Promise(r => setTimeout(r, 100)); try { token = fs.readFileSync(path.join(dir, 'host.token'), 'utf8').trim(); } catch {} }
   let health; for (let i = 0; i < 50; i++) { try { health = await hostCall(token, 'GET', '/health'); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
-  assert.strictEqual(health.json.version, 9);
+  assert.strictEqual(health.json.version, 10);
   // node.exe stands in for the Claude CLI: it exits at once on Claude's flags, which is fine here
   const opts = { bin: process.execPath, cwd: TMP, name: 'T', permissionMode: 'default', accountId: 'openrouter-x', provider: 'openrouter',
     env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', CLAUDE_CONFIG_DIR: path.join(TMP, 'claude-work') }, secretEnv: { ANTHROPIC_AUTH_TOKEN: SECRET },
@@ -242,7 +281,7 @@ async function startHost(t, dir) {
 }
 async function until(fn, ms = 10000) { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise(r => setTimeout(r, 100)); } }
 
-test('host v9: a Codex agent through app-server — approvals, chat, interrupt, resume, Grok guard', async t => {
+test('host: a Codex agent through app-server — approvals, chat, interrupt, resume, Grok guard', async t => {
   await new Promise(r => setTimeout(r, 500)); // the previous test's host frees the port
   const dir = path.join(TMP, 'hostdata-codex'); const work = path.join(TMP, 'codex-run'); fs.mkdirSync(work, { recursive: true });
   // node.exe runs "<cwd>/app-server", i.e. the fake, when the host starts "<bin> app-server"
@@ -279,6 +318,8 @@ test('host v9: a Codex agent through app-server — approvals, chat, interrupt, 
   assert.strictEqual(log().find(x => x.in && x.in.id === 'srv-1').in.result.decision, 'acceptForSession');
   const full = (await hostCall(token, 'GET', '/runs/' + id)).json;
   assert.ok(full.log.some(l => l.kind === 'text' && l.text === 'Tests pass.'));
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'chats', full.sessionId + '.meta.json'), 'utf8'));
+  assert.deepStrictEqual([meta.provider, meta.cwd, meta.name, meta.model], ['codex', work, 'Cx', 'fake-model'], 'meta file for history and handoff');
   const chat = fs.readFileSync(path.join(dir, 'chats', full.sessionId + '.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.deepStrictEqual(chat.map(c => c.kind), ['user', 'tool', 'result', 'plan', 'assistant']);
   assert.strictEqual(chat[1].detail, 'npm test'); assert.strictEqual(chat[2].text, '13 passing');

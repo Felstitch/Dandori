@@ -45,6 +45,9 @@ function instructions(run) {
 function create({ DATA_DIR, push, persist, onExit }) {
   const CHAT_DIR = path.join(DATA_DIR, 'chats');
   fs.mkdirSync(CHAT_DIR, { recursive: true });
+  // Beside each chat log: what the history list and handoff briefs need (Codex has no Claude transcript).
+  const writeMeta = run => { if (!run.sessionId) return; try { fs.writeFileSync(path.join(CHAT_DIR, run.sessionId + '.meta.json'), JSON.stringify({ sessionId: run.sessionId, provider: 'codex',
+    name: run.name, cwd: run.cwd, branch: run.branch || null, model: run.model || null, projectId: run.projectId || null, accountId: run.accountId || null, updatedAt: Date.now() })); } catch {} };
   const chat = (run, item) => { if (!run.sessionId) return; try { fs.appendFileSync(path.join(CHAT_DIR, run.sessionId + '.jsonl'), JSON.stringify({ at: Date.now(), ...item }) + '\n'); } catch {} };
 
   function write(run, msg) { try { run.proc.stdin.write(JSON.stringify(msg) + '\n'); } catch {} }
@@ -91,7 +94,7 @@ function create({ DATA_DIR, push, persist, onExit }) {
       const r = opts.resumeSessionId
         ? await request(run, 'thread/resume', { threadId: opts.resumeSessionId, ...common, excludeTurns: true })
         : await request(run, 'thread/start', { ...common, serviceName: 'dandori' });
-      run.sessionId = r.thread.id; run.model = r.model || run.model;
+      run.sessionId = r.thread.id; run.model = r.model || run.model; writeMeta(run);
       run.applied = { effort: r.reasoningEffort || run.effort || null, ultracode: false, ultracodeAvailable: false, model: r.model || null };
       push(run, { kind: 'info', text: `Session ${run.sessionId}${opts.resumeSessionId ? ' (resumed)' : ''} · ${r.model || 'default model'}` });
       run.busy = false; run.statusSince = Date.now(); persist();
@@ -193,7 +196,7 @@ function create({ DATA_DIR, push, persist, onExit }) {
         break;
       case 'fileChange': {
         const paths = (item.changes || []).map(c => c.path);
-        chat(run, { kind: 'tool', id: item.id, name: 'Edit', rawName: 'Edit', detail: clip(paths.map(p => p.split(/[\\/]/).slice(-2).join('/')).join(', '), 300), input: clip((item.changes || []).map(c => c.diff).join('\n'), 3000) });
+        chat(run, { kind: 'tool', id: item.id, name: 'Edit', rawName: 'Edit', files: paths.slice(0, 50), detail: clip(paths.map(p => p.split(/[\\/]/).slice(-2).join('/')).join(', '), 300), input: clip((item.changes || []).map(c => c.diff).join('\n'), 3000) });
         chat(run, { kind: 'result', id: item.id, error: item.status !== 'completed', text: item.status === 'completed' ? `Changed ${paths.length} file${paths.length === 1 ? '' : 's'}` : item.status, images: [] });
         break;
       }

@@ -13,7 +13,7 @@ const guard = require(path.join(__dirname, 'provider-guard.js'));
 // Codex agents (codex app-server); also copied next to this file.
 const codexDriver = require(path.join(__dirname, 'codex-driver.js'));
 
-const VERSION = 9;
+const VERSION = 10;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // ~/.dandori, or the older ~/.dandori if that's where an existing install keeps its data
 const DATA_DIR = (process.env.DANDORI_DIR || process.env.DEVBOARD_DIR || (fs.existsSync(path.join(os.homedir(), '.devboard')) && !fs.existsSync(path.join(os.homedir(), '.dandori')) ? path.join(os.homedir(), '.devboard') : path.join(os.homedir(), '.dandori')));
