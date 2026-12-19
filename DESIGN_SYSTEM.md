@@ -562,6 +562,10 @@ Value modifiers: `.v.work`, `.v.attn`, `.v.alert`. Colour a value only when it n
 
 States: default (success fill), `.warning` (attention), `.critical` (error fill and value). Inside Settings use the `.ubig` wrapper for the large variant. If usage is unknown, show `.uerr` text, not an empty bar.
 
+### Multi-account usage meter
+
+`usageMeter({ wide })` renders one row per account from `GET /api/usage/accounts` (refreshed every minute): the account name on the left, then the **5-hour** and **weekly** bars side by side in two columns (thin bar plus percentage; warning and critical colours follow the usage settings). Pay-per-use accounts (OpenRouter) replace the bars with spend: last 5 hours, last week, and total. Unknown values are an em dash; an account with an error or stale figures shows `!` after its name. Every name is a button that opens the exact figures, reset times and any error in a sheet, so nothing depends on hover. Used in the sidebar footer, on Overview and on More; the older single-account gauges remain as a fallback.
+
 ### Tabs
 
 ```html

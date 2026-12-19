@@ -89,6 +89,22 @@ nav a .pc { font: 400 var(--fs-meta) var(--font-mono); color: var(--text-tertiar
 .gauge.warning .gt i { background: var(--status-attention); } .gauge.critical .gt i { background: var(--status-error); } .gauge.critical .gv { color: var(--status-error); }
 .gauge .gr { grid-column: 2 / 4; font: 400 10.5px var(--font-mono); color: var(--text-tertiary); margin-top: -3px; }
 .usage .uerr { font-size: var(--fs-meta); color: var(--text-tertiary); }
+/* multi-account meter: name | 5-hour | week, one row per account; spend rows replace the bars with costs */
+.meter { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr); column-gap: var(--s2); row-gap: 5px; font-size: var(--fs-meta); color: var(--text-secondary); }
+.meter .mrow2 { display: contents; }
+.meter .mhd > span { font: 500 10px var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--text-tertiary); }
+.meter .mn { all: unset; cursor: pointer; display: flex; align-items: center; min-width: 0; color: var(--text-secondary); } .meter .mn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter .mn:hover > span { color: var(--text-primary); } .meter .mn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.meter .mn em { font-style: normal; margin-left: 3px; color: var(--status-attention); }
+.meter .mc { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; min-width: 0; }
+.meter .mc .mt { height: 5px; background: var(--bg-recessed); border: 1px solid var(--border-default); position: relative; overflow: hidden; }
+.meter .mc .mt i { position: absolute; inset: 0 auto 0 0; background: var(--status-success); }
+.meter .mc.warning .mt i { background: var(--status-attention); } .meter .mc.critical .mt i { background: var(--status-error); } .meter .mc.critical b { color: var(--status-error-text); }
+.meter .mc b { font: 500 10.5px var(--font-mono); color: var(--text-primary); font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
+.meter .mc.unknown { color: var(--text-tertiary); }
+.meter .ms { grid-column: 2 / 4; display: flex; justify-content: space-between; gap: var(--s2); min-width: 0; font-size: 10.5px; color: var(--text-tertiary); white-space: nowrap; }
+.meter .ms b { font: 500 10.5px var(--font-mono); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.meter.wide { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); row-gap: var(--s3); column-gap: var(--s3); font-size: var(--fs-body); } .meter.wide .mn { min-height: 28px; } .meter.wide .mc b, .meter.wide .ms, .meter.wide .ms b { font-size: var(--fs-meta); } .meter.wide .mc .mt { height: 6px; }
 /* collapsed sidebar: icons only */
 @media (min-width: 840px) {
 html.nav-collapsed #nav { width: var(--sidebar-w-collapsed); }
@@ -617,7 +633,7 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 #sheet .sitems > .csform { margin: 0; }
 .ff { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ff .fl { font-weight: 500; font-size: var(--fs-body); color: var(--text-primary); }
-.ff .fh { color: var(--text-tertiary); font-size: var(--fs-meta); line-height: 1.45; }
+.ff .fh, .csform > .fh { color: var(--text-tertiary); font-size: var(--fs-meta); line-height: 1.45; }
 .ff .fv { color: var(--text-secondary); overflow-wrap: anywhere; }
 .ff > select, .ff > input:not([type=checkbox]) { width: 100%; min-width: 0; }
 .fgroup { display: flex; flex-direction: column; border: 1px solid var(--border-subtle); }

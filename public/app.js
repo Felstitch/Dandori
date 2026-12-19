@@ -315,7 +315,7 @@ function viewOverview() {
       ${st.projects.length ? `<div class="plist">${st.projects.map(projectCard).join('')}</div>` : `<div class="empty"><b>No projects yet</b>Add one with Project. A project is a repo (plus any other folders) that agents work in.</div>`}</div>
     <div><h2>Agents <span class="cnt">${ag.length}</span><a class="act btn sm ghost" href="#/agents">Monitoring${ic('arrow-right', 13)}</a></h2>
       ${ag.length ? `<div class="tiles">${ag.slice().sort((x, y) => agentRank(x) - agentRank(y)).map(agentTile).join('')}</div>` : `<div class="empty"><b>No agents running</b>Start one with New agent.</div>`}
-      ${st.usage && st.usage.limits && st.usage.limits.length ? `<h2>Plan usage <span class="note2">measured</span></h2><div class="panel col">${st.usage.limits.map(gauge).join('')}</div>` : ''}</div>
+      ${st.app?.usage.show && S.acct.rows && S.acct.rows.length ? `<h2>Usage</h2><div class="panel">${usageMeter({ wide: true })}</div>` : st.usage && st.usage.limits && st.usage.limits.length ? `<h2>Plan usage <span class="note2">measured</span></h2><div class="panel col">${st.usage.limits.map(gauge).join('')}</div>` : ''}</div>
   </div>
   <h2>Needs attention <span class="cnt">${st.attention.length || ''}</span></h2>
   ${st.attention.length ? `<div class="attn">${st.attention.slice(0, 14).map(attnItem).join('')}</div>` : `<div class="empty small"><b>All clear</b>Nothing needs you right now.</div>`}
@@ -389,7 +389,7 @@ function viewMore() {
     ${row('#/pipeline', 'workflow', 'Pipeline', 'Tasks across stages')}
     ${st.app?.ideMode ? row('#/workspace', 'code', 'Workspace', 'IDE mode') : ''}
   </div>
-  ${st.app?.usage.show && u ? `<h2>Plan usage</h2><div class="panel col">${ls.length ? ls.map(gauge).join('') : `<div class="muted small">Usage unavailable: ${esc(u.error || 'no data')}</div>`}${u.stale ? '<div class="muted small">Last refresh failed; showing earlier figures</div>' : ''}</div>` : ''}
+  ${st.app?.usage.show && S.acct.rows && S.acct.rows.length ? `<h2>Usage</h2><div class="panel">${usageMeter({ wide: true })}</div>` : st.app?.usage.show && u ? `<h2>Plan usage</h2><div class="panel col">${ls.length ? ls.map(gauge).join('') : `<div class="muted small">Usage unavailable: ${esc(u.error || 'no data')}</div>`}${u.stale ? '<div class="muted small">Last refresh failed; showing earlier figures</div>' : ''}</div>` : ''}
   <h2>App</h2>
   <div class="mlist">
     ${row('#/settings', 'settings', 'Settings', 'Appearance, notifications, phone access, usage')}
@@ -1308,6 +1308,50 @@ const resetIn = t => {
   if (s < 86400) return `resets in ${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
   return 'resets ' + new Date(t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 };
+// ---------- multi-account usage meter ----------
+// One row per account: name on the left, then the 5-hour and weekly bars side by side. Pay-per-use
+// accounts (OpenRouter) show what they spent in the last 5 hours, the last week, and in total instead.
+// Data: GET /api/usage/accounts, refreshed every minute; unknown values show as an em dash.
+S.acct = { rows: null, at: 0, err: null };
+async function loadAcctUsage() {
+  try { const r = await api('GET', '/api/usage/accounts'); S.acct = { rows: r.accounts || [], at: Date.now(), err: null }; }
+  catch (e) { S.acct = { ...S.acct, err: e.message }; }
+}
+loadAcctUsage(); setInterval(loadAcctUsage, 60000);
+const money = v => v == null || isNaN(v) ? '—' : v >= 100 ? '$' + Math.round(v) : '$' + v.toFixed(2);
+function meterLevel(p) { const m = S.state?.app?.usage || {}; return p == null ? '' : p >= (m.critical || 90) ? 'critical' : p >= (m.warning || 75) ? 'warning' : ''; }
+function meterBar(l, which) {
+  if (!l || l.percent == null) return `<span class="mc unknown" title="${which}: unknown">—</span>`;
+  const p = Math.round(l.percent);
+  return `<span class="mc ${meterLevel(l.percent)}" title="${which}: ${p}% used${l.resetsAt ? ' · ' + resetIn(l.resetsAt) : ''}"><span class="mt"><i style="width:${Math.min(100, p)}%"></i></span><b>${p}%</b></span>`;
+}
+// Tapping an account shows its exact figures (nothing depends on hover).
+function acctDetail(el) {
+  const r = (S.acct.rows || []).find(x => x.accountId === el.dataset.id); if (!r) return;
+  const f = (l, v) => `<div class="ff"><span class="fl">${l}</span><span class="fv">${v}</span></div>`;
+  const lim = k => { const l = (r.limits || []).find(x => x.key === k); return !l || l.percent == null ? 'unknown' : `${Math.round(l.percent)}% used${l.resetsAt ? ' · ' + resetIn(l.resetsAt) : ''}`; };
+  const sp = r.spend || {};
+  openSheet(r.label, `<div class="csform">${f('Provider', esc(({ claude: 'Claude', openrouter: 'OpenRouter', codex: 'OpenAI Codex', antigravity: 'Antigravity' })[r.provider] || r.provider))}
+    ${r.kind === 'spend' ? f('Last 5 hours', money(sp.last5h) + (sp.since5h ? '' : ' (needs 5 hours of samples)')) + f('Last week', money(sp.week)) + f('Total spent', money(sp.total)) + '<span class="fh">Pay per use; no plan limits.</span>'
+      : f('5-hour window', lim('5h')) + f('Weekly', lim('week'))}
+    ${r.error ? `<div class="note">${esc(r.error)}</div>` : ''}${r.stale ? '<div class="note">The last refresh failed; these are earlier figures.</div>' : ''}
+    <span class="fh">Updated ${r.at ? ago(r.at) + ' ago' : 'unknown'}.</span></div>`);
+}
+function usageMeter(opts = {}) {
+  const rows = S.acct.rows;
+  if (!rows) return S.acct.err ? `<div class="uerr">Usage unavailable: ${esc(S.acct.err)}</div>` : '';
+  if (!rows.length) return '<div class="uerr">No accounts yet</div>';
+  const body = rows.map(r => {
+    const name = `<button type="button" class="mn" data-act="acctDetail" data-id="${esc(r.accountId)}" title="${esc(r.label)}${r.error ? ' · ' + esc(r.error) : ''}${r.stale ? ' · showing earlier figures' : ''}"><span>${esc(r.label)}</span>${r.stale || r.error ? `<em aria-label="${esc(r.error || 'showing earlier figures')}">!</em>` : ''}</button>`;
+    if (r.kind === 'spend') {
+      const sp = r.spend || {};
+      return `<div class="mrow2 spend">${name}<span class="ms" title="Pay per use, no plan limits. Spend in the last 5 hours${sp.since5h ? '' : ' (unknown until 5 hours of samples)'}, the last week, and in total."><span><b>${money(sp.last5h)}</b> 5h</span><span><b>${money(sp.week)}</b> wk</span><span><b>${money(sp.total)}</b> total</span></span></div>`;
+    }
+    const L = k => (r.limits || []).find(l => l.key === k);
+    return `<div class="mrow2">${name}${meterBar(L('5h'), '5-hour')}${meterBar(L('week'), 'Week')}</div>`;
+  }).join('');
+  return `<div class="meter${opts.wide ? ' wide' : ''}"><div class="mrow2 mhd"><span></span><span>5 hours</span><span>Week</span></div>${body}</div>`;
+}
 // The sidebar shows the 5-hour window and the all-models week; model-specific weekly caps are on the Settings page.
 const mainLimits = u => (u?.limits || []).filter(l => l.group === 'session' || l.key === 'weekly_all');
 // compact rectangular gauge: label · bar · measured percent, reset time beneath
@@ -1315,6 +1359,7 @@ const gauge = l => `<div class="gauge ${l.level}" title="${esc(l.label)}: ${Math
 function renderUsageNav() {
   const el = $('#usage'); const st = S.state; const u = st.usage;
   if (!st.app?.usage.show || !u) { el.hidden = true; return; }
+  if (S.acct.rows && S.acct.rows.length) { const h = usageMeter(); if (el.innerHTML !== h) el.innerHTML = h; el.hidden = false; return; }
   const ls = mainLimits(u);
   const html = ls.length ? ls.map(gauge).join('') + (u.stale ? `<div class="uerr" title="${esc(u.stale)}">Last refresh failed; showing earlier figures</div>` : '')
     : `<div class="uerr">Usage unavailable: ${esc(u.error || 'no data')}</div>`;
@@ -1636,7 +1681,7 @@ function headMore(el) {
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
-  headMore, chatSettings: chatSettingsOpen,
+  headMore, acctDetail, chatSettings: chatSettingsOpen,
   async addProject(el) { projectModal(el.dataset.root); },
   closeModal, closeDrawer,
   launch(el) { launchModal({ projectId: el.dataset.project, worktree: el.dataset.worktree }).catch(fail); },
