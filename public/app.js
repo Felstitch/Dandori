@@ -153,12 +153,14 @@ function renderBudgetBar() {
 }
 function renderStale() {
   let el = $('#stale');
-  if (!S.lostAt) { if (el) el.remove(); return; }
+  if (!S.lostAt) { if (el) el.remove(); document.documentElement.style.removeProperty('--stale-h'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'stale'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   const t = new Date(S.lostAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const html = `${ic('wifi-off', 14)}<span>This device can't reach Dandori since ${t}. What you see is from then; agents keep running on the PC. Retrying.</span>`;
   if (el.innerHTML !== html) el.innerHTML = html;
+  document.documentElement.style.setProperty('--stale-h', el.offsetHeight + 'px');
 }
+window.addEventListener('resize', () => { const el = $('#stale'); if (el) document.documentElement.style.setProperty('--stale-h', el.offsetHeight + 'px'); });
 
 // ---------------- polling ----------------
 async function poll() {
@@ -779,7 +781,7 @@ function pCommits(d, meta) {
   const b = d.board; const tt = id => b.tasks.find(t => t.id === id);
   const linked = Object.entries(d.commitsByTask).filter(([id]) => tt(id));
   return `<div class="split"><div><h2>Recent commits <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">all branches</span></h2>
-    <div class="panel" style="padding:4px 8px"><table class="t">${g.commits.slice(0, 150).map(c => `<tr><td class="mono faint" style="width:70px">${esc(c.short)}</td><td>${esc(c.subject)}${c.refs ? ` <span class="tag">${esc(c.refs.replace('HEAD -> ', '').split(',')[0])}</span>` : ''}
+    <div class="panel" style="padding:4px 8px"><table class="t">${g.commits.slice(0, 150).map(c => `<tr><td class="mono faint" style="width:70px;white-space:nowrap">${esc(c.short)}</td><td>${esc(c.subject)}${c.refs ? ` <span class="tag">${esc(c.refs.replace('HEAD -> ', '').split(',')[0])}</span>` : ''}
       ${c.tasks.filter(tt).map(t => `<span class="tag c" style="--c:var(--info);cursor:pointer" data-act="editItem" data-id="${t}">${t}</span>`).join(' ')}</td><td class="small faint" style="white-space:nowrap">${esc(c.author)}<br>${ago(c.at)} ago</td></tr>`).join('')}</table></div></div>
   <div><h2>Commits by task</h2>${linked.length ? `<div class="col">${linked.map(([id, cs]) => { const t = tt(id); return `<div class="panel"><div class="row" style="cursor:pointer" data-act="editItem" data-id="${id}"><span class="id">${id}</span><b style="flex:1">${esc(t.title)}</b>${stageTag(t.stage)}</div>
     <div class="mono small muted" style="margin-top:6px">${cs.slice(0, 8).map(c => `${esc(c.short)} ${esc(c.subject.slice(0, 70))}`).join('<br>')}</div></div>`; }).join('')}</div>`
@@ -990,7 +992,9 @@ async function chatFetch(initial) {
     C.pending = C.pending.filter(p => !(p.how !== 'inbox' && d.items.some(it => it.kind === 'user' && (p.text ? it.text.trim().startsWith(p.text.trim()) : (it.images || []).length))) && !(p.how === 'inbox' && !d.inbox && (p.delivered = true) && Date.now() - p.at > 8000));
     if (changed) drawChatLog(initial);
     drawChatChrome();
-  } catch (e) { $('#clog') && ($('#clog').innerHTML = `<div class="empty"><b>Can't open this conversation</b>${esc(e.message)}</div>`); }
+  } catch (e) {
+    if (initial && !C.data && !C.items.length) $('#clog') && ($('#clog').innerHTML = `<div class="empty"><b>Can't open this conversation</b>${esc(e.message)}</div>`);
+  }
   finally { C.busyFetch = false; }
 }
 
@@ -1889,7 +1893,7 @@ function acctProvSync() {
   f.querySelector('[data-f=configDir]').hidden = !p.configDir || p.id === 'openrouter';
   f.querySelector('[data-f=apiKey]').hidden = !p.needsKey;
   if (S.state.client?.remote && p.needsKey) f.querySelector('[data-f=apiKey]').innerHTML = '<span class="muted">API keys can only be entered on the PC.</span>';
-  f.querySelector('[data-h=configDir]').textContent = p.id === 'claude' ? 'its own folder. Then sign in to it once: in PowerShell run $env:CLAUDE_CONFIG_DIR="<folder>"; claude and use /login' : p.id === 'codex' ? 'its CODEX_HOME folder (the default is your .codex folder)' : '';
+  f.querySelector('[data-h=configDir]').textContent = p.id === 'claude' ? 'Give this account its own folder. Then sign in to it once: in PowerShell run $env:CLAUDE_CONFIG_DIR="<folder>"; claude and use /login' : p.id === 'codex' ? 'Its CODEX_HOME folder (the default is your .codex folder).' : '';
   const note = f.querySelector('[data-note]'); note.textContent = p.note || ''; note.hidden = !p.note;
 }
 
@@ -2476,7 +2480,7 @@ document.addEventListener('submit', async e => {
         if (kind === 'system') v.dependsOn = [...f.querySelector('[name=dependsOn]').selectedOptions].map(o => o.value);
         if (kind === 'task') { v.commits = v.commits.split(/[\s,]+/).filter(Boolean); v.estimate = Number(v.estimate); }
         for (const k of ['parentId', 'systemId', 'directiveId', 'assignee']) if (k in v && v[k] === '') v[k] = null;
-        if (id) await api('PATCH', `/api/projects/${pid}/items/${id}`, v); else { const it = await api('POST', `/api/projects/${pid}/items`, { ...v, kind }); S.flash = it.id; }
+        if (id) await api('PATCH', `/api/projects/${pid}/items/${id}`, v); else { const it = await api('POST', `/api/projects/${pid}/items`, kind === 'issue' ? { ...v, itemType: 'issue', kind: v.kind || 'bug' } : { ...v, kind }); S.flash = it.id; }
         closeModal(); await refreshProject(); break;
       }
       case 'launch': {
@@ -2526,7 +2530,7 @@ document.addEventListener('drop', async e => {
 
 $('#addProj').onclick = () => projectModal();
 $('#launchBtn').onclick = () => launchModal({ projectId: curProject() }).catch(fail);
-function afterRender() { if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); if (isChatView()) openChat(chatSid()); }
+function afterRender() { if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); const tabs = $('#view .tabs'), onTab = tabs && tabs.querySelector('a.on'); if (onTab) { const r = onTab.getBoundingClientRect(), tr = tabs.getBoundingClientRect(); if (r.right > tr.right || r.left < tr.left) tabs.scrollLeft += r.left - tr.left - 12; } if (isChatView()) openChat(chatSid()); }
 // The view is rebuilt as timers tick, which would restart every looping animation from zero.
 // Pinning each infinite animation to the shared document clock makes rebuilt elements continue
 // exactly where the old ones were, so loops stay smooth.
