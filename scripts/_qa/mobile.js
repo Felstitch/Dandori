@@ -6,7 +6,11 @@ const { app, BrowserWindow } = require('electron'); const fs = require('fs'); co
 app.on('window-all-closed', () => {});
 const args = process.argv.slice(process.argv.findIndex(a => /mobile\.js$/.test(a)) + 1);
 const [outDir, port] = args;
-const widths = (args[2] || '320,360,390,430,600,768,1024,1440').split(',').map(Number);
+// sizes: widths (height picked per width) or WxH, e.g. 382x580; LAYOUT=tablet etc. sets the layout override
+const sizes = (args[2] || '320,360,390,430,600,768,1024,1440').split(',').map(v => { const [w, h] = v.split('x').map(Number); return { w, h: h || (w < 600 ? 844 : w < 1200 ? 1000 : 900), label: h ? `${w}x${h}` : String(w) }; });
+// LAYOUT=<auto|phone|foldable|tablet|desktop> sets the device-local layout override first (touch emulation
+// hangs offscreen windows, so a touch screen's profile is reached through the override instead)
+const LAYOUT = process.env.LAYOUT || '';
 const only = args[3] && args[3] !== 'all' ? args[3].split(',') : null;
 const extraClasses = args[4] ? args[4].split(',') : []; // e.g. density-compact,nav-collapsed,reduce-motion
 app.setPath('userData', path.join(__dirname, 'profile'));
@@ -31,11 +35,12 @@ app.whenReady().then(async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'shots.json'), 'utf8')).filter(s => !s.w && (!only || only.includes(s.name)));
   const report = [];
-  for (const s of list) for (const w of widths) {
-    const h = w < 600 ? 844 : w < 1200 ? 1000 : 900;
+  for (const s of list) for (const { w, h, label } of sizes) {
     const win = new BrowserWindow({ width: w, height: h, useContentSize: true, show: false, webPreferences: { offscreen: true } });
-    const rec = { page: s.name, width: w };
+    const rec = { page: s.name, width: w, size: label };
     try {
+      // the QA profile keeps localStorage between runs: always set (or clear) the layout override first
+      await win.loadURL(`http://localhost:${port}/`); await win.webContents.executeJavaScript(LAYOUT ? `localStorage.db_layout = ${JSON.stringify(LAYOUT)}; window.LAYOUT && LAYOUT.refresh()` : `delete localStorage.db_layout; window.LAYOUT && LAYOUT.refresh()`);
       await win.loadURL(`http://localhost:${port}/${s.hash || ''}`); await wait(2000);
       // a phone or browser never has the desktop app's title bar
       await win.webContents.executeJavaScript("document.documentElement.classList.remove('app-chrome');" + extraClasses.map(c => `document.documentElement.classList.add(${JSON.stringify(c)});`).join('')).catch(() => {});
@@ -43,10 +48,11 @@ app.whenReady().then(async () => {
       await wait(s.wait ? Math.min(s.wait, 6000) : 2500);
       Object.assign(rec, await win.webContents.executeJavaScript(PROBE));
       rec.errors = await win.webContents.executeJavaScript('window.__errs ? window.__errs.join(" | ") : ""').catch(() => '');
-      fs.writeFileSync(path.join(outDir, `${s.name}-${w}.png`), (await win.webContents.capturePage()).toPNG());
+      rec.profile = await win.webContents.executeJavaScript("window.LAYOUT ? LAYOUT.current.profile : ''").catch(() => '');
+      fs.writeFileSync(path.join(outDir, `${s.name}-${label}.png`), (await win.webContents.capturePage()).toPNG());
     } catch (e) { rec.fail = e.message; }
     win.destroy(); report.push(rec);
-    console.log(`${s.name.padEnd(12)} ${String(w).padStart(4)}  ${rec.fail ? 'FAIL ' + rec.fail : rec.overflow ? `OVERFLOW page ${rec.pageWidth}px` : 'ok'}  offenders ${rec.offenders ? rec.offenders.length : '-'}${rec.tabbar ? ` tabbar ${rec.tabbar} / ${rec.innerHeight}` : ''}${rec.errors ? '  errors: ' + rec.errors.slice(0, 120) : ''}`);
+    console.log(`${s.name.padEnd(12)} ${label.padStart(8)} ${(rec.profile || '').padEnd(13)}  ${rec.fail ? 'FAIL ' + rec.fail : rec.overflow ? `OVERFLOW page ${rec.pageWidth}px` : 'ok'}  offenders ${rec.offenders ? rec.offenders.length : '-'}${rec.tabbar ? ` tabbar ${rec.tabbar} / ${rec.innerHeight}` : ''}${rec.errors ? '  errors: ' + rec.errors.slice(0, 120) : ''}`);
   }
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 1));
   app.quit();

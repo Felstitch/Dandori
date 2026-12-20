@@ -251,6 +251,8 @@ button.ws-si { cursor: pointer; } button.ws-si:hover { background: var(--bg-hove
 /* compact: the workspace fills the screen under the app's top bar; --ws-h follows the visible viewport (keyboard) */
 body.immersive #view.ws-full { padding: 0; }
 .ws.cmp { height: var(--ws-h, calc(100dvh - var(--mbar-h, 52px) - env(safe-area-inset-top))); }
+/* the two-pane IDE inside the phone shell (an unfolded foldable in landscape) takes the same visible height */
+html.shell-phone .ws.tab { height: var(--ws-h, calc(100dvh - var(--mbar-h, 52px) - env(safe-area-inset-top))); }
 .ws.cmp .ws-sp, .ws.cmp .ws-side, .ws.cmp .ws-center { display: none; }
 .ws.cmp[data-mp=files] .ws-explorer, .ws.cmp[data-mp=agents] .ws-agents { display: flex; flex: 1; width: auto; }
 .ws.cmp[data-mp=editor] .ws-center, .ws.cmp[data-mp=terminal] .ws-center, .ws.cmp[data-mp=search] .ws-center { display: flex; }
@@ -357,3 +359,6 @@ body.immersive #view.ws-full { padding: 0; }
 /* reduced motion: no blinking presence markers */
 html.reduce-motion .ws-pres.ws-live, html.reduce-motion .ws-atool .led { animation: none; }
 @media (prefers-reduced-motion: reduce) { .ws-pres.ws-live, .ws-atool .led { animation: none; } }
+/* the edge rail sits beside the IDE, not over it */
+html.shell-rail #view.ws-full { padding-right: calc(var(--rail-w, 52px) + env(safe-area-inset-right)); }
+html.shell-rail.rail-left #view.ws-full { padding-right: 0; padding-left: calc(var(--rail-w, 52px) + env(safe-area-inset-left)); }

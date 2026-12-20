@@ -59,7 +59,14 @@ function parseRoute() {
 }
 // ---------------- app shell: one scroller, a navigation stack and remembered scroll positions ----------------
 // Below 840px the phone shell (top bar + bottom tabs) is used and the document scrolls; above it #view scrolls.
-const MQ_MOBILE = matchMedia('(max-width: 839.98px)');
+// The phone shell is on for every layout profile but desktop (public/layout.js). MQ_MOBILE keeps the shape of a
+// MediaQueryList (matches, change events) because the IDE listens to it too.
+const MQ_MOBILE = (() => {
+  const ls = new Set(); const m = () => document.documentElement.classList.contains('shell-phone');
+  let last = m();
+  if (window.LAYOUT) LAYOUT.on(() => { const now = m(); if (now !== last) { last = now; for (const f of ls) try { f({ matches: now }); } catch (e) { console.error(e); } } });
+  return { get matches() { return m(); }, addEventListener: (t, f) => { if (t === 'change') ls.add(f); }, removeEventListener: (t, f) => ls.delete(f) };
+})();
 const isMobile = () => MQ_MOBILE.matches;
 const scroller = () => isMobile() ? document.scrollingElement : $('#view');
 const getScroll = () => scroller().scrollTop;
@@ -107,7 +114,7 @@ if (window.visualViewport) {
   const vv = window.visualViewport, root = document.documentElement;
   const sync = () => {
     root.style.setProperty('--vvh', vv.height + 'px'); root.style.setProperty('--vvtop', vv.offsetTop + 'px');
-    const mb = document.getElementById('mbar'); if (mb && mb.offsetHeight) root.style.setProperty('--mbarvis', Math.max(0, mb.getBoundingClientRect().bottom - vv.offsetTop) + 'px');
+    const mb = document.getElementById('mbar'); if (mb) root.style.setProperty('--mbarvis', (mb.offsetHeight ? Math.max(0, mb.getBoundingClientRect().bottom - vv.offsetTop) : 0) + 'px');
     document.body.classList.toggle('kbd', window.innerHeight - vv.height > 120);
     const f = document.querySelector('.cfoot'); if (f) root.style.setProperty('--cfoot-h', f.offsetHeight + 'px');
   };
@@ -129,6 +136,7 @@ const chatSid = () => S.route.view === 'chat' ? S.route.sid : asTarget();
 // ---------------- connection: offline marking (this device lost the server; agents keep running) ----------------
 function markOffline() {
   if (!S.lostAt) S.lostAt = Date.now(); document.body.classList.add('offline');
+  const rc = $('#rConn'); rc.hidden = false; rc.innerHTML = ic('wifi-off', 16); rc.title = 'Offline'; rc.setAttribute('aria-label', 'Offline');
   const m = $('#mConn'); m.hidden = false; m.innerHTML = ic('wifi-off', 14) + '<span>Offline</span>'; m.title = `Can't reach the Dandori server since ${new Date(S.lostAt).toLocaleTimeString()}. Agents keep running; showing what was last loaded. Retrying.`;
   renderStale();
 }
@@ -150,7 +158,7 @@ async function poll() {
     // served by the service worker from this device's last copy: show it, but as stale
     if (res.headers.get('x-dandori-cache')) { markOffline(); render(); return; }
     $('#live').classList.remove('down'); $('#live span').textContent = 'Service operational'; $('#live').title = 'Connected to the Dandori server';
-    const was = S.lostAt; S.lostAt = null; $('#mConn').hidden = true; document.body.classList.remove('offline'); if (was) { renderStale(); if (isChatView()) chatFetch(false); }
+    const was = S.lostAt; S.lostAt = null; $('#mConn').hidden = true; $('#rConn').hidden = true; document.body.classList.remove('offline'); if (was) { renderStale(); if (isChatView()) chatFetch(false); }
     webNotify(S.state);
     if (S.route.view === 'project') await loadProject(S.route.id);
     if (S.route.view === 'pipeline' && pipePid()) await loadProject(pipePid());
@@ -235,6 +243,9 @@ function initShell() {
   $('#cmdk').addEventListener('click', () => window.PALETTE && PALETTE.open());
   for (const a of $$('#tabbar a[data-ic]')) { a.insertAdjacentHTML('afterbegin', ic(a.dataset.ic, 20)); a.addEventListener('click', e => { e.preventDefault(); tabGo(a.dataset.tab); }); }
   $('#mBack').innerHTML = ic('arrow-left', 22); $('#mBack').addEventListener('click', goBack);
+  // the edge rail's top group mirrors the top bar (shown instead of it in rail profiles)
+  $('#rBack').innerHTML = ic('arrow-left', 20); $('#rBack').addEventListener('click', goBack);
+  $('#rAssist').innerHTML = ic('message-square-text', 20); $('#rLaunch').innerHTML = ic('plus', 20); $('#rLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
   $('#mLaunch').innerHTML = ic('plus', 22); $('#mLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
 }
 // ---------- agents peek (phones): a tab on the left edge slides out the sidebar's agent list ----------
@@ -243,6 +254,8 @@ function renderPeek(ah, list) {
   const need = list.filter(x => x.perm || x.state === 'waiting').length, work = list.filter(x => x.state === 'working').length;
   const bh = ic('bot', 18) + (need ? `<b class="pk attn">${need}</b>` : work ? `<b class="pk">${work}</b>` : '');
   if (btn.innerHTML !== bh) btn.innerHTML = bh;
+  // the same control as a dedicated button in the edge rail (rail profiles)
+  const rb = $('#rPeek'); if (rb) { if (rb.innerHTML !== bh) rb.innerHTML = bh; rb.title = btn.title; rb.setAttribute('aria-label', btn.title); }
   btn.title = `Agents: ${work} working${need ? `, ${need} need you` : ''}`; btn.setAttribute('aria-label', btn.title);
   const box = $('#peek .peekl'); if (box && box.innerHTML !== ah) box.innerHTML = ah;
 }
@@ -260,7 +273,7 @@ function closePeek(fromPop) {
   el.classList.remove('on'); el.hidden = true; el.innerHTML = ''; document.body.classList.remove('peekopen');
   if (!fromPop && history.state && history.state.peek) history.back();
 }
-$('#peekBtn').addEventListener('click', openPeek);
+$('#peekBtn').addEventListener('click', openPeek); $('#rPeek').addEventListener('click', openPeek);
 window.addEventListener('popstate', () => { if (!$('#peek').hidden) closePeek(true); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#peek').hidden) closePeek(); });
 $('#peek').addEventListener('click', e => {
@@ -276,7 +289,7 @@ function renderMobileShell() {
   const st = S.state, r = S.route, tab = tabOf(r);
   for (const a of $$('#tabbar a')) { const on = a.dataset.tab === tab; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   const top = TOP_LEVEL.has(r.view);
-  $('#mBack').hidden = top;
+  $('#mBack').hidden = top; $('#rBack').hidden = top;
   let title = CRUMB[r.view] || r.view;
   if (r.view === 'project') title = projById(r.id)?.name || 'Project';
   else if (r.view === 'chat') { const a = st.agents.find(x => x.sessionId === r.sid); title = a ? a.name : (st.labels || {})[r.sid] || 'Conversation'; }

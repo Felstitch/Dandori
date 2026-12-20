@@ -80,6 +80,9 @@
     for (const c of [...root.classList]) if (c.startsWith('posture-') && c !== 'posture-' + next.posture) root.classList.remove(c);
     if (next.posture) root.classList.add('posture-' + next.posture);
     root.classList.toggle('rail-left', next.prefs.rail === 'left');
+    // the shell: every profile but desktop uses the phone shell; rail profiles swap the bottom tabs for an edge rail
+    root.classList.toggle('shell-phone', next.profile !== 'lay-desktop');
+    root.classList.toggle('shell-rail', next.profile === 'lay-rail' || next.profile === 'lay-wide-land');
     const prev = cur; cur = next;
     if (changed || force) for (const f of listeners) { try { f(next, prev); } catch (e) { console.error(e); } }
   }

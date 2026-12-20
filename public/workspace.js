@@ -13,7 +13,9 @@
   // The same workspace object adapts live when the width class changes (a foldable folding or unfolding).
   const MQC = (typeof MQ_MOBILE !== 'undefined' && MQ_MOBILE) || matchMedia('(max-width: 839.98px)');
   const MQT = matchMedia('(min-width: 840px) and (max-width: 1199.98px)');
-  const modeNow = () => MQC.matches ? 'cmp' : MQT.matches ? 'tab' : 'dsk';
+  // the phone shell also covers an unfolded foldable in landscape (800+ wide): there the IDE uses its two-pane mode
+  const MQW = matchMedia('(min-width: 800px)');
+  const modeNow = () => MQC.matches ? (MQW.matches ? 'tab' : 'cmp') : MQT.matches ? 'tab' : 'dsk';
   const PANES = ['files', 'editor', 'terminal', 'agents'];
   const cmp = () => !!W && W.mode === 'cmp';
   const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } };
@@ -408,7 +410,7 @@
     if (m === 'cmp' && W.pane === 'terminal') ensureTerminal(); else fitTerms();
     if (QO) QO.input.focus();
   }
-  MQC.addEventListener('change', applyMode); MQT.addEventListener('change', applyMode);
+  MQC.addEventListener('change', applyMode); MQT.addEventListener('change', applyMode); MQW.addEventListener('change', applyMode);
   // Compact panes. Switching keeps everything alive (editors, models, terminals): panes are only hidden.
   function setPane(p, o = {}) {
     if (!W) return; const from = W.pane; if (p === from && !o.force) return;

@@ -531,67 +531,68 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
    Below 840 the phone shell replaces the sidebar: a top bar with title and back, bottom tabs, and the
    document as the scroller. Touch sizing follows the pointer, not the width. */
 #mbar, #navback, #tabbar { display: none; }
-@media (max-width: 839.98px) {
-  :root { --fs-page: 24px; --fs-section: 17px; --fs-panel: 16px; --fs-body: 15px; --fs-nav: 15px; --fs-meta: 13px; --fs-label: 12px; --fs-term: 13px; --fs-metric: 24px;
+/* phone shell (every profile but lay-desktop; see public/layout.js) */
+  html.shell-phone { --fs-page: 24px; --fs-section: 17px; --fs-panel: 16px; --fs-body: 15px; --fs-nav: 15px; --fs-meta: 13px; --fs-label: 12px; --fs-term: 13px; --fs-metric: 24px;
     --mbar-h: 52px; --tabbar-h: 58px; --page-pad: var(--s4); }
-  body { display: block; height: auto; min-height: 100dvh; overflow: visible; padding-top: calc(var(--mbar-h) + env(safe-area-inset-top)); }
-  #topbar { display: none; }
-  #mbar { display: flex; align-items: center; gap: var(--s1); position: fixed; top: 0; left: 0; right: 0; z-index: 45; height: calc(var(--mbar-h) + env(safe-area-inset-top));
+  html.shell-phone body { display: block; height: auto; min-height: 100dvh; overflow: visible; padding-top: calc(var(--mbar-h) + env(safe-area-inset-top)); }
+  html.shell-phone #topbar { display: none; }
+  html.shell-phone #mbar { display: flex; align-items: center; gap: var(--s1); position: fixed; top: 0; left: 0; right: 0; z-index: 45; height: calc(var(--mbar-h) + env(safe-area-inset-top));
     padding: env(safe-area-inset-top) calc(var(--s1) + env(safe-area-inset-right)) 0 calc(var(--s1) + env(safe-area-inset-left)); background: var(--bg-secondary); border-bottom: 1px solid var(--border-subtle); }
-  #mbar button, #mbar .mbtn { all: unset; cursor: pointer; display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--radius-medium); color: var(--text-secondary); }
-  #mbar button:active, #mbar .mbtn:active { background: var(--bg-hover); color: var(--text-primary); }
-  #mbar button[hidden] { display: none; }
-  #mbar .mtitle { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); padding-left: var(--s2); color: var(--text-primary); font-weight: 500; font-size: 17px; text-decoration: none; }
-  #mbar .mtitle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #mBack:not([hidden]) + .mtitle { padding-left: 0; }
-  #mbar .mconn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 var(--s2); border-radius: var(--radius-small); font: 500 var(--fs-label) var(--font-sans); color: var(--status-attention); border: 1px solid color-mix(in srgb, var(--status-attention) 40%, transparent); }
-  #mbar .mconn[hidden] { display: none; }
+  html.shell-phone #mbar button, html.shell-phone #mbar .mbtn { all: unset; cursor: pointer; display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--radius-medium); color: var(--text-secondary); }
+  html.shell-phone #mbar button:active, html.shell-phone #mbar .mbtn:active { background: var(--bg-hover); color: var(--text-primary); }
+  html.shell-phone #mbar button[hidden] { display: none; }
+  html.shell-phone #mbar .mtitle { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); padding-left: var(--s2); color: var(--text-primary); font-weight: 500; font-size: 17px; text-decoration: none; }
+  html.shell-phone #mbar .mtitle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.shell-phone #mBack:not([hidden]) + .mtitle { padding-left: 0; }
+  html.shell-phone #mbar .mconn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 var(--s2); border-radius: var(--radius-small); font: 500 var(--fs-label) var(--font-sans); color: var(--status-attention); border: 1px solid color-mix(in srgb, var(--status-attention) 40%, transparent); }
+  html.shell-phone #mbar .mconn[hidden] { display: none; }
   /* bottom tabs: five destinations within thumb reach */
-  #tabbar { display: grid; flex-direction: row; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+  html.shell-phone #tabbar { display: grid; flex-direction: row; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; height: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg-secondary); border-top: 1px solid var(--border-subtle); }
-  #tabbar a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; color: var(--text-tertiary); text-decoration: none; font: 500 11.5px/1 var(--font-sans); -webkit-tap-highlight-color: transparent; }
-  #tabbar a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #tabbar a { height: auto; padding: var(--s1) 2px; white-space: normal; transition: none; } #tabbar a:hover { background: transparent; color: var(--text-tertiary); }
-  #tabbar a .ic { color: inherit; } #tabbar a.on, #tabbar a.on:hover { background: transparent; color: var(--text-primary); }
-  #tabbar a.on::before { top: -1px; bottom: auto; left: 30%; right: 30%; width: auto; height: 2px; }
-  #tabbar a:active { background: var(--bg-hover); }
-  #tabbar .pill { position: absolute; top: 6px; left: calc(50% + 6px); margin: 0; }
-  body.immersive #tabbar { display: none; }
+  html.shell-phone #tabbar a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; color: var(--text-tertiary); text-decoration: none; font: 500 11.5px/1 var(--font-sans); -webkit-tap-highlight-color: transparent; }
+  html.shell-phone #tabbar a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html.shell-phone #tabbar a { height: auto; padding: var(--s1) 2px; white-space: normal; transition: none; } html.shell-phone #tabbar a:hover { background: transparent; color: var(--text-tertiary); }
+  html.shell-phone #tabbar a .ic { color: inherit; } html.shell-phone #tabbar a.on, html.shell-phone #tabbar a.on:hover { background: transparent; color: var(--text-primary); }
+  html.shell-phone #tabbar a.on::before { top: -1px; bottom: auto; left: 30%; right: 30%; width: auto; height: 2px; }
+  html.shell-phone #tabbar a:active { background: var(--bg-hover); }
+  html.shell-phone #tabbar .pill { position: absolute; top: 6px; left: calc(50% + 6px); margin: 0; }
+  html.shell-phone body.immersive #tabbar { display: none; }
   /* the sidebar drawer is not used in the phone shell (More holds what it offered) */
-  #nav { display: none; }
-  #view { padding: var(--page-pad) calc(var(--page-pad) + env(safe-area-inset-right)) calc(var(--tabbar-h) + var(--s8) + env(safe-area-inset-bottom)) calc(var(--page-pad) + env(safe-area-inset-left)); overflow: visible; min-height: 0; }
-  body.immersive #view { padding-bottom: calc(var(--s3) + env(safe-area-inset-bottom)); }
-  .head { margin-bottom: var(--s4); gap: var(--s2); } .head h1 { font-size: var(--fs-page); } .head > div:last-child { flex-wrap: wrap; }
-  .head .sub { font-family: var(--font-sans); font-size: var(--fs-meta); }
+  html.shell-phone #nav { display: none; }
+  html.shell-phone #view { padding: var(--page-pad) calc(var(--page-pad) + env(safe-area-inset-right)) calc(var(--tabbar-h) + var(--s8) + env(safe-area-inset-bottom)) calc(var(--page-pad) + env(safe-area-inset-left)); overflow: visible; min-height: 0; }
+  html.shell-phone body.immersive #view { padding-bottom: calc(var(--s3) + env(safe-area-inset-bottom)); }
+  html.shell-phone .head { margin-bottom: var(--s4); gap: var(--s2); } html.shell-phone .head h1 { font-size: var(--fs-page); } html.shell-phone .head > div:last-child { flex-wrap: wrap; }
+  html.shell-phone .head .sub { font-family: var(--font-sans); font-size: var(--fs-meta); }
   /* section labels: less tracking and no shouting on narrow screens */
-  h2 { margin: var(--s6) 0 var(--s2); font-size: var(--fs-label); letter-spacing: .04em; }
-  .kpi .l { letter-spacing: .04em; }
-  #modal { padding: 0; place-items: stretch; } #modal .box, #modal .box.wide { width: 100%; max-width: none; max-height: none; height: 100dvh; border-radius: 0; border: 0; padding: calc(16px + env(safe-area-inset-top)) var(--s4) calc(16px + env(safe-area-inset-bottom)); }
-  .form .two { grid-template-columns: minmax(0, 1fr); } .form label { min-width: 0; } #modal select, #modal input:not([type=checkbox]):not([type=radio]), #modal textarea { width: 100%; min-width: 0; max-width: 100%; }
-  #view .row { flex-wrap: wrap; } .draghint { display: none; }
-  #drawer { width: 100vw; }
-  .kanban { grid-template-columns: repeat(5, 84vw); scroll-snap-type: x mandatory; } .kcol { scroll-snap-align: start; }
-  .chat { height: calc(100dvh - var(--mbar-h) - env(safe-area-inset-top) - var(--s3) - env(safe-area-inset-bottom)); }
-  .je { grid-template-columns: 1fr; gap: 2px; } .je .jm { flex-direction: row; text-align: left; gap: var(--s2); }
-  input, select, textarea { font-size: 16px !important; } /* stops iOS zooming into fields */
-  .split, .ov2 { grid-template-columns: minmax(0, 1fr) !important; } .split > *, .ov2 > * { min-width: 0; }
-  .ubig { grid-template-columns: 1fr; } .amet { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .assist { padding-top: 0; } .acompose .arow span { display: none; }
-  #toast { left: var(--s3); right: var(--s3); max-width: none; text-align: center; bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom)); transform: translateY(8px); } #toast.on { transform: none; }
-  body.immersive #toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
-  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpi { border-bottom: 1px solid var(--border-subtle); }
-  .kpi:nth-child(2n) { border-right: 0; }
+  html.shell-phone h2 { margin: var(--s6) 0 var(--s2); font-size: var(--fs-label); letter-spacing: .04em; }
+  html.shell-phone .kpi .l { letter-spacing: .04em; }
+  html.shell-phone #modal { padding: 0; place-items: stretch; } html.shell-phone #modal .box, html.shell-phone #modal .box.wide { width: 100%; max-width: none; max-height: none; height: 100dvh; border-radius: 0; border: 0; padding: calc(16px + env(safe-area-inset-top)) var(--s4) calc(16px + env(safe-area-inset-bottom)); }
+  html.shell-phone .form .two { grid-template-columns: minmax(0, 1fr); } html.shell-phone .form label { min-width: 0; } html.shell-phone #modal select, html.shell-phone #modal input:not([type=checkbox]):not([type=radio]), html.shell-phone #modal textarea { width: 100%; min-width: 0; max-width: 100%; }
+  html.shell-phone #view .row { flex-wrap: wrap; } html.shell-phone .draghint { display: none; }
+  html.shell-phone #drawer { width: 100vw; }
+  html.shell-phone .kanban { grid-template-columns: repeat(5, 84vw); scroll-snap-type: x mandatory; } html.shell-phone .kcol { scroll-snap-align: start; }
+  html.shell-phone .chat { height: calc(100dvh - var(--mbar-h) - env(safe-area-inset-top) - var(--s3) - env(safe-area-inset-bottom)); }
+  html.shell-phone .je { grid-template-columns: 1fr; gap: 2px; } html.shell-phone .je .jm { flex-direction: row; text-align: left; gap: var(--s2); }
+  html.shell-phone input, html.shell-phone select, html.shell-phone textarea { font-size: 16px !important; } /* stops iOS zooming into fields */
+  html.shell-phone .split, html.shell-phone .ov2 { grid-template-columns: minmax(0, 1fr) !important; } html.shell-phone .split > *, html.shell-phone .ov2 > * { min-width: 0; }
+  html.shell-phone .ubig { grid-template-columns: 1fr; } html.shell-phone .amet { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html.shell-phone .assist { padding-top: 0; } html.shell-phone .acompose .arow span { display: none; }
+  html.shell-phone #toast { left: var(--s3); right: var(--s3); max-width: none; text-align: center; bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom)); transform: translateY(8px); } html.shell-phone #toast.on { transform: none; }
+  html.shell-phone body.immersive #toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
+  html.shell-phone .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } html.shell-phone .kpi { border-bottom: 1px solid var(--border-subtle); }
+  html.shell-phone .kpi:nth-child(2n) { border-right: 0; }
   /* settings rows: a short control (a switch) stays on the right; wider controls drop below the text */
-  .srow { flex-wrap: wrap; row-gap: var(--s2); } .srow > .lbl { flex: 1 1 200px; min-width: 0; }
+  html.shell-phone .srow { flex-wrap: wrap; row-gap: var(--s2); } html.shell-phone .srow > .lbl { flex: 1 1 200px; min-width: 0; }
   /* rows that put several fixed columns side by side stack their secondary parts instead */
-  .sysrow { grid-template-columns: 34px minmax(0, 1fr) 44px; row-gap: 4px; } .sysrow .sbar { grid-column: 2 / -1; grid-row: 2; } .sysrow .pv { grid-column: 3; grid-row: 1; }
-  .attn .it { flex-wrap: wrap; } .attn .it .tx { flex: 1 1 60%; } .attn .it .acts { margin-left: auto; }
-  .tl .e { flex-wrap: wrap; row-gap: 0; } .tl .e .w { width: auto; }
+  html.shell-phone .sysrow { grid-template-columns: 34px minmax(0, 1fr) 44px; row-gap: 4px; } html.shell-phone .sysrow .sbar { grid-column: 2 / -1; grid-row: 2; } html.shell-phone .sysrow .pv { grid-column: 3; grid-row: 1; }
+  html.shell-phone .attn .it { flex-wrap: wrap; } html.shell-phone .attn .it .tx { flex: 1 1 60%; } html.shell-phone .attn .it .acts { margin-left: auto; }
+  html.shell-phone .tl .e { flex-wrap: wrap; row-gap: 0; } html.shell-phone .tl .e .w { width: auto; }
   /* wide data tables scroll inside their panel (intentional), never the page */
-  .panel:has(> table.t) { overflow-x: auto; overscroll-behavior-x: contain; }
-  .mono, code { overflow-wrap: anywhere; }
-  #view select { max-width: 100%; }
-}
+  html.shell-phone .panel:has(> table.t) { overflow-x: auto; overscroll-behavior-x: contain; }
+  html.shell-phone .mono, html.shell-phone code { overflow-wrap: anywhere; }
+  html.shell-phone #view select { max-width: 100%; }
+
+
 @media (max-width: 599.98px) { :root { --page-pad: var(--s3); } }
 /* touch: controls big enough for a thumb, whatever the width */
 @media (pointer: coarse), (max-width: 839.98px) {
@@ -621,15 +622,16 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 .shrow + .shrow.danger { border-top: 1px solid var(--border-subtle); }
 .iconbtn.on { color: var(--accent-text); background: var(--bg-selected); } .shrow.on .ic { color: var(--accent-text); }
 .moreb { display: none; }
-@media (max-width: 839.98px) {
-  #sheet .sbox { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 82dvh; transform: translateY(16px); border-radius: var(--radius-large) var(--radius-large) 0 0; border-width: 1px 0 0;
+/* phone shell (every profile but lay-desktop; see public/layout.js) */
+  html.shell-phone #sheet .sbox { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 82dvh; transform: translateY(16px); border-radius: var(--radius-large) var(--radius-large) 0 0; border-width: 1px 0 0;
     padding-bottom: env(safe-area-inset-bottom); }
-  #sheet.on .sbox { transform: none; }
-  #sheet .sgrab { display: block; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: var(--border-strong); }
+  html.shell-phone #sheet.on .sbox { transform: none; }
+  html.shell-phone #sheet .sgrab { display: block; width: 36px; height: 4px; margin: 8px auto 0; border-radius: 2px; background: var(--border-strong); }
   /* page headers: secondary actions move into the "More actions" sheet */
-  .head .sec { display: none !important; } .head .moreb { display: inline-grid; width: 44px; height: 44px; border: 1px solid var(--border-default); border-radius: var(--radius-medium); }
-  .head > div:first-child { flex: 1 1 100%; min-width: 0; } .head > .grow { display: none; }
-}
+  html.shell-phone .head .sec { display: none !important; } html.shell-phone .head .moreb { display: inline-grid; width: 44px; height: 44px; border: 1px solid var(--border-default); border-radius: var(--radius-medium); }
+  html.shell-phone .head > div:first-child { flex: 1 1 100%; min-width: 0; } html.shell-phone .head > .grow { display: none; }
+
+
 
 /* ---------- vertical forms (phones, sheets): label above, full-width field, help below ---------- */
 .csform { display: flex; flex-direction: column; gap: var(--s5); padding: var(--s2) var(--s4) var(--s4); }
@@ -650,14 +652,15 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 .csform .riskflag { display: inline-flex; }
 /* chat header: a settings summary replaces the strip on phones */
 .chead .csum { display: none; }
-@media (max-width: 839.98px) {
-  .chead .strip { display: none; }
-  .chead .csum { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-top: 1px solid var(--border-subtle); }
-  .chead .csum > span { flex: 1; min-width: 0; color: var(--text-secondary); font-size: var(--fs-meta); }
-  .chead .sec { display: none !important; } .chead .moreb { display: inline-grid; }
-  .chead .crow > a.iconbtn:first-child { display: none; } /* the top bar has Back */
-  .chead .crow .ct b { white-space: normal; }
-}
+/* phone shell (every profile but lay-desktop; see public/layout.js) */
+  html.shell-phone .chead .strip { display: none; }
+  html.shell-phone .chead .csum { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-top: 1px solid var(--border-subtle); }
+  html.shell-phone .chead .csum > span { flex: 1; min-width: 0; color: var(--text-secondary); font-size: var(--fs-meta); }
+  html.shell-phone .chead .sec { display: none !important; } html.shell-phone .chead .moreb { display: inline-grid; }
+  html.shell-phone .chead .crow > a.iconbtn:first-child { display: none; } /* the top bar has Back */
+  html.shell-phone .chead .crow .ct b { white-space: normal; }
+
+
 
 /* ---------- conversation: reading, jumping back, composing ---------- */
 .cjump { all: unset; box-sizing: border-box; cursor: pointer; position: absolute; right: var(--s3); z-index: 5; bottom: calc(var(--cfoot-h, 120px) + var(--s3)); display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 var(--s3);
@@ -670,29 +673,29 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 .msec { display: none !important; }
 #sheet .msec { display: flex !important; }
 .csend[disabled] { opacity: .6; }
-@media (max-width: 839.98px) {
+/* phone shell (every profile but lay-desktop; see public/layout.js) */
   /* the conversation fills the visible area and its composer stays above the software keyboard
      (--vvh and --vvtop follow window.visualViewport, set in app.js) */
   /* --mbarvis: how much of the top bar is still on screen (the browser may push it above the visible area when the keyboard opens) */
-  body.immersive .chat { position: fixed; left: env(safe-area-inset-left); right: env(safe-area-inset-right); max-width: none; margin: 0;
+  html.shell-phone body.immersive .chat { position: fixed; left: env(safe-area-inset-left); right: env(safe-area-inset-right); max-width: none; margin: 0;
     top: calc(var(--vvtop, 0px) + var(--mbarvis, calc(var(--mbar-h) + env(safe-area-inset-top)))); height: calc(var(--vvh, 100dvh) - var(--mbarvis, calc(var(--mbar-h) + env(safe-area-inset-top)))); padding: 0 var(--page-pad); box-sizing: border-box; }
   /* typing in the composer: the history and the box get the space; header, status, plan, suggestions and notes return when it closes */
-  body.composing .chat .chead, body.composing .chat #cplan, body.composing .chat .cstatus,
-  body.composing .chat .csug, body.composing .chat .cnote { display: none; }
-  body.composing .chat .cin textarea { max-height: 40%; }
-  .chat .clog { min-height: 0; } .chat .cfoot { flex: none; }
-  body.immersive.kbd .chat { padding-bottom: var(--s2); }
-  body.immersive:not(.kbd) .chat { padding-bottom: calc(var(--s2) + env(safe-area-inset-bottom)); }
-  .cbtns .cstop { display: none; }
-  .cbtns { gap: var(--s2); }
-  .cbtns .csend { height: 40px; padding: 0 var(--s4); font-size: var(--fs-body); }
-  .cbtns .iconbtn { width: 40px; height: 40px; }
-  .cin textarea { font-size: 16px; max-height: 32vh; }
+  html.shell-phone body.composing .chat .chead, html.shell-phone body.composing .chat #cplan, html.shell-phone body.composing .chat .cstatus, html.shell-phone body.composing .chat .csug, html.shell-phone body.composing .chat .cnote { display: none; }
+  html.shell-phone body.composing .chat .cin textarea { max-height: 40%; }
+  html.shell-phone .chat .clog { min-height: 0; } html.shell-phone .chat .cfoot { flex: none; }
+  html.shell-phone body.immersive.kbd .chat { padding-bottom: var(--s2); }
+  html.shell-phone body.immersive:not(.kbd) .chat { padding-bottom: calc(var(--s2) + env(safe-area-inset-bottom)); }
+  html.shell-phone .cbtns .cstop { display: none; }
+  html.shell-phone .cbtns { gap: var(--s2); }
+  html.shell-phone .cbtns .csend { height: 40px; padding: 0 var(--s4); font-size: var(--fs-body); }
+  html.shell-phone .cbtns .iconbtn { width: 40px; height: 40px; }
+  html.shell-phone .cin textarea { font-size: 16px; max-height: 32vh; }
   /* full-screen composition for long directives */
-  .cin.expanded { position: fixed; inset: calc(var(--vvtop, 0px) + var(--mbar-h) + env(safe-area-inset-top)) 0 auto 0; height: calc(var(--vvh, 100dvh) - var(--mbar-h) - env(safe-area-inset-top)); z-index: 30; border-radius: 0; border-width: 1px 0 0; }
-  .cin.expanded textarea { flex: 1; max-height: none; min-height: 0; }
-  .chead .crow { flex-wrap: wrap; row-gap: var(--s1); } .chead .crow .ct { flex: 1 1 100%; } .chead .crow .moreb { margin-left: auto; }
-}
+  html.shell-phone .cin.expanded { position: fixed; inset: calc(var(--vvtop, 0px) + var(--mbar-h) + env(safe-area-inset-top)) 0 auto 0; height: calc(var(--vvh, 100dvh) - var(--mbar-h) - env(safe-area-inset-top)); z-index: 30; border-radius: 0; border-width: 1px 0 0; }
+  html.shell-phone .cin.expanded textarea { flex: 1; max-height: none; min-height: 0; }
+  html.shell-phone .chead .crow { flex-wrap: wrap; row-gap: var(--s1); } html.shell-phone .chead .crow .ct { flex: 1 1 100%; } html.shell-phone .chead .crow .moreb { margin-left: auto; }
+
+
 
 /* ---------- connection and notices ---------- */
 /* #stale: this device lost the server; what is shown is from then (agents keep running) */
@@ -702,35 +705,93 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 #notice { position: fixed; z-index: 85; right: var(--s4); top: calc(var(--topbar-h, 36px) + var(--s3)); width: min(420px, calc(100vw - 2 * var(--s4))); display: flex; align-items: center; gap: var(--s3); padding: var(--s3); background: var(--bg-surface); border: 1px solid var(--border-strong); border-left: 2px solid var(--status-attention); border-radius: var(--radius-medium); box-shadow: 0 12px 32px -16px #000; opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity var(--dur-panel) var(--ease), transform var(--dur-panel) var(--ease); }
 #notice.on { opacity: 1; transform: none; pointer-events: auto; }
 #notice .nt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } #notice .nt b { font-weight: 500; } #notice .nt span { color: var(--text-secondary); font-size: var(--fs-meta); overflow-wrap: anywhere; }
-@media (max-width: 839.98px) {
-  #stale { top: calc(var(--mbar-h) + env(safe-area-inset-top)); padding: 6px var(--page-pad); }
-  #notice { left: var(--s2); right: var(--s2); width: auto; top: calc(var(--mbar-h) + env(safe-area-inset-top) + var(--s2)); }
+/* phone shell (every profile but lay-desktop; see public/layout.js) */
+  html.shell-phone #stale { top: calc(var(--mbar-h) + env(safe-area-inset-top)); padding: 6px var(--page-pad); }
+  html.shell-phone #notice { left: var(--s2); right: var(--s2); width: auto; top: calc(var(--mbar-h) + env(safe-area-inset-top) + var(--s2)); }
   /* type follows the system text size: rem-based, and on iOS the root follows Dynamic Type */
-  :root { --fs-page: 1.5rem; --fs-section: 1.0625rem; --fs-panel: 1rem; --fs-body: .9375rem; --fs-nav: .9375rem; --fs-meta: .8125rem; --fs-label: .75rem; --fs-term: .8125rem; --fs-metric: 1.5rem; }
-  html { font-size: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-  .ma { font-size: var(--fs-body); } .ma code { font-size: .92em; }
-  .prod input[type=number] { width: 64px; height: 32px; }
-}
-@supports (font: -apple-system-body) { @media (max-width: 839.98px) { html { font: -apple-system-body; font-family: var(--font-sans); } } }
+  html.shell-phone { --fs-page: 1.5rem; --fs-section: 1.0625rem; --fs-panel: 1rem; --fs-body: .9375rem; --fs-nav: .9375rem; --fs-meta: .8125rem; --fs-label: .75rem; --fs-term: .8125rem; --fs-metric: 1.5rem; }
+  html.shell-phone { font-size: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html.shell-phone .ma { font-size: var(--fs-body); } html.shell-phone .ma code { font-size: .92em; }
+  html.shell-phone .prod input[type=number] { width: 64px; height: 32px; }
+
+
+@supports (font: -apple-system-body) { /* phone shell (every profile but lay-desktop; see public/layout.js) */
+ html.shell-phone { font: -apple-system-body; font-family: var(--font-sans); } 
+ }
 
 /* ---------- agents peek (phones): edge tab and slide-out agent list ---------- */
 #peekBtn, #peek { display: none; }
-@media (max-width: 839.98px) {
-  #peekBtn { all: unset; box-sizing: border-box; cursor: pointer; position: fixed; z-index: 44; left: env(safe-area-inset-left); top: 46%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-    width: 30px; min-height: 56px; padding: var(--s2) 0; background: var(--bg-surface); border: 1px solid var(--border-strong); border-left: 0; border-radius: 0 var(--radius-medium) var(--radius-medium) 0; color: var(--text-secondary); }
-  #peekBtn:active { background: var(--bg-hover); } #peekBtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-  #peekBtn .pk { font: 500 var(--fs-label)/1 var(--font-mono); color: var(--status-working); } #peekBtn .pk.attn { color: var(--status-attention); }
-  body.composing #peekBtn, body.sheetopen #peekBtn, body.peekopen #peekBtn, body:has(#modal:not([hidden])) #peekBtn { display: none; }
-  #peek:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 75; }
-  #peek .pbk { position: absolute; inset: 0; background: var(--overlay); opacity: 0; transition: opacity var(--dur-panel) var(--ease); }
-  #peek .ppanel { position: absolute; top: 0; bottom: 0; left: 0; width: min(320px, 86vw); display: flex; flex-direction: column; background: var(--bg-secondary); border-right: 1px solid var(--border-default);
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); transform: translateX(-100%); transition: transform var(--dur-panel) var(--ease); }
-  #peek.on .pbk { opacity: 1; } #peek.on .ppanel { transform: none; }
-  #peek .phead { display: flex; align-items: center; gap: var(--s2); min-height: var(--mbar-h); padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--border-subtle); }
-  #peek .phead b { flex: 1; font-weight: 500; font-size: var(--fs-section); }
-  #peek .peekl { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: var(--s1) 0; }
-  #peek .peekl a { height: 48px; padding-right: var(--s4); }
+/* phone shell (every profile but lay-desktop; see public/layout.js) */
+  html.shell-phone #peekBtn { all: unset; box-sizing: border-box; cursor: pointer; position: fixed; z-index: 44; right: env(safe-area-inset-right); top: 46%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    width: 30px; min-height: 56px; padding: var(--s2) 0; background: var(--bg-surface); border: 1px solid var(--border-strong); border-right: 0; border-radius: var(--radius-medium) 0 0 var(--radius-medium); color: var(--text-secondary); }
+  html.shell-phone #peekBtn:active { background: var(--bg-hover); } html.shell-phone #peekBtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  html.shell-phone #peekBtn .pk { font: 500 var(--fs-label)/1 var(--font-mono); color: var(--status-working); } html.shell-phone #peekBtn .pk.attn { color: var(--status-attention); }
+  html.shell-phone body.composing #peekBtn, html.shell-phone body.sheetopen #peekBtn, html.shell-phone body.peekopen #peekBtn, html.shell-phone body:has(#modal:not([hidden])) #peekBtn { display: none; }
+  html.shell-phone #peek:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 75; }
+  html.shell-phone #peek .pbk { position: absolute; inset: 0; background: var(--overlay); opacity: 0; transition: opacity var(--dur-panel) var(--ease); }
+  html.shell-phone #peek .ppanel { position: absolute; top: 0; bottom: 0; right: 0; width: min(320px, 86vw); display: flex; flex-direction: column; background: var(--bg-secondary); border-left: 1px solid var(--border-default);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0; transform: translateX(100%); transition: transform var(--dur-panel) var(--ease); }
+  html.shell-phone #peek.on .pbk { opacity: 1; } html.shell-phone #peek.on .ppanel { transform: none; }
+  html.shell-phone #peek .phead { display: flex; align-items: center; gap: var(--s2); min-height: var(--mbar-h); padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--border-subtle); }
+  html.shell-phone #peek .phead b { flex: 1; font-weight: 500; font-size: var(--fs-section); }
+  html.shell-phone #peek .peekl { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: var(--s1) 0; }
+  html.shell-phone #peek .peekl a { height: 48px; padding-right: var(--s4); }
+
+
+
+/* ---------- edge rail (rail profiles: a foldable's outer display, landscape phones, unfolded landscape) ----------
+   The bottom tabs become a vertical rail on the right edge (left by preference): contextual actions at the top
+   (Back, Assistant, New agent, offline marker), destinations at the bottom, within thumb reach. The top bar is
+   hidden, so its height goes to content. While typing, the rail keeps only Back, Overview and Agents. */
+:root { --rail-w: 52px; }
+#tabbar .rtop { display: none; }
+html.shell-rail #peekBtn { display: none !important; }
+html.shell-rail #tabbar .rtop > #rPeek { height: auto; min-height: 44px; padding: 4px 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+#rPeek .pk { font: 500 var(--fs-label)/1 var(--font-mono); color: var(--status-working); } #rPeek .pk.attn { color: var(--status-attention); }
+html.shell-rail { --mbar-h: 0px; }
+html.shell-rail #mbar { display: none; }
+html.shell-rail body { padding-top: env(safe-area-inset-top); }
+html.shell-rail #tabbar, html.shell-rail body.immersive #tabbar { display: flex; flex-direction: column; left: auto; right: 0; top: 0; bottom: 0; width: calc(var(--rail-w) + env(safe-area-inset-right)); height: auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0; border-top: 0; border-left: 1px solid var(--border-subtle); grid-template-columns: none; overflow: hidden; }
+html.shell-rail #tabbar .rtop { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--s1) 0; margin-bottom: auto; }
+html.shell-rail #tabbar .rtop > button, html.shell-rail #tabbar .rtop > a { all: unset; box-sizing: border-box; cursor: pointer; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-medium); color: var(--text-secondary); }
+html.shell-rail #tabbar .rtop > button[hidden] { display: none; }
+html.shell-rail #tabbar .rtop > button:active, html.shell-rail #tabbar .rtop > a:active { background: var(--bg-hover); }
+html.shell-rail #tabbar .rtop > :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+html.shell-rail #tabbar .rconn { display: grid; place-items: center; width: 44px; height: 28px; color: var(--status-attention); } html.shell-rail #tabbar .rconn[hidden] { display: none; }
+html.shell-rail #tabbar > a { flex: none; height: 52px; padding: 0; }
+html.shell-rail #tabbar > a span { display: none; }
+html.shell-rail #tabbar > a.on::before { top: 10px; bottom: 10px; left: 0; right: auto; width: 2px; height: auto; }
+html.shell-rail #tabbar > a .pill { top: 6px; left: auto; right: 4px; }
+html.shell-rail #view { padding-right: calc(var(--rail-w) + var(--page-pad) + env(safe-area-inset-right)); padding-bottom: calc(var(--s8) + env(safe-area-inset-bottom)); }
+html.shell-rail body.immersive .chat { right: calc(var(--rail-w) + env(safe-area-inset-right)); }
+html.shell-rail #toast { right: calc(var(--rail-w) + var(--s3)); bottom: calc(14px + env(safe-area-inset-bottom)); }
+html.shell-rail #stale { top: env(safe-area-inset-top); right: var(--rail-w); }
+html.shell-rail #notice { top: calc(env(safe-area-inset-top) + var(--s2)); right: calc(var(--rail-w) + var(--s2)); }
+/* typing: the rail follows the visible area and keeps only what still fits */
+html.shell-rail body.composing #tabbar { top: var(--vvtop, 0px); bottom: auto; height: var(--vvh, 100dvh); }
+html.shell-rail body.composing #tabbar .rtop > a, html.shell-rail body.composing #tabbar .rtop > #rLaunch,
+html.shell-rail body.composing #tabbar > a[data-tab=projects], html.shell-rail body.composing #tabbar > a[data-tab=history], html.shell-rail body.composing #tabbar > a[data-tab=more] { display: none; }
+/* very short screens: the destinations stay; New agent and Assistant remain reachable from Overview and More */
+@media (max-height: 420px) { html.shell-rail #tabbar .rtop > a, html.shell-rail #tabbar .rtop > #rLaunch { display: none; } html.shell-rail #tabbar > a { height: 46px; } }
+/* left-handed preference */
+html.shell-rail.rail-left #tabbar { right: auto; left: 0; border-left: 0; border-right: 1px solid var(--border-subtle); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); }
+html.shell-rail.rail-left #tabbar > a.on::before { left: auto; right: 0; }
+html.shell-rail.rail-left #view { padding-right: calc(var(--page-pad) + env(safe-area-inset-right)); padding-left: calc(var(--rail-w) + var(--page-pad) + env(safe-area-inset-left)); }
+html.shell-rail.rail-left body.immersive .chat { right: env(safe-area-inset-right); left: calc(var(--rail-w) + env(safe-area-inset-left)); }
+html.shell-rail.rail-left #peek .ppanel { right: auto; left: 0; transform: translateX(-100%); border-left: 0; border-right: 1px solid var(--border-default); }
+html.shell-rail.rail-left #peek.on .ppanel { transform: none; }
+
+/* short screens (folded landscape, any screen under 500px tall): the conversation header keeps to two short rows */
+@media (max-height: 500px) {
+  html.shell-phone .chead .crow .ct > span { display: none; }
+  html.shell-phone .chead .crow { row-gap: 0; padding: 2px 0; }
+  html.shell-phone .chead .csum { padding: 2px 0; }
+  html.shell-phone .chead .csum .btn { width: 36px; padding: 0; font-size: 0; gap: 0; }
+  html.shell-phone .chead .csum .btn .ic { margin: 0; }
 }
+/* metric values never wrap or truncate: they shrink to fit a narrow tile */
+.kpi { container-type: inline-size; } .kpi .v { white-space: nowrap; font-size: min(var(--fs-metric), 16.5cqi); }
 
 /* More / Projects lists: full-width rows with one action each */
 .mlist { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
@@ -824,16 +885,17 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 .hsmore { padding: var(--s3) var(--s4); text-align: center; border-top: 1px solid var(--border-subtle); }
 .hnote { margin-top: var(--s4); }
 @media (max-width: 1100px) { .hph { grid-template-columns: 8px minmax(0, 1fr) repeat(4, 76px) 16px; } }
-@media (max-width: 839.98px) {
-  .hfilters { margin-top: 0; } .hfilters .seg { display: flex; width: 100%; } .hfilters .seg .btn { flex: 1; height: 42px; padding: 0 var(--s1); }
-  .hfilters select { max-width: none; width: 100%; } .hfilters select, .hsbar select, .hsbar input[type=search] { min-height: 44px; }
-  h2.hh .act .seg .btn { height: 36px; }
-  .hcol .stk { max-width: 20px; }
-  .hph { grid-template-columns: 8px minmax(0, 1fr) auto 16px; min-height: 52px; } .hph .hm:not(.on) { display: none; }
-  .hpd { padding-left: var(--s4); }
-  .hsbar label.chk { min-height: 44px; }
-  .hsr { min-height: 52px; }
-}
+/* phone shell (every profile but lay-desktop; see public/layout.js) */
+  html.shell-phone .hfilters { margin-top: 0; } html.shell-phone .hfilters .seg { display: flex; width: 100%; } html.shell-phone .hfilters .seg .btn { flex: 1; height: 42px; padding: 0 var(--s1); }
+  html.shell-phone .hfilters select { max-width: none; width: 100%; } html.shell-phone .hfilters select, html.shell-phone .hsbar select, html.shell-phone .hsbar input[type=search] { min-height: 44px; }
+  html.shell-phone h2.hh .act .seg .btn { height: 36px; }
+  html.shell-phone .hcol .stk { max-width: 20px; }
+  html.shell-phone .hph { grid-template-columns: 8px minmax(0, 1fr) auto 16px; min-height: 52px; } html.shell-phone .hph .hm:not(.on) { display: none; }
+  html.shell-phone .hpd { padding-left: var(--s4); }
+  html.shell-phone .hsbar label.chk { min-height: 44px; }
+  html.shell-phone .hsr { min-height: 52px; }
+
+
 /* narrow screens: the chart's section label and its controls stack */
 @media (max-width: 599.98px) {
   .hsr { grid-template-columns: minmax(0, 1fr); } .hsv { gap: var(--s4); } .hsv .hcost { min-width: 0; text-align: left; } .hsv > .ic { margin-left: auto; }
@@ -845,4 +907,6 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 #tip { position: fixed; z-index: 90; pointer-events: none; max-width: 340px; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: var(--radius-small); color: var(--text-primary); font-size: var(--fs-meta); line-height: 1.4; white-space: pre-line; box-shadow: 0 8px 24px -12px #000; opacity: 0; transition: opacity var(--dur-hover); }
 #tip.on { opacity: 1; }
 /* desktop app at large interface scale: the narrow layout keeps a drag strip clear of the window buttons */
-@media (max-width: 839.98px) { html.app-chrome #mbar { -webkit-app-region: drag; padding-right: 150px; } html.app-chrome #mbar > * { -webkit-app-region: no-drag; } }
+/* phone shell (every profile but lay-desktop; see public/layout.js) */
+ html.shell-phone.app-chrome #mbar { -webkit-app-region: drag; padding-right: 150px; } html.shell-phone.app-chrome #mbar > * { -webkit-app-region: no-drag; } 
+
