@@ -711,12 +711,16 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 /* #stale: this device lost the server; what is shown is from then (agents keep running) */
 #stale { position: fixed; z-index: 44; left: 0; right: 0; top: var(--topbar-h, 36px); display: flex; align-items: center; gap: var(--s2); padding: 6px var(--s4); background: color-mix(in srgb, var(--status-attention) 14%, var(--bg-secondary)); border-bottom: 1px solid color-mix(in srgb, var(--status-attention) 40%, transparent); color: var(--text-primary); font-size: var(--fs-meta); }
 #stale .ic { color: var(--status-attention); flex: none; }
+body.offline #view { padding-top: calc(var(--s5) + var(--stale-h, 0px)); }
+body.offline #view:has(> .chat) { padding-top: var(--stale-h, 0px); }
 /* #notice: an in-app notification with a way to the agent it is about */
 #notice { position: fixed; z-index: 85; right: var(--s4); top: calc(var(--topbar-h, 36px) + var(--s3)); width: min(420px, calc(100vw - 2 * var(--s4))); display: flex; align-items: center; gap: var(--s3); padding: var(--s3); background: var(--bg-surface); border: 1px solid var(--border-strong); border-left: 2px solid var(--status-attention); border-radius: var(--radius-medium); box-shadow: 0 12px 32px -16px #000; opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity var(--dur-panel) var(--ease), transform var(--dur-panel) var(--ease); }
 #notice.on { opacity: 1; transform: none; pointer-events: auto; }
 #notice .nt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } #notice .nt b { font-weight: 500; } #notice .nt span { color: var(--text-secondary); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 @media (max-width: 839.98px) {
   #stale { top: calc(var(--mbar-h) + env(safe-area-inset-top)); padding: 6px var(--page-pad); }
+  body.offline #view { padding-top: calc(var(--page-pad) + var(--stale-h, 0px)); }
+  body.offline.immersive .chat { top: calc(var(--vvtop, 0px) + var(--mbarvis, calc(var(--mbar-h) + env(safe-area-inset-top))) + var(--stale-h, 0px)); height: calc(var(--vvh, 100dvh) - var(--mbarvis, calc(var(--mbar-h) + env(safe-area-inset-top))) - var(--stale-h, 0px)); }
   #notice { left: var(--s2); right: var(--s2); width: auto; top: calc(var(--mbar-h) + env(safe-area-inset-top) + var(--s2)); }
   /* type follows the system text size: rem-based, and on iOS the root follows Dynamic Type */
   :root { --fs-page: 1.5rem; --fs-section: 1.0625rem; --fs-panel: 1rem; --fs-body: .9375rem; --fs-nav: .9375rem; --fs-meta: .8125rem; --fs-label: .75rem; --fs-term: .8125rem; --fs-metric: 1.5rem; }

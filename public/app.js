@@ -134,12 +134,14 @@ function markOffline() {
 }
 function renderStale() {
   let el = $('#stale');
-  if (!S.lostAt) { if (el) el.remove(); return; }
+  if (!S.lostAt) { if (el) el.remove(); document.documentElement.style.removeProperty('--stale-h'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'stale'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   const t = new Date(S.lostAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const html = `${ic('wifi-off', 14)}<span>This device can't reach Dandori since ${t}. What you see is from then; agents keep running on the PC. Retrying.</span>`;
   if (el.innerHTML !== html) el.innerHTML = html;
+  document.documentElement.style.setProperty('--stale-h', el.offsetHeight + 'px');
 }
+window.addEventListener('resize', () => { const el = $('#stale'); if (el) document.documentElement.style.setProperty('--stale-h', el.offsetHeight + 'px'); });
 
 // ---------------- polling ----------------
 async function poll() {
