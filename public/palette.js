@@ -77,7 +77,7 @@
     items.forEach((x, i) => {
       // browsing: grouped under headings; searching: ranked by relevance, group shown as a label
       if (!searching && x.group !== g) { g = x.group; html += `<div class="pgrp">${esc(g)}</div>`; }
-      html += `<div class="pi ${i === sel ? 'on' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}">${ic(x.icon || 'chevron-right', 15)}<span class="pl">${esc(x.title)}${x.hint ? `<em>${esc(x.hint)}</em>` : ''}</span>${x.keys ? `<span class="pk">${esc(x.keys)}</span>` : searching ? `<span class="pk">${esc(x.group)}</span>` : ''}</div>`;
+      html += `<div class="pi ${i === sel ? 'on' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}">${ic(x.icon || 'chevron-right', 15)}<span class="pl">${esc(x.title)}${x.hint ? `<em>${esc(x.hint)}</em>` : ''}</span>${x.keys ? `<span class="pk kbdhint">${esc(x.keys)}</span>` : searching ? `<span class="pk">${esc(x.group)}</span>` : ''}</div>`;
     });
     box.innerHTML = html || '<div class="pgrp" style="text-transform:none;letter-spacing:0;padding:16px">No matching commands</div>';
     const on = box.querySelector('.pi.on'); if (on) on.scrollIntoView({ block: 'nearest' });
@@ -86,7 +86,7 @@
     if (!S.state) return;
     const el = document.getElementById('palette'); lastFocus = document.activeElement;
     el.innerHTML = `<div class="pbox" role="dialog" aria-label="Command palette"><input id="palIn" placeholder="Type a command, project or agent…" autocomplete="off" spellcheck="false" aria-label="Command">
-      <div class="plist2" role="listbox"></div><div class="pfoot"><span><kbd>↑</kbd> <kbd>↓</kbd> to move</span><span><kbd>Enter</kbd> to run</span><span><kbd>Esc</kbd> to close</span></div></div>`;
+      <div class="plist2" role="listbox"></div><div class="pfoot kbdhint"><span><kbd>↑</kbd> <kbd>↓</kbd> to move</span><span><kbd>Enter</kbd> to run</span><span><kbd>Esc</kbd> to close</span></div></div>`;
     el.hidden = false; open = true;
     const inp = el.querySelector('#palIn'); inp.value = prefill;
     const refresh = () => { items = filter(inp.value.trim()); sel = 0; draw(); };
