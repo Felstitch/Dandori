@@ -146,5 +146,11 @@
   "name": "budget",
   "hash": "#/settings",
   "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.startsWith('Usage budget'));h&&h.scrollIntoView();},1500)"
+ },
+ {
+  "name": "histusage",
+  "hash": "#/history",
+  "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.startsWith('Plan usage'));h&&h.scrollIntoView();const b=document.querySelectorAll('.hub.over')[0]||document.querySelector('.hub');b&&b.click();},2500)",
+  "wait": 3500
  }
 ]

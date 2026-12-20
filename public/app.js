@@ -1436,6 +1436,7 @@ function viewHistory() {
   const sessHtml = histSessions(m);
   return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
     ${histChart(m)}
+    ${histUsage(m)}
     ${histHeat(h, m)}
     ${histProjects(m)}
     <h2>Sessions <span class="cnt" id="hscnt">${histSessions.cnt}</span></h2>
@@ -1445,6 +1446,39 @@ function viewHistory() {
     <div class="panel hsess" id="hsess">${sessHtml}</div>
     <div class="note hnote">Spend is the cost Claude Code recorded in each session's transcript, counted in full for every session active in the range. Sessions without a cost record show — and are not estimated. Commits come from git (all branches, last ${m.commitWindow} days).</div>`;
 }
+
+// ---- plan usage per account: share of the weekly limit used each day, and each week's peak (T61) ----
+// From the samples Dandori records every 5 minutes (GET /api/usage/history); nothing before sampling began.
+const HU = { data: null, at: 0, days: 0, sel: null, err: null };
+function histUsage(m) {
+  const days = HS.range === 'all' ? 180 : Number(HS.range);
+  if ((!HU.data && !HU.err) || HU.days !== days || Date.now() - HU.at > 5 * 60000) {
+    HU.days = days; HU.at = Date.now();
+    api('GET', `/api/usage/history?days=${days}&tz=${new Date().getTimezoneOffset()}`).then(d => { HU.data = d; HU.err = null; render(true); }).catch(e => { HU.err = e.message; render(true); });
+  }
+  const title = '<h2>Plan usage <span class="note2">share of each weekly limit used per day</span></h2>';
+  if (HU.err && !HU.data) return title + `<div class="empty small"><b>Usage history unavailable</b>${esc(HU.err)}</div>`;
+  if (!HU.data) return title + '<div class="empty small"><b>Loading usage history</b></div>';
+  const d = HU.data, share = d.settings ? d.settings.daily : 100 / 7;
+  const rows = (d.rows || []).filter(r => r.weeks.length);
+  if (!rows.length) return title + `<div class="empty small"><b>No usage recorded yet</b>Dandori records each account's limits every 5 minutes from now on; charts fill in as it does.</div>`;
+  const dayList = []; for (let t = m.start; t <= m.today; t += 86400000) { const dt = new Date(t); dayList.push(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`); }
+  const shown = dayList.slice(-Math.min(dayList.length, 90));
+  const body = rows.map(r => {
+    const by = Object.fromEntries(r.days.map(x => [x.day, x.used]));
+    const top = Math.max(share * 2, ...shown.map(k => by[k] || 0));
+    const bars = shown.map(k => { const v = by[k]; const id = r.row + '|' + k; const on = HU.sel === id;
+      return `<button type="button" class="hub ${v > share ? 'over' : ''} ${on ? 'on' : ''}" data-husel="${esc(id)}" aria-label="${esc(r.label)}, ${k}: ${v == null ? 'nothing recorded' : v + '% of the week'}" style="--h:${v ? Math.max(2, v / top * 100) : 0}%"></button>`; }).join('');
+    const sel = HU.sel && HU.sel.startsWith(r.row + '|') ? HU.sel.split('|')[1] : null;
+    const read = sel ? `<b>${esc(sel)}</b>: ${by[sel] == null ? 'nothing recorded' : by[sel] + '% of the weekly limit'} (pace ${Math.round(share * 10) / 10}% a day)` : `Recorded since ${d.since ? fmtDate(d.since) : '—'}. Tap a day for its value.`;
+    const weeks = r.weeks.slice(-6).map(w => `<span class="huw" title="Week ending ${w.end ? fmtDate(w.end) : 'unknown'}: peak ${w.peak}%"><span class="hut"><i style="width:${Math.min(100, w.peak)}%"></i></span><b>${w.peak}%</b><em>${w.end ? fmtDay(w.end - 1) : '—'}</em></span>`).join('');
+    return `<div class="hurow"><div class="hun">${esc(r.label)}</div>
+      <div class="hubars" style="--pace:${share / top * 100}%">${bars}<i class="hupace" title="Daily pace: ${Math.round(share * 10) / 10}% of the week"></i></div>
+      <div class="hured" aria-live="polite">${read}</div><div class="huweeks"><span class="huwl">Weekly peak</span>${weeks}</div></div>`;
+  }).join('');
+  return title + `<div class="panel hus">${body}</div>`;
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-husel]'); if (!b) return; HU.sel = HU.sel === b.dataset.husel ? null : b.dataset.husel; render(true); });
 
 // ---- column chart: one measure, stacked by project, one axis; tap a column for its exact values ----
 function histChart(m) {

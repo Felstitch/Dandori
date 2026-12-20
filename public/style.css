@@ -915,6 +915,22 @@ html.shell-phone body.budgetpaused.immersive .chat, html.shell-phone body.offlin
   h2.hh > .act > .seg { flex: 1; } h2.hh > .act > .seg .btn { flex: 1; padding: 0 var(--s1); }
 }
 
+/* plan usage history (History > Plan usage): daily bars per account, the pace line, weekly peaks */
+.hus { display: flex; flex-direction: column; gap: var(--s4); }
+.hurow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.hun { font-weight: 500; font-size: var(--fs-body); }
+.hubars { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 72px; border-bottom: 1px solid var(--border-default); }
+.hub { all: unset; cursor: pointer; flex: 1 1 0; min-width: 3px; max-width: 18px; height: 100%; position: relative; }
+.hub::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: var(--h); background: var(--status-info); }
+.hub.over::after { background: var(--status-attention); } .hub.on::after { outline: 1px solid var(--text-primary); outline-offset: 1px; }
+.hub:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.hupace { position: absolute; left: 0; right: 0; bottom: var(--pace); border-top: 1px dashed var(--text-tertiary); pointer-events: none; }
+.hured { font-size: var(--fs-meta); color: var(--text-secondary); min-height: 1.4em; }
+.huweeks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); font-size: var(--fs-meta); }
+.huwl { color: var(--text-tertiary); }
+.huw { display: inline-flex; align-items: center; gap: 6px; } .huw b { font: 500 var(--fs-meta) var(--font-mono); } .huw em { font-style: normal; color: var(--text-tertiary); }
+.hut { width: 48px; height: 5px; background: var(--bg-recessed); border: 1px solid var(--border-default); position: relative; overflow: hidden; } .hut i { position: absolute; inset: 0 auto 0 0; background: var(--status-info); }
+
 /* ---------- tooltips (replace slow native titles on icon controls) ---------- */
 #tip { position: fixed; z-index: 90; pointer-events: none; max-width: 340px; padding: 5px 8px; background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: var(--radius-small); color: var(--text-primary); font-size: var(--fs-meta); line-height: 1.4; white-space: pre-line; box-shadow: 0 8px 24px -12px #000; opacity: 0; transition: opacity var(--dur-hover); }
 #tip.on { opacity: 1; }
