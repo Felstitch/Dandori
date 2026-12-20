@@ -65,7 +65,7 @@ const scroller = () => isMobile() ? document.scrollingElement : $('#view');
 const getScroll = () => scroller().scrollTop;
 const setScroll = y => { const el = scroller(); el.scrollTop = y; if (isMobile()) window.scrollTo(0, y); };
 // which bottom tab a route belongs to
-const TAB_OF = { overview: 'overview', agents: 'agents', chat: 'agents', run: 'agents', projects: 'projects', project: 'projects', workspace: 'projects', pipeline: 'projects', history: 'history', more: 'more', settings: 'more', setup: 'more', assistant: 'more' };
+const TAB_OF = { overview: 'overview', agents: 'agents', chat: 'agents', run: 'agents', projects: 'projects', project: 'projects', workspace: 'projects', pipeline: 'projects', history: 'history', more: 'more', settings: 'more', setup: 'more', assistant: 'more', device: 'more' };
 const TAB_ROOT = { overview: '#/', agents: '#/agents', projects: '#/projects', history: '#/history', more: '#/more' };
 const tabOf = r => TAB_OF[r.view] || 'more';
 const curHash = () => location.hash || '#/';
@@ -118,6 +118,7 @@ if (window.visualViewport) {
 const isComposer = el => !!(el && el.matches && el.matches('form[data-form=chat] textarea'));
 document.addEventListener('focusin', e => { if (isComposer(e.target)) document.body.classList.add('composing'); });
 document.addEventListener('focusout', e => { if (isComposer(e.target)) setTimeout(() => { if (!isComposer(document.activeElement)) document.body.classList.remove('composing'); }, 0); });
+if (window.LAYOUT) LAYOUT.on(() => { if (S.state) render(true); });
 // Folding or unfolding a phone crosses the 840px line: keep the page and the scroll position, just re-render.
 MQ_MOBILE.addEventListener('change', () => { const y = (isMobile() ? $('#view') : document.scrollingElement).scrollTop; render(true); requestAnimationFrame(() => setScroll(y)); });
 // The Assistant's conversation lives on the Assistant page; the chat engine serves both.
@@ -176,7 +177,7 @@ function render(force) {
   const v = S.route.view;
   if (v === 'workspace') return renderWorkspace();
   if (wsMounted) unmountWorkspace();
-  const html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : v === 'projects' ? viewProjects() : v === 'more' ? viewMore() : viewOverview();
+  const html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : v === 'projects' ? viewProjects() : v === 'more' ? viewMore() : v === 'device' ? (window.DEVICE ? DEVICE.view() : '<div class="muted">Loading…</div>') : viewOverview();
   if (html !== lastHtml || force) { const vw = $('#view'); const y = vw.scrollTop; vw.innerHTML = html; lastHtml = html; if (!force) vw.scrollTop = y; afterRender(); }
 }
 // IDE mode: the workspace owns #view while its route is active (public/workspace.js).
@@ -308,7 +309,7 @@ function renderUpdateBar() {
   if (el.innerHTML !== html) el.innerHTML = html;
   el.hidden = !html;
 }
-const CRUMB = { projects: 'Projects', more: 'More', overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Setup', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
+const CRUMB = { device: 'Device info', projects: 'Projects', more: 'More', overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Setup', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
 function renderCrumbs() {
   const r = S.route; const parts = ['dandori'];
   if (r.view === 'project') { const p = projById(r.id); parts.push(p ? p.name : r.id, (TABS.find(t => t[0] === r.tab) || [0, 'Overview'])[1]); }
@@ -452,6 +453,7 @@ function viewMore() {
   <h2>App</h2>
   <div class="mlist">
     ${row('#/settings', 'settings', 'Settings', 'Appearance, notifications, phone access, usage')}
+    ${row('#/device', 'smartphone', 'Device info', 'Screen, layout and fold measurements')}
     ${row('#/setup', 'plug', 'Setup', setupBad ? 'Needs attention' : 'Claude Code, hook and board tools', setupBad ? '<b class="pill warn">!</b>' : '')}
   </div>`;
 }
