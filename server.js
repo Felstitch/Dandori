@@ -311,7 +311,7 @@ async function discover() {
 const routes = [];
 const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
-route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, refill: G().refill || {}, projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 route('POST', '/api/projects', async (q, b) => {
@@ -647,6 +647,33 @@ route('POST', '/api/runs/:id/reconfigure', async ({ id }, b) => {
 route('POST', '/api/runs/:id/permission', async ({ id }, b) => { const r = await runner.respond(id, b.requestId, b); agentCache.at = 0; return r; });
 route('DELETE', '/api/runs/:id', async ({ id }) => { const r = await runner.forget(id); agentCache.at = 0; return r; });
 route('POST', '/api/runs/:id/stop', async ({ id }) => { await runner.stop(id); return { ok: true }; });
+// ---------- resume after a usage limit ----------
+// Per agent, opt-in (G().refill[sid] = { on, since, limitedAt, resumedAt }): when the agent's account runs out
+// (a 5-hour or weekly limit at 100%, or the agent stopped with a usage-limit error), wait until the limit has
+// reset, then send it one note to carry on. It stays on for the next time.
+const refill = require('./lib/refill');
+const REFILL_NOTE = '[Dandori] Your usage limit has reset. Continue where you left off; if there is nothing left to do, reply with one line and stop.';
+async function refillTick() {
+  const R = G().refill || {}; const sids = Object.keys(R).filter(k => R[k] && R[k].on); if (!sids.length) return;
+  let rows = []; try { rows = await usage.accountRows(2 * 60000); } catch { return; }
+  const runs = liveRuns(); let dirty = false;
+  for (const sid of sids) {
+    const st = R[sid]; const run = runs.filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0] || null;
+    const d = refill.decide(st, run, rows);
+    if (d.limitedAt !== (st.limitedAt || null)) { st.limitedAt = d.limitedAt; dirty = true; }
+    if (!d.resume) continue;
+    try { await deliverMessage(sid, { text: REFILL_NOTE }); st.resumedAt = Date.now(); st.limitedAt = null; st.error = null; }
+    catch (e) { st.error = e.message; }
+    dirty = true;
+  }
+  if (dirty) { store.saveGlobal(); agentCache.at = 0; }
+}
+setInterval(() => refillTick().catch(() => {}), 60000).unref();
+route('POST', '/api/sessions/:sid/refill', ({ sid }, b) => {
+  const R = (G().refill ||= {});
+  if (b && b.on) R[sid] = { on: true, since: Date.now(), limitedAt: null, resumedAt: null }; else delete R[sid];
+  store.saveGlobal(); refillTick().catch(() => {}); return R[sid] || { on: false };
+});
 route('POST', '/api/host/restart', async () => runner.restartHost());
 // Restart when idle: wait until no Dandori agent is mid-step or waiting on an approval (two checks in a row),
 // then stop them, restart the agent host, and send each a short note so it carries on where it left off.

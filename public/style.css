@@ -619,6 +619,7 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 .shrow.pri { color: var(--accent-text); } .shrow.danger { color: var(--status-error-text); } .shrow.danger .ic { color: var(--status-error-text); }
 .shrow[disabled] { opacity: .45; pointer-events: none; }
 .shrow + .shrow.danger { border-top: 1px solid var(--border-subtle); }
+.iconbtn.on { color: var(--accent-text); background: var(--bg-selected); } .shrow.on .ic { color: var(--accent-text); }
 .moreb { display: none; }
 @media (max-width: 839.98px) {
   #sheet .sbox { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 82dvh; transform: translateY(16px); border-radius: var(--radius-large) var(--radius-large) 0 0; border-width: 1px 0 0;

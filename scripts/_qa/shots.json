@@ -131,5 +131,11 @@
   "name": "peek",
   "hash": "#/history",
   "js": "setTimeout(()=>document.querySelector('#peekBtn').click(),1200)"
+ },
+ {
+  "name": "mchatmore",
+  "hash": "#/chat/7e20860d-f1a4-4fe9-957f-636fac5a29e7",
+  "js": "setTimeout(()=>document.querySelector('.chead .moreb').click(),2500)",
+  "wait": 4000
  }
 ]

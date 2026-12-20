@@ -1044,6 +1044,13 @@ function syncJump() {
 }
 document.addEventListener('scroll', e => { if (e.target && e.target.id === 'clog') syncJump(); }, true);
 
+// "Resume after limit": when this agent runs out of usage, Dandori tells it to carry on once the limit resets.
+function refillBtn(sid) {
+  const rf = (S.state.refill || {})[sid]; const on = !!(rf && rf.on);
+  const t = !on ? 'Resume after limit: off. Turn on to continue this agent automatically when its usage limit resets'
+    : rf.limitedAt ? 'Resume after limit: on, waiting for the usage limit to reset' : 'Resume after limit: on. This agent continues automatically when its usage limit resets';
+  return `<button type="button" class="iconbtn sec ${on ? 'on' : ''}" data-act="refillToggle" data-sid="${esc(sid)}" data-on="${on ? '0' : '1'}" aria-pressed="${on}" data-label="${on ? (rf.limitedAt ? 'Resume after limit: on, waiting' : 'Resume after limit: on') : 'Resume after limit: off'}" title="${esc(t)}">${ic('rotate-ccw', 14)}</button>`;
+}
 function drawChatChrome() {
   const d = C.data; if (!d || !$('#chead')) return;
   const a = d.agent; const run = d.run; const managed = !!run;
@@ -1060,7 +1067,7 @@ function drawChatChrome() {
   const row = isAs ? `<div class="crow"><span class="aicon">${ic('message-square-text', 15)}</span><div class="ct"><b>Assistant</b><span>${meta}</span></div><span class="state" style="--c:${col}">${lbl}</span>
       <select id="ashist" title="Earlier conversations"><option value="">History…</option>${(asList || []).map(c => `<option value="${c.sessionId}" ${c.sessionId === C.sid ? 'disabled' : ''}>${esc(c.title)} · ${ago(c.lastActivity)}</option>`).join('')}</select>
       <button type="button" class="btn sm pri" data-act="asNew">${ic('plus', 13)}New chat</button></div>`
-    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>
+    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>${refillBtn(C.sid)}
       ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
       ${a && a.health.suggestFresh ? `<button class="btn sm sec" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
       ${a ? `<button class="iconbtn danger sec" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger sec" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}${managed && run.alive ? `<button type="button" class="btn danger msec" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 14)}Stop the agent</button>` : ''}${moreBtn('Agent actions')}</div>`;
@@ -1091,6 +1098,8 @@ function drawChatChrome() {
   else if (state === 'waiting') status = `<i style="background:var(--info)"></i>Waiting for your answer`;
   else if (state === 'stopped') status = managed ? `<i style="background:var(--faint)"></i>Stopped — send a message to resume this conversation` : `<i style="background:var(--faint)"></i>Not running`;
   else status = `<i style="background:${color}"></i>${label}${a?.statusSince ? ' · ' + ago(a.statusSince) : ''}`;
+  const rf = (S.state.refill || {})[C.sid];
+  if (rf && rf.limitedAt) status += ` <span class="faint">· out of usage: resumes when the limit resets</span>`;
   $('#cstatus').innerHTML = status;
   // pinned plan
   const plan = currentPlan(C.items);
@@ -2137,12 +2146,13 @@ $('#sheet').addEventListener('click', e => {
 // "More actions" in a page header: the header's secondary actions, in a sheet
 function headMore(el) {
   const head = el.closest('.head, .chead, [data-more-scope]'); if (!head) return;
-  const items = [...head.querySelectorAll('.sec, .msec')].map(x => { const c = x.cloneNode(true); c.classList.remove('sec', 'msec', 'sm', 'ghost', 'iconbtn'); c.classList.add('shrow'); if (c.title && !c.textContent.trim()) c.insertAdjacentText('beforeend', c.title); return c.outerHTML; }).join('');
+  const items = [...head.querySelectorAll('.sec, .msec')].map(x => { const c = x.cloneNode(true); c.classList.remove('sec', 'msec', 'sm', 'ghost', 'iconbtn'); c.classList.add('shrow'); if ((c.dataset.label || c.title) && !c.textContent.trim()) c.insertAdjacentText('beforeend', c.dataset.label || c.title); return c.outerHTML; }).join('');
   openSheet(el.dataset.title || 'Actions', items);
 }
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
+  async refillToggle(el) { try { await api('POST', `/api/sessions/${el.dataset.sid}/refill`, { on: el.dataset.on === '1' }); toast(el.dataset.on === '1' ? 'This agent will resume when its usage limit resets' : 'Resume after limit is off'); await poll(); drawChatChrome(); } catch (e) { fail(e); } },
   headMore, acctDetail,
   acctAdd() { (S.accounts ? Promise.resolve() : loadAccounts()).then(acctAddModal); },
   acctRename(el) { modal(`<h3>Rename account</h3><form class="form" data-form="acctRename" data-id="${esc(el.dataset.id)}"><label>Name<input name="label" value="${esc(el.dataset.label)}" maxlength="60" required></label><div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button class="btn pri">Rename</button></div></form>`); },

@@ -364,6 +364,10 @@ When a pair changes, recompute it and update both tables in the same change.
 
 ---
 
+### Resume after a usage limit
+
+In a conversation's header (the actions sheet on phones), **Resume after limit** (rotate-ccw icon, pressed state when on) is a per-agent switch. When the agent's account reaches 100% of a 5-hour or weekly limit, or the agent stops with a usage-limit error, Dandori waits until that limit resets and sends it one note to carry on; the status line says "out of usage: resumes when the limit resets" meanwhile. It stays on for next time. Logic: `lib/refill.js` (tested in `test/refill.test.js`).
+
 ### Agent host restarts
 
 Setup > Agent host offers **Restart host** when no Dandori agents are running, and **Restart when idle** otherwise: Dandori waits until no agent is mid-step or waiting on an approval (two checks 5 seconds apart, for up to 2 hours), stops them, restarts the host and sends each a short note to carry on. The page shows who it is waiting for, and the result.
