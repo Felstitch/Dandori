@@ -757,7 +757,7 @@ function pCommits(d, meta) {
   const b = d.board; const tt = id => b.tasks.find(t => t.id === id);
   const linked = Object.entries(d.commitsByTask).filter(([id]) => tt(id));
   return `<div class="split"><div><h2>Recent commits <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">all branches</span></h2>
-    <div class="panel" style="padding:4px 8px"><table class="t">${g.commits.slice(0, 150).map(c => `<tr><td class="mono faint" style="width:70px">${esc(c.short)}</td><td>${esc(c.subject)}${c.refs ? ` <span class="tag">${esc(c.refs.replace('HEAD -> ', '').split(',')[0])}</span>` : ''}
+    <div class="panel" style="padding:4px 8px"><table class="t">${g.commits.slice(0, 150).map(c => `<tr><td class="mono faint" style="width:70px;white-space:nowrap">${esc(c.short)}</td><td>${esc(c.subject)}${c.refs ? ` <span class="tag">${esc(c.refs.replace('HEAD -> ', '').split(',')[0])}</span>` : ''}
       ${c.tasks.filter(tt).map(t => `<span class="tag c" style="--c:var(--info);cursor:pointer" data-act="editItem" data-id="${t}">${t}</span>`).join(' ')}</td><td class="small faint" style="white-space:nowrap">${esc(c.author)}<br>${ago(c.at)} ago</td></tr>`).join('')}</table></div></div>
   <div><h2>Commits by task</h2>${linked.length ? `<div class="col">${linked.map(([id, cs]) => { const t = tt(id); return `<div class="panel"><div class="row" style="cursor:pointer" data-act="editItem" data-id="${id}"><span class="id">${id}</span><b style="flex:1">${esc(t.title)}</b>${stageTag(t.stage)}</div>
     <div class="mono small muted" style="margin-top:6px">${cs.slice(0, 8).map(c => `${esc(c.short)} ${esc(c.subject.slice(0, 70))}`).join('<br>')}</div></div>`; }).join('')}</div>`
@@ -2442,7 +2442,7 @@ document.addEventListener('drop', async e => {
 
 $('#addProj').onclick = () => projectModal();
 $('#launchBtn').onclick = () => launchModal({ projectId: curProject() }).catch(fail);
-function afterRender() { if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); if (isChatView()) openChat(chatSid()); }
+function afterRender() { if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); const tabs = $('#view .tabs'), onTab = tabs && tabs.querySelector('a.on'); if (onTab) { const r = onTab.getBoundingClientRect(), tr = tabs.getBoundingClientRect(); if (r.right > tr.right || r.left < tr.left) tabs.scrollLeft += r.left - tr.left - 12; } if (isChatView()) openChat(chatSid()); }
 // The view is rebuilt as timers tick, which would restart every looping animation from zero.
 // Pinning each infinite animation to the shared document clock makes rebuilt elements continue
 // exactly where the old ones were, so loops stay smooth.
