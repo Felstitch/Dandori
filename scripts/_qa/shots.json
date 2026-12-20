@@ -1,5 +1,9 @@
 [
  {
+  "name": "device",
+  "hash": "#/device"
+ },
+ {
   "name": "overview",
   "hash": "#/"
  },

@@ -1,0 +1,17 @@
+#device-info .device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+#device-info h2 { margin: 0 0 var(--s3); }
+#device-info table { table-layout: fixed; }
+#device-info td { overflow-wrap: anywhere; white-space: pre-line; }
+#device-info td input { display: block; width: 100%; margin-top: var(--s1); }
+#device-info .device-probe {
+  position: fixed;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  pointer-events: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
