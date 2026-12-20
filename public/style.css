@@ -813,6 +813,11 @@ body.budgetpaused #view, body.offline #view { padding-top: calc(var(--s5) + 30px
 html.shell-phone body.budgetpaused #view, html.shell-phone body.offline #view { padding-top: calc(var(--page-pad) + 40px); }
 html.shell-phone body.budgetpaused.immersive .chat, html.shell-phone body.offline.immersive .chat { padding-top: 40px; }
 
+/* a copyable one-line command in Setup */
+.setup pre.cmdline { position: relative; padding-right: 44px; white-space: pre-wrap; overflow-wrap: anywhere; } .setup pre.cmdline .copybtn { position: absolute; top: 4px; right: 4px; opacity: 1; }
+/* on touch screens there is no hover: copy buttons on code stay visible */
+@media (hover: none) { .copybtn { opacity: 1; } }
+
 /* More / Projects lists: full-width rows with one action each */
 .mlist { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
 .mrow { display: flex; align-items: center; gap: var(--s3); min-height: 52px; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); text-decoration: none; }
