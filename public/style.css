@@ -165,7 +165,7 @@ label.chk { display: inline-flex !important; flex-direction: row !important; ali
 .form label { display: flex; flex-direction: column; gap: var(--s1); font-size: var(--fs-meta); color: var(--text-secondary); font-weight: 500; }
 .form .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
 .form .hint { font-weight: 400; color: var(--text-tertiary); font-size: var(--fs-meta); }
-.form .acts { display: flex; gap: var(--s2); justify-content: flex-end; margin-top: var(--s1); } .form .acts .left { margin-right: auto; }
+.form .acts { display: flex; gap: var(--s2); justify-content: flex-end; flex-wrap: wrap; margin-top: var(--s1); } .form .acts .left { margin-right: auto; }
 
 /* ---------- primitives: surfaces, labels, bars ---------- */
 .panel { background: var(--bg-secondary); border: 1px solid var(--border-subtle); padding: var(--s3) var(--s4); }
@@ -308,10 +308,10 @@ html.grid-dense .mongrid { --panel-min: 270px; } html.grid-wide .mongrid { --pan
 /* ---------- directives / systems ---------- */
 .dtree { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
 .dir { border-bottom: 1px solid var(--border-subtle); } .dir:last-child { border-bottom: 0; }
-.dir > .dh { display: flex; gap: var(--s2); align-items: center; padding: var(--s2) var(--s3); cursor: pointer; } .dir > .dh:hover { background: var(--bg-hover); } .dir > .dh .t { font-weight: 500; flex: 1; }
+.dir > .dh { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; padding: var(--s2) var(--s3); cursor: pointer; } .dir > .dh:hover { background: var(--bg-hover); } .dir > .dh .t { font-weight: 500; flex: 1 1 160px; min-width: 0; }
 .dir .subs { padding: 0 var(--s3) var(--s2) 34px; display: flex; flex-direction: column; }
-.dir .sub { display: flex; gap: var(--s2); align-items: center; padding: 5px var(--s2); cursor: pointer; border-left: 1px solid var(--border-default); } .dir .sub:hover { background: var(--bg-hover); }
-.dir .sub .t { flex: 1; } .dir .body { padding: 0 var(--s3) var(--s3) 34px; color: var(--text-secondary); white-space: pre-wrap; font-size: var(--fs-body); max-height: 260px; overflow: auto; }
+.dir .sub { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; padding: 5px var(--s2); cursor: pointer; border-left: 1px solid var(--border-default); } .dir .sub:hover { background: var(--bg-hover); }
+.dir .sub .t { flex: 1 1 160px; min-width: 0; } .dir .body { padding: 0 var(--s3) var(--s3) 34px; color: var(--text-secondary); white-space: pre-wrap; font-size: var(--fs-body); max-height: 260px; overflow: auto; }
 .sysrow { display: grid; grid-template-columns: 34px minmax(0, 1fr) 140px 44px; gap: var(--s2); align-items: center; padding: 5px 0; cursor: pointer; } .sysrow:hover { background: var(--bg-hover); }
 .sysrow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sysrow .pv { font: 400 var(--fs-meta) var(--font-mono); text-align: right; color: var(--text-secondary); }
 .graph { overflow: auto; background: var(--bg-recessed); border: 1px solid var(--border-subtle); cursor: grab; }
