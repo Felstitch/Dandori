@@ -588,6 +588,20 @@ route('DELETE', '/api/accounts/:id', ({ id }) => {
 });
 // Signed in? Asks the provider's own CLI (claude auth status / codex login status) with the account's folder.
 route('GET', '/api/accounts/:id/status', ({ id }) => accounts.status(id, { claudeBin: runner.findClaude() }));
+// Sign in: open the provider's sign-in in a terminal window on this PC (never from a phone: it runs a program here).
+route('POST', '/api/accounts/:id/signin', async ({ id }, b, u, req) => {
+  if (req.remote) { const e = new Error('Sign-in opens a window on the PC; start it from the PC.'); e.status = 403; throw e; }
+  const cmd = await accounts.signInCommand(id, { claudeBin: runner.findClaude() });
+  const a = accounts.list().find(x => x.id === id);
+  const r = accounts.openTerminal(`Dandori: sign in to ${a ? a.label : id}`, cmd.lines);
+  return { ...r, command: cmd.script };
+});
+// Install the Antigravity CLI the way Google documents it (opens a window that runs Google's installer).
+route('POST', '/api/providers/antigravity/install', (q, b, u, req) => {
+  if (req.remote) { const e = new Error('Installing opens a window on the PC; start it from the PC.'); e.status = 403; throw e; }
+  const line = 'irm https://antigravity.google/cli/install.ps1 | iex';
+  return { ...accounts.openTerminal('Dandori: install the Antigravity CLI (agy)', [line, "Write-Host 'Next: open a new window and sign in with agy login, or use Sign in in Dandori.'"]), command: line };
+});
 // Where the Codex CLI is (it moves with every Codex app update), and an optional fixed path.
 route('GET', '/api/providers/codex', async () => { const f = await providers.findCodex(true); return { ...f, version: await providers.codexVersion(f.bin) }; });
 route('POST', '/api/providers/codex', async (q, b, u, req) => {

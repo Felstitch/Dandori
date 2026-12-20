@@ -1675,11 +1675,36 @@ document.addEventListener('keydown', e => {
 const clipTxt = (s, n) => !s ? '' : s.length > n ? s.slice(0, n - 1) + '…' : s;
 
 // ================= SETUP =================
+// ---------- Setup: other providers (Codex, Antigravity, OpenRouter, more Claude accounts) ----------
+function providerSetup() {
+  const d = S.accounts; if (!d) { loadAccounts().then(() => render(true)); return '<h2>Other providers</h2><div class="panel muted">Loading…</div>'; }
+  const P = id => (d.providers || []).find(p => p.id === id) || {};
+  const accts = p => (d.accounts || []).filter(a => a.provider === p);
+  const signedIn = p => accts(p).some(a => { const c = S.acctStatus[a.id]; if (!c) loadAcctStatus(a.id); return c && c.r && c.r.loggedIn; });
+  const step = (ok, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : ic('circle-alert', 12)}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
+  const acctLine = p => accts(p).length ? accts(p).map(a => `${esc(a.label)}: ${signInText(a)}`).join('<br>') : 'No account added yet.';
+  const add = `<a class="btn sm" href="#/settings" data-act="acctAdd">Add account</a>`;
+  const remote = !!S.state.client?.remote;
+  const cx = P('codex'), ag = P('antigravity');
+  return `<h2>Other providers <span class="note2">optional: run agents on Codex, Antigravity or OpenRouter, or a second Claude account</span></h2><div class="panel setup">
+    ${step(cx.installed !== false && signedIn('codex'), 'OpenAI Codex', `1. Install the Codex app from OpenAI (Dandori finds its command-line tool inside it), or put <span class="mono">codex</span> on your PATH. ${cx.installed === false ? '<b>Not found on this PC.</b>' : cx.installed ? 'Found.' : ''}<br>
+      2. Add an account: Settings > Accounts > Add account > OpenAI Codex, folder <span class="mono">C:\\Users\\you\\.codex</span> (your existing Codex sign-in lives there; a new folder means a separate sign-in).<br>
+      3. Press <b>Sign in</b> on the account: a PowerShell window runs <span class="mono">codex login</span> and a browser page opens to sign in with ChatGPT. Then press <b>Check</b>.<br>${acctLine('codex')}<div class="row" style="margin-top:6px">${add}</div>`)}
+    ${step(ag.installed !== false && signedIn('antigravity'), 'Google Antigravity', `1. Install Google's command-line tool, <span class="mono">agy</span>. ${ag.installed ? '<b>Found on this PC.</b>' : `${remote ? 'From the PC, ' : '<button type="button" class="btn sm" data-act="agyInstall">Install agy</button> opens PowerShell with Google\'s installer, or '}run it yourself in PowerShell:<pre>irm https://antigravity.google/cli/install.ps1 | iex</pre>${ag.installed === false ? '<b>Not found on this PC yet.</b>' : ''}`}<br>
+      2. Add an account: Settings > Accounts > Add account > Antigravity (one per PC).<br>
+      3. Press <b>Sign in</b>: a PowerShell window runs <span class="mono">agy login</span> and a browser page opens to sign in with Google. Then press <b>Check</b>.<br>
+      Antigravity can't ask for approvals while it works, so its agents start with fixed permissions (edits inside their folders and commands allowed by default).<br>${acctLine('antigravity')}<div class="row" style="margin-top:6px">${add}</div>`)}
+    ${step(accts('openrouter').some(a => a.hasKey), 'OpenRouter', `1. Create a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> (pay per use; no plan limits).<br>
+      2. Settings > Accounts > Add account > OpenRouter, and paste the key (on the PC only; it is stored encrypted and never shown again). Agents on it run through Claude Code.<br>${acctLine('openrouter')}<div class="row" style="margin-top:6px">${add}</div>`)}
+    ${step(accts('claude').length > 1 && accts('claude').filter(a => !a.builtIn).every(a => { const c = S.acctStatus[a.id]; return c && c.r && c.r.loggedIn; }), 'Another Claude account', `For example a business account next to your own. Settings > Accounts > Add account > Claude, with its own folder (for example <span class="mono">C:\\Users\\you\\.claude-work</span>), then <b>Sign in</b> runs <span class="mono">claude auth login</span> for that folder.<br>${accts('claude').filter(a => !a.builtIn).map(a => `${esc(a.label)}: ${signInText(a)}`).join('<br>') || 'No second Claude account.'}<div class="row" style="margin-top:6px">${add}</div>`)}
+    <div class="muted small" style="margin-top:var(--s2)">Dandori does not support Grok or xAI models.</div></div>`;
+}
+
 function viewSetup() {
   const su = S.state.setup; const bin = su.claude.bin; const q = s => `"${s}"`;
   const hookCfg = JSON.stringify({ hooks: Object.fromEntries(['PostToolUse', 'UserPromptSubmit', 'Stop'].map(e => [e, [{ hooks: [{ type: 'command', command: su.hookCommand || `"${su.node}" "${su.hookPath}"` }] }]])) }, null, 2);
   const step = (ok, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : ic('circle-alert', 12)}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
-  return `<div class="head"><div><h1>Setup</h1><div class="sub">Three optional integrations. The dashboard works without them; each one unlocks more control.</div></div></div>
+  return `<div class="head"><div><h1>Setup</h1><div class="sub">Optional integrations. The dashboard works without them; each one unlocks more control.</div></div></div>
   <div class="panel setup">
   ${step(!!bin && su.claude.auth.ok !== false, 'Launch agents from the dashboard', bin ? `Using the Claude Code CLI at <span class="mono">${esc(bin)}</span>.
      ${su.claude.auth.ok === false ? `<br><b style="color:var(--warn)">It isn't logged in yet.</b> Run it once in a terminal and use <span class="mono">/login</span>:<pre>& ${esc(q(bin))}</pre>` : su.claude.auth.ok ? ' Logged in and working.' : ' Login is checked the first time you launch an agent. If it says "Not logged in", run it once in a terminal and use /login.'}`
@@ -1689,6 +1714,7 @@ function viewSetup() {
   ${step(su.hookInstalled, 'Message running Claude app sessions', `Lets messages you send from the dashboard reach a Claude app session mid-task (after its next tool call, or when it tries to finish). Add this to <span class="mono">~/.claude/settings.json</span> (merge with any hooks you already have):
      <pre>${esc(hookCfg)}</pre>Without it, messages wait in the agent's inbox until it checks with the dandori inbox tool. Sessions that are idle only see messages once they next run.`)}
   </div>
+  ${providerSetup()}
   <h2>Agent host</h2><div class="panel row"><div style="flex:1"><b style="font-weight:500">${su.claude.host && su.claude.host.up ? 'Running' : 'Not running'}</b>${su.claude.host && su.claude.host.pid ? ` <span class="faint small">pid ${su.claude.host.pid} · v${su.claude.host.version}</span>` : ''}
     <div class="muted small">Dashboard-launched agents run in this separate background process, so restarting the dashboard doesn't interrupt them. It starts automatically.${su.claude.host && su.claude.host.version && su.claude.host.version < su.claude.host.latest ? ' <b style="color:var(--warn)">An update is ready: restart the host when no agents are running.</b>' : ''}</div></div>
     ${su.claude.host && su.claude.host.version < su.claude.host.latest ? hostRestartControls(su) : ''}</div>
@@ -1864,15 +1890,38 @@ function launchModelSync() {
   const n = f.querySelector('[data-hostnote]'); if (n) n.innerHTML = hostNote(acct);
 }
 document.addEventListener('dandori:models', () => { launchModelSync(); refreshChatSettings(); });
+// ---------- signing accounts in ----------
+// Status comes from the provider's own CLI (GET /api/accounts/:id/status); Sign in opens its sign-in in a
+// PowerShell window on the PC (POST /api/accounts/:id/signin). OpenRouter uses a key instead.
+S.acctStatus = {};
+function loadAcctStatus(id, force) {
+  const c = S.acctStatus[id]; if (c && (c.loading || (!force && Date.now() - c.at < 60000))) return;
+  S.acctStatus[id] = { ...(c || {}), loading: true, at: Date.now() };
+  api('GET', `/api/accounts/${encodeURIComponent(id)}/status`).then(r => { S.acctStatus[id] = { at: Date.now(), r }; render(true); })
+    .catch(e => { S.acctStatus[id] = { at: Date.now(), r: { loggedIn: null, message: e.message } }; render(true); });
+}
+function signInText(a) {
+  if (a.provider === 'openrouter') return a.hasKey ? '<b style="color:var(--status-success)">key saved</b>' : '<b style="color:var(--status-attention)">no key</b>';
+  loadAcctStatus(a.id); const c = S.acctStatus[a.id];
+  if (!c || !c.r) return '<span class="faint">checking sign-in…</span>';
+  const r = c.r; return r.loggedIn ? `<b style="color:var(--status-success)">signed in</b>${r.plan ? ' · ' + esc(r.plan) : ''}` : r.loggedIn === false ? '<b style="color:var(--status-attention)">not signed in</b>' : `<span class="faint">sign-in unknown: ${esc(r.message || '')}</span>`;
+}
+function signInBtns(a) {
+  if (a.provider === 'openrouter') return '';
+  const c = S.acctStatus[a.id]; const ok = c && c.r && c.r.loggedIn;
+  return (S.state.client?.remote ? '' : `<button type="button" class="btn sm ${ok ? '' : 'pri'}" data-act="acctSignIn" data-id="${esc(a.id)}" title="Open the provider's sign-in in a PowerShell window on this PC">${ok ? 'Sign in again' : 'Sign in'}</button>`)
+    + `<button type="button" class="btn sm ghost" data-act="acctCheck" data-id="${esc(a.id)}" title="Ask the provider whether this account is signed in">Check</button>`;
+}
+
 function accountsPanel() {
   const d = S.accounts; if (!d) { loadAccounts().then(() => render(true)); return '<div class="panel"><div class="muted">Loading…</div></div>'; }
   if (d.error) return `<div class="panel"><div class="note">Couldn't load accounts: ${esc(d.error)}</div></div>`;
   const usage = Object.fromEntries((S.acct.rows || []).map(r => [r.accountId, r]));
   const rows = d.accounts.map(a => {
     const u = usage[a.id];
-    const facts = [esc(a.providerLabel), a.folder ? `<span class="mono">${esc(a.folder)}</span>` : '', a.hasKey ? 'key stored' : '', a.canRun ? 'runs agents' : 'usage only', u && u.error ? `<span style="color:var(--status-attention)">${esc(u.error)}</span>` : ''].filter(Boolean).join(' · ');
+    const facts = [signInText(a), esc(a.providerLabel), a.folder ? `<span class="mono">${esc(a.folder)}</span>` : '', a.hasKey ? 'key stored' : '', a.canRun ? 'runs agents' : 'usage only', u && u.error ? `<span style="color:var(--status-attention)">${esc(u.error)}</span>` : ''].filter(Boolean).join(' · ');
     return srow(esc(a.label) + (a.builtIn ? ' <span class="tag">this computer</span>' : ''), facts,
-      `<span class="row" style="gap:4px;flex-wrap:nowrap"><button type="button" class="btn sm" data-act="acctRename" data-id="${esc(a.id)}" data-label="${esc(a.label)}">Rename</button>${a.builtIn ? '' : `<button type="button" class="btn sm ghost danger" data-act="acctRemove" data-id="${esc(a.id)}" data-label="${esc(a.label)}" title="Remove this account from Dandori (nothing is deleted on disk)">Remove</button>`}</span>`);
+      `<span class="row" style="gap:4px;flex-wrap:wrap">${signInBtns(a)}<button type="button" class="btn sm" data-act="acctRename" data-id="${esc(a.id)}" data-label="${esc(a.label)}">Rename</button>${a.builtIn ? '' : `<button type="button" class="btn sm ghost danger" data-act="acctRemove" data-id="${esc(a.id)}" data-label="${esc(a.label)}" title="Remove this account from Dandori (nothing is deleted on disk)">Remove</button>`}</span>`);
   }).join('');
   return `<div class="panel">${rows}<div class="srow"><div class="lbl"><b>Add an account</b><div class="muted small">Another Claude sign-in (for example a business account), OpenRouter, Codex or Antigravity. Dandori does not support Grok or xAI.</div></div><button type="button" class="btn" data-act="acctAdd">${ic('plus', 14)}Add account</button></div></div>`;
 }
@@ -2243,6 +2292,13 @@ function headMore(el) {
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
+  async acctSignIn(el) {
+    try { const r = await api('POST', `/api/accounts/${encodeURIComponent(el.dataset.id)}/signin`);
+      if (r.opened) toast('A PowerShell window opened: finish signing in there (a browser page may open), then press Check');
+      else modal(`<h3>Sign in</h3><p class="muted">Run this in a terminal on this computer, then press Check:</p><pre class="mono" style="white-space:pre-wrap">${esc(r.command)}</pre><div class="acts"><button class="btn" data-act="closeModal">Close</button></div>`);
+    } catch (e) { fail(e); } },
+  acctCheck(el) { loadAcctStatus(el.dataset.id, true); toast('Checking…'); },
+  async agyInstall() { try { const r = await api('POST', '/api/providers/antigravity/install'); toast(r.opened ? 'A PowerShell window opened with Google\'s installer. When it finishes, press Sign in on the Antigravity account.' : 'Run: ' + r.command); } catch (e) { fail(e); } },
   async budgetBypass(el) { try { await api('POST', '/api/budget/bypass', { accountId: el.dataset.id, on: el.dataset.on === '1' }); toast(el.dataset.on === '1' ? 'Budget bypassed for this account until its weekly reset' : 'Budget bypass ended'); poll(); } catch (e) { fail(e); } },
   async refillToggle(el) { try { await api('POST', `/api/sessions/${el.dataset.sid}/refill`, { on: el.dataset.on === '1' }); toast(el.dataset.on === '1' ? 'This agent will resume when its usage limit resets' : 'Resume after limit is off'); await poll(); drawChatChrome(); } catch (e) { fail(e); } },
   headMore, acctDetail,

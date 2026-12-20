@@ -152,5 +152,11 @@
   "hash": "#/history",
   "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.startsWith('Plan usage'));h&&h.scrollIntoView();const b=document.querySelectorAll('.hub.over')[0]||document.querySelector('.hub');b&&b.click();},2500)",
   "wait": 3500
+ },
+ {
+  "name": "setupprov",
+  "hash": "#/setup",
+  "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.includes('Other providers'));if(h){h.scrollIntoView();document.querySelector('#view').scrollTop+=0}},1500)",
+  "wait": 5000
  }
 ]
