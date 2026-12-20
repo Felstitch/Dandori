@@ -672,8 +672,14 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 @media (max-width: 839.98px) {
   /* the conversation fills the visible area and its composer stays above the software keyboard
      (--vvh and --vvtop follow window.visualViewport, set in app.js) */
+  /* --mbarvis: how much of the top bar is still on screen (the browser may push it above the visible area when the keyboard opens) */
   body.immersive .chat { position: fixed; left: env(safe-area-inset-left); right: env(safe-area-inset-right); max-width: none; margin: 0;
-    top: calc(var(--vvtop, 0px) + var(--mbar-h) + env(safe-area-inset-top)); height: calc(var(--vvh, 100dvh) - var(--mbar-h) - env(safe-area-inset-top)); padding: 0 var(--page-pad); box-sizing: border-box; }
+    top: calc(var(--vvtop, 0px) + var(--mbarvis, calc(var(--mbar-h) + env(safe-area-inset-top)))); height: calc(var(--vvh, 100dvh) - var(--mbarvis, calc(var(--mbar-h) + env(safe-area-inset-top)))); padding: 0 var(--page-pad); box-sizing: border-box; }
+  /* typing in the composer: the history and the box get the space; header, status, plan, suggestions and notes return when it closes */
+  body.composing .chat .chead, body.composing .chat #cplan, body.composing .chat .cstatus,
+  body.composing .chat .csug, body.composing .chat .cnote { display: none; }
+  body.composing .chat .cin textarea { max-height: 40%; }
+  .chat .clog { min-height: 0; } .chat .cfoot { flex: none; }
   body.immersive.kbd .chat { padding-bottom: var(--s2); }
   body.immersive:not(.kbd) .chat { padding-bottom: calc(var(--s2) + env(safe-area-inset-bottom)); }
   .cbtns .cstop { display: none; }
@@ -705,6 +711,25 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
   .prod input[type=number] { width: 64px; height: 32px; }
 }
 @supports (font: -apple-system-body) { @media (max-width: 839.98px) { html { font: -apple-system-body; font-family: var(--font-sans); } } }
+
+/* ---------- agents peek (phones): edge tab and slide-out agent list ---------- */
+#peekBtn, #peek { display: none; }
+@media (max-width: 839.98px) {
+  #peekBtn { all: unset; box-sizing: border-box; cursor: pointer; position: fixed; z-index: 44; left: env(safe-area-inset-left); top: 46%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    width: 30px; min-height: 56px; padding: var(--s2) 0; background: var(--bg-surface); border: 1px solid var(--border-strong); border-left: 0; border-radius: 0 var(--radius-medium) var(--radius-medium) 0; color: var(--text-secondary); }
+  #peekBtn:active { background: var(--bg-hover); } #peekBtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+  #peekBtn .pk { font: 500 var(--fs-label)/1 var(--font-mono); color: var(--status-working); } #peekBtn .pk.attn { color: var(--status-attention); }
+  body.composing #peekBtn, body.sheetopen #peekBtn, body.peekopen #peekBtn, body:has(#modal:not([hidden])) #peekBtn { display: none; }
+  #peek:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 75; }
+  #peek .pbk { position: absolute; inset: 0; background: var(--overlay); opacity: 0; transition: opacity var(--dur-panel) var(--ease); }
+  #peek .ppanel { position: absolute; top: 0; bottom: 0; left: 0; width: min(320px, 86vw); display: flex; flex-direction: column; background: var(--bg-secondary); border-right: 1px solid var(--border-default);
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); transform: translateX(-100%); transition: transform var(--dur-panel) var(--ease); }
+  #peek.on .pbk { opacity: 1; } #peek.on .ppanel { transform: none; }
+  #peek .phead { display: flex; align-items: center; gap: var(--s2); min-height: var(--mbar-h); padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--border-subtle); }
+  #peek .phead b { flex: 1; font-weight: 500; font-size: var(--fs-section); }
+  #peek .peekl { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: var(--s1) 0; }
+  #peek .peekl a { height: 48px; padding-right: var(--s4); }
+}
 
 /* More / Projects lists: full-width rows with one action each */
 .mlist { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }

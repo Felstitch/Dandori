@@ -285,7 +285,7 @@ function setupStatus() {
   let settings = ''; try { settings = fs.readFileSync(path.join(dir, 'settings.json'), 'utf8'); } catch {}
   let cj = ''; try { cj = fs.readFileSync(process.env.CLAUDE_CONFIG_DIR ? path.join(dir, '.claude.json') : path.join(os.homedir(), '.claude.json'), 'utf8'); } catch {}
   return {
-    claude: runner.status(), hookInstalled: settings.includes('inbox-hook.js'), mcpInstalled: /"(dandori|devboard)"\s*:/.test(cj),
+    claude: runner.status(), hostRestart: hostRestartView(), hookInstalled: settings.includes('inbox-hook.js'), mcpInstalled: /"(dandori|devboard)"\s*:/.test(cj),
     hookPath: HOOK_PATH, mcpPath: MCP_PATH, node: nodeRuntime().command, nodeEnv: nodeRuntime().env, hookCommand: hookCommand(BIN, HOOK_PATH), dataDir: store.DATA_DIR,
     app: process.versions.electron ? 'electron' : 'node',
   };
@@ -648,6 +648,39 @@ route('POST', '/api/runs/:id/permission', async ({ id }, b) => { const r = await
 route('DELETE', '/api/runs/:id', async ({ id }) => { const r = await runner.forget(id); agentCache.at = 0; return r; });
 route('POST', '/api/runs/:id/stop', async ({ id }) => { await runner.stop(id); return { ok: true }; });
 route('POST', '/api/host/restart', async () => runner.restartHost());
+// Restart when idle: wait until no Dandori agent is mid-step or waiting on an approval (two checks in a row),
+// then stop them, restart the agent host, and send each a short note so it carries on where it left off.
+var hostRestart = { armed: false, since: null, timer: null, calm: 0, waiting: [], phase: null, error: null, last: null };
+const HR_NOTE = '[Dandori] The agent host was restarted to update it. Continue where you left off; if you have nothing to do, reply with one line and stop.';
+async function hostRestartTick() {
+  if (!hostRestart.armed || hostRestart.phase) return;
+  if (Date.now() - hostRestart.since > 2 * 3600000) { Object.assign(hostRestart, { armed: false, error: 'Gave up after 2 hours: agents never were all idle at once.' }); clearInterval(hostRestart.timer); return; }
+  await runner.refresh().catch(() => {});
+  const alive = liveRuns().filter(r => r.alive);
+  const busy = alive.filter(r => r.busy || (r.pending || []).length);
+  hostRestart.waiting = busy.map(r => (G().sessionNotes[r.sessionId] || {}).label || r.name);
+  if (busy.length) { hostRestart.calm = 0; return; }
+  if (++hostRestart.calm < 2) return;
+  hostRestart.phase = 'restarting';
+  try {
+    const resume = alive.map(r => r.id);
+    for (const id of resume) await runner.stop(id);
+    for (let i = 0; i < 80 && liveRuns().some(r => r.alive); i++) { await new Promise(r => setTimeout(r, 250)); await runner.refresh().catch(() => {}); }
+    const host = await runner.restartHost();
+    let resumed = 0; for (const id of resume) { try { await runner.send(id, HR_NOTE); resumed++; } catch {} }
+    Object.assign(hostRestart, { armed: false, phase: null, waiting: [], last: { at: Date.now(), version: host && host.version, resumed, of: resume.length } });
+  } catch (e) { Object.assign(hostRestart, { armed: false, phase: null, error: e.message }); }
+  clearInterval(hostRestart.timer); agentCache.at = 0;
+}
+function hostRestartView() { if (!hostRestart) return null; return { armed: hostRestart.armed, since: hostRestart.since, waiting: hostRestart.waiting, phase: hostRestart.phase, error: hostRestart.error, last: hostRestart.last }; }
+route('GET', '/api/host/restart-when-idle', () => hostRestartView());
+route('POST', '/api/host/restart-when-idle', async (q, b) => {
+  clearInterval(hostRestart.timer);
+  if (b && b.on === false) { Object.assign(hostRestart, { armed: false, waiting: [], calm: 0 }); return hostRestartView(); }
+  Object.assign(hostRestart, { armed: true, since: Date.now(), calm: 0, error: null, phase: null });
+  hostRestart.timer = setInterval(() => hostRestartTick().catch(() => {}), 5000); hostRestartTick().catch(() => {});
+  return hostRestartView();
+});
 // Model and effort for a running (or stopped) agent, for every provider. Checked against the
 // provider's catalog and the Grok guard; the reply echoes what was applied ({ model, effort, applied, appliesOn }).
 route('POST', '/api/runs/:id/flags', async ({ id }, b) => {

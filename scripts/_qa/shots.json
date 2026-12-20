@@ -126,5 +126,10 @@
   "hash": "#/chat/01a2900e-0509-7583-bb32-746e4312d83d",
   "js": "setTimeout(()=>document.querySelector('[data-act=chatSettings]').click(),2500)",
   "wait": 4000
+ },
+ {
+  "name": "peek",
+  "hash": "#/history",
+  "js": "setTimeout(()=>document.querySelector('#peekBtn').click(),1200)"
  }
 ]

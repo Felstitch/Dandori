@@ -107,12 +107,17 @@ if (window.visualViewport) {
   const vv = window.visualViewport, root = document.documentElement;
   const sync = () => {
     root.style.setProperty('--vvh', vv.height + 'px'); root.style.setProperty('--vvtop', vv.offsetTop + 'px');
+    const mb = document.getElementById('mbar'); if (mb && mb.offsetHeight) root.style.setProperty('--mbarvis', Math.max(0, mb.getBoundingClientRect().bottom - vv.offsetTop) + 'px');
     document.body.classList.toggle('kbd', window.innerHeight - vv.height > 120);
     const f = document.querySelector('.cfoot'); if (f) root.style.setProperty('--cfoot-h', f.offsetHeight + 'px');
   };
   vv.addEventListener('resize', sync); vv.addEventListener('scroll', sync); sync();
   document.addEventListener('focusin', () => setTimeout(sync, 50));
 }
+// While the composer has focus (the software keyboard is usually up), the conversation gives it the room.
+const isComposer = el => !!(el && el.matches && el.matches('form[data-form=chat] textarea'));
+document.addEventListener('focusin', e => { if (isComposer(e.target)) document.body.classList.add('composing'); });
+document.addEventListener('focusout', e => { if (isComposer(e.target)) setTimeout(() => { if (!isComposer(document.activeElement)) document.body.classList.remove('composing'); }, 0); });
 // Folding or unfolding a phone crosses the 840px line: keep the page and the scroll position, just re-render.
 MQ_MOBILE.addEventListener('change', () => { const y = (isMobile() ? $('#view') : document.scrollingElement).scrollTop; render(true); requestAnimationFrame(() => setScroll(y)); });
 // The Assistant's conversation lives on the Assistant page; the chat engine serves both.
@@ -231,6 +236,39 @@ function initShell() {
   $('#mBack').innerHTML = ic('arrow-left', 22); $('#mBack').addEventListener('click', goBack);
   $('#mLaunch').innerHTML = ic('plus', 22); $('#mLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
 }
+// ---------- agents peek (phones): a tab on the left edge slides out the sidebar's agent list ----------
+function renderPeek(ah, list) {
+  const btn = $('#peekBtn'); if (!btn) return;
+  const need = list.filter(x => x.perm || x.state === 'waiting').length, work = list.filter(x => x.state === 'working').length;
+  const bh = ic('bot', 18) + (need ? `<b class="pk attn">${need}</b>` : work ? `<b class="pk">${work}</b>` : '');
+  if (btn.innerHTML !== bh) btn.innerHTML = bh;
+  btn.title = `Agents: ${work} working${need ? `, ${need} need you` : ''}`; btn.setAttribute('aria-label', btn.title);
+  const box = $('#peek .peekl'); if (box && box.innerHTML !== ah) box.innerHTML = ah;
+}
+function openPeek() {
+  const el = $('#peek');
+  el.innerHTML = `<div class="pbk" data-peek-close></div><aside class="ppanel" role="dialog" aria-modal="true" aria-label="Agents">
+    <div class="phead"><b>Agents</b><a class="btn sm ghost" href="#/agents">All agents</a><button type="button" class="iconbtn" data-peek-close title="Close" aria-label="Close">${ic('x', 18)}</button></div>
+    <nav class="agentnav peekl">${$('#agentNav').innerHTML}</nav></aside>`;
+  el.hidden = false; document.body.classList.add('peekopen');
+  if (!history.state || !history.state.peek) history.pushState({ peek: 1 }, '');
+  requestAnimationFrame(() => el.classList.add('on'));
+}
+function closePeek(fromPop) {
+  const el = $('#peek'); if (el.hidden) return;
+  el.classList.remove('on'); el.hidden = true; el.innerHTML = ''; document.body.classList.remove('peekopen');
+  if (!fromPop && history.state && history.state.peek) history.back();
+}
+$('#peekBtn').addEventListener('click', openPeek);
+window.addEventListener('popstate', () => { if (!$('#peek').hidden) closePeek(true); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#peek').hidden) closePeek(); });
+$('#peek').addEventListener('click', e => {
+  if (e.target.closest('[data-peek-close]')) { closePeek(); return; }
+  const a = e.target.closest('a[href^="#"]'); if (!a) return;
+  // leave the panel's history entry, then open the agent, so Back returns to the page underneath
+  e.preventDefault(); const href = a.getAttribute('href'); closePeek(true); location.replace(href);
+});
+
 // The phone shell: top bar title and back button, tab selection and badges, and an offline marker.
 const TOP_LEVEL = new Set(['overview', 'agents', 'projects', 'history', 'more']);
 function renderMobileShell() {
@@ -306,6 +344,7 @@ function renderNav() {
       <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span>${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
     || '<div class="navempty">No agents</div>';
   if ($('#agentNav').innerHTML !== ah) $('#agentNav').innerHTML = ah;
+  renderPeek(ah, list);
   document.title = (busy ? `(${busy}) ` : '') + 'Dandori';
 }
 
@@ -1576,8 +1615,24 @@ function viewSetup() {
   </div>
   <h2>Agent host</h2><div class="panel row"><div style="flex:1"><b style="font-weight:500">${su.claude.host && su.claude.host.up ? 'Running' : 'Not running'}</b>${su.claude.host && su.claude.host.pid ? ` <span class="faint small">pid ${su.claude.host.pid} · v${su.claude.host.version}</span>` : ''}
     <div class="muted small">Dashboard-launched agents run in this separate background process, so restarting the dashboard doesn't interrupt them. It starts automatically.${su.claude.host && su.claude.host.version && su.claude.host.version < su.claude.host.latest ? ' <b style="color:var(--warn)">An update is ready: restart the host when no agents are running.</b>' : ''}</div></div>
-    ${su.claude.host && su.claude.host.version < su.claude.host.latest ? '<button class="btn" data-act="restartHost">Restart host</button>' : ''}</div>
+    ${su.claude.host && su.claude.host.version < su.claude.host.latest ? hostRestartControls(su) : ''}</div>
+  ${hostRestartStatus(su)}
   <h2>About</h2><div class="panel muted small">Board data lives in <span class="mono">${esc(su.dataDir)}</span>. Everything stays on this machine; the server only accepts requests from localhost.</div>`;
+}
+
+// Restarting the host ends running agents, so it is offered now (none running) or when they are all idle.
+function hostRestartControls(su) {
+  const hr = su.hostRestart || {}; const running = (S.state.runs || []).filter(r => r.alive).length;
+  if (hr.armed) return `<button class="btn" data-act="restartIdle" data-on="0" title="Stop waiting; nothing is restarted">Cancel restart</button>`;
+  return `<span class="row" style="gap:var(--s2);flex-wrap:wrap;justify-content:flex-end">${running ? '' : '<button class="btn" data-act="restartHost">Restart host</button>'}<button class="btn ${running ? 'pri' : ''}" data-act="restartIdle" data-on="1" title="Wait until every Dandori agent has finished its current step, then stop them, restart the host and tell each one to carry on">Restart when idle</button></span>`;
+}
+function hostRestartStatus(su) {
+  const hr = su.hostRestart; if (!hr) return '';
+  if (hr.phase === 'restarting') return '<div class="note">Restarting the agent host now. Agents resume in a moment.</div>';
+  if (hr.armed) return `<div class="note">Waiting to restart the agent host${hr.waiting && hr.waiting.length ? `: ${hr.waiting.length} agent${hr.waiting.length > 1 ? 's are' : ' is'} mid-step or waiting on you (${hr.waiting.map(esc).join(', ')})` : ': checking that every agent is idle'}. Started ${ago(hr.since)} ago.</div>`;
+  if (hr.error) return `<div class="note">The agent host was not restarted: ${esc(hr.error)}</div>`;
+  if (hr.last && Date.now() - hr.last.at < 3600000) return `<div class="note">Agent host restarted ${ago(hr.last.at)} ago (now version ${esc(hr.last.version || '—')}); ${hr.last.resumed} of ${hr.last.of} agents were told to carry on.</div>`;
+  return '';
 }
 
 // ---------- effort & ultracode ----------
@@ -2099,6 +2154,7 @@ const ACT = {
   move(el) { moveModal(el.dataset.sid); },
   runlog(el) { openDrawer(el.dataset.run); },
   permAllow(el) { permAnswer(el, { allow: true }); },
+  async restartIdle(el) { try { await api('POST', '/api/host/restart-when-idle', { on: el.dataset.on === '1' }); toast(el.dataset.on === '1' ? 'The host restarts once every agent is idle' : 'Restart cancelled'); poll(); } catch (e) { fail(e); } },
   async restartHost() { try { await api('POST', '/api/host/restart'); toast('Agent host restarted'); poll(); } catch (e) { fail(e); } },
   async forgetRun(el, e) {
     e.stopPropagation();

@@ -364,6 +364,10 @@ When a pair changes, recompute it and update both tables in the same change.
 
 ---
 
+### Agent host restarts
+
+Setup > Agent host offers **Restart host** when no Dandori agents are running, and **Restart when idle** otherwise: Dandori waits until no agent is mid-step or waiting on an approval (two checks 5 seconds apart, for up to 2 hours), stops them, restarts the host and sends each a short note to carry on. The page shows who it is waiting for, and the result.
+
 ## 10. Appearance preferences
 
 Settings → Appearance stores choices in `localStorage.db_appearance`. An inline script in `index.html` applies them as classes on `<html>` **before first paint**, so there is no flash of the wrong layout. Each class only overrides tokens (or one layout variable); components need no special cases.
@@ -438,6 +442,14 @@ Rules:
 - Page headers (`.head`): the title takes the full width; actions wrap below it. Secondary actions carry `.sec` and move into a **More actions** sheet (`moreBtn(title)` adds the button). The primary action stays visible.
 - Type scales up: body 15px, page heading 24px, section labels with less letter spacing. Inputs are 16px so iOS does not zoom.
 - Modals are full screen; `.form .two`, `.split`, `.ov2` collapse to one column; `.kpis` becomes two columns; the kanban scrolls one column (84vw) at a time.
+
+### Agents peek (phones)
+
+A tab on the left edge (`#peekBtn`, 30px wide, bot icon plus the number of agents working, or needing you in the attention colour) opens `#peek`: a panel sliding in from the left with the same agent list as the desktop sidebar (state light, name, LEAD flag, time, APPROVE/INPUT flags) and a link to all agents. Tapping an agent opens its conversation; Back or the backdrop closes the panel. The tab hides while typing, in sheets and dialogs.
+
+### Composing on phones
+
+While the conversation's message box has focus (`body.composing`), the header, status line, plan, suggestions and notes are hidden so the history and the box fit above the software keyboard; they return when it closes. `--mbarvis` reserves only the part of the top bar that is still on screen.
 
 ### Touch
 
