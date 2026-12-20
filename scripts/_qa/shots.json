@@ -164,5 +164,11 @@
   "hash": "#/agents",
   "js": "setTimeout(()=>{const p=poll;window.poll=async()=>{await p();const a=S.state.agents[0];if(a){a.state='background';a.background=[{id:'b1',label:'godot --headless --run-tests'}];}render(true);};poll();},800)",
   "wait": 3000
+ },
+ {
+  "name": "importdlg",
+  "hash": "#/p/dandori/directives",
+  "js": "setTimeout(()=>ACT.import(),1500)",
+  "wait": 3000
  }
 ]

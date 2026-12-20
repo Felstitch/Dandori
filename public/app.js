@@ -1253,6 +1253,17 @@ async function addImages(files) {
   drawAttach();
 }
 document.addEventListener('paste', e => { if (!e.target.closest('form[data-form=chat]')) return; const fl = [...(e.clipboardData?.files || [])]; if (fl.length) { e.preventDefault(); addImages(fl); } });
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'importFile' || !e.target.files || !e.target.files[0]) return;
+  const file = e.target.files[0]; const pid = curProject(); e.target.value = '';
+  if (file.size > 2 * 1024 * 1024) return toast('That file is over 2 MB', true);
+  try {
+    const text = await file.text();
+    const r = await api('POST', `/api/projects/${pid}/import-upload`, { name: file.name, text });
+    closeModal(); toast(`Imported "${r.master.title}" with ${r.subs} subdirective${r.subs === 1 ? '' : 's'}; Dandori kept a copy`);
+    await loadProject(pid); render(true);
+  } catch (err) { fail(err); }
+});
 document.addEventListener('change', e => { if (e.target.id === 'cfile') { addImages([...e.target.files]); e.target.value = ''; } });
 document.addEventListener('dragover', e => { if (e.target.closest('.chat') && [...(e.dataTransfer?.items || [])].some(i => i.kind === 'file')) { e.preventDefault(); $('.chat').classList.add('dropping'); } });
 document.addEventListener('dragleave', e => { if (e.target.classList?.contains('chat')) e.target.classList.remove('dropping'); });
@@ -2227,7 +2238,9 @@ function moveModal(sid) {
 }
 function importModal() {
   const pid = curProject(); if (!pid) return;
-  modal(`<h3>Import directives from docs</h3><p class="muted small">The file's title becomes a master directive and each <span class="mono">##</span> section becomes a subdirective.</p><div class="col" id="docList"><span class="muted">Looking for markdown files…</span></div>`, true);
+  modal(`<h3>Import directives</h3><p class="muted small">The file's title becomes a master directive and each <span class="mono">##</span> section becomes a subdirective. Dandori keeps its own copy of the file, so the directive stays even if the original moves or changes.</p>
+    <div class="row" style="margin:var(--s2) 0 var(--s3)"><button type="button" class="btn pri" data-act="importPick">${ic('folder-open', 14)}Choose a file…</button><input type="file" id="importFile" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden><span class="faint small">Markdown or text, up to 2 MB</span></div>
+    <h2 style="margin-top:var(--s4)">Or pick from this project's docs</h2><div class="col" id="docList"><span class="muted">Looking for markdown files…</span></div>`, true);
   api('GET', `/api/projects/${pid}/docs`).then(docs => {
     $('#docList').innerHTML = docs.length ? docs.slice(0, 60).map(d => `<div class="row"><span class="mono" style="flex:1">${esc(d.rel)}</span>${d.directive ? '<span class="tag c" style="--c:var(--status-info)">likely</span>' : ''}<span class="faint small">${Math.round(d.size / 1024)} KB</span><button class="btn sm" data-act="doImport" data-file="${esc(d.path)}">Import</button></div>`).join('') : '<span class="muted">No markdown files found in the project folder.</span>';
   }).catch(fail);
@@ -2430,6 +2443,7 @@ const ACT = {
     const task = S.proj[pid].board.tasks.find(x => x.id === t); launchModal({ projectId: pid, taskId: t, brief, name: `${t} ${task.title}`.slice(0, 40) }).catch(fail); },
   async validate(el) { await api('PATCH', `/api/projects/${curProject()}/items/${el.dataset.task}`, { stage: 'validated' }).catch(fail); toast('Validated'); await refreshProject(); },
   import() { importModal(); },
+  importPick() { const i = $('#importFile'); if (i) i.click(); },
   async doImport(el) { try { const r = await api('POST', `/api/projects/${curProject()}/import`, { file: el.dataset.file }); toast(`Imported ${r.master.title} with ${r.subs} subdirectives`); closeModal(); await refreshProject(); } catch (e) { fail(e); } },
   async bootstrap(el) {
     const pid = el.dataset.project;

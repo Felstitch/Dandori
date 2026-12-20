@@ -350,6 +350,16 @@ route('GET', '/api/projects/:id/docs', ({ id }) => {
   walk(meta.root, 0); return out.sort((a, b) => b.directive - a.directive || a.rel.localeCompare(b.rel));
 });
 route('POST', '/api/projects/:id/import', ({ id }, b) => store.importMarkdown(id, b.file, 'you'));
+// Import a directive file chosen in the browser (desktop or phone): its text is uploaded, kept in Dandori's
+// directives folder, and parsed like a project doc.
+route('POST', '/api/projects/:id/import-upload', ({ id }, b) => {
+  if (!projMeta(id)) throw new Error('No such project');
+  const name = String(b.name || 'directive.md'); const text = String(b.text || '');
+  if (!/\.(md|markdown|txt)$/i.test(name)) throw new Error('Choose a Markdown (.md) or text (.txt) file.');
+  if (!text.trim()) throw new Error('That file is empty.');
+  if (Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error('That file is over 2 MB.');
+  return store.importMarkdown(id, null, 'you', { name, text });
+});
 route('GET', '/api/projects/:id/brief/:task', ({ id, task }) => ({ brief: taskBrief(id, task) }));
 route('POST', '/api/projects/:id/tests', ({ id }, b) => { const tr = runTests(id, b.cwd || projMeta(id).root); return { ...tr, output: '' }; });
 route('POST', '/api/projects/:id/claims/clear', ({ id }, b) => { const c = G().fileClaims[id] || {}; if (b.file) delete c[b.file]; else G().fileClaims[id] = {}; store.saveGlobal(); return { ok: true }; });
