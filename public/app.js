@@ -1691,6 +1691,32 @@ document.addEventListener('keydown', e => {
 const clipTxt = (s, n) => !s ? '' : s.length > n ? s.slice(0, n - 1) + '…' : s;
 
 // ================= SETUP =================
+// ---------- Setup: use Dandori on your phone (Tailscale), in plain steps anyone can follow ----------
+// Ticks come from the same status as Settings > Phone & remote access (Tailscale on this PC, phone access on,
+// phones paired). The detailed guide with troubleshooting is docs/TAILSCALE.md.
+function phoneSetup() {
+  const remote = !!S.state.client?.remote;
+  if (!remote) loadRemote();
+  const t = (rs && rs.tailscale) || {}; const known = !!rs && !rs.error;
+  const paired = known ? (rs.devices || []).length : 0;
+  // the phone's own steps can't be seen from here; a phone on this Tailscale network (or a paired one) proves them
+  const phoneOn = known && (paired > 0 || (t.peers || []).some(p => /ios|android/i.test(p.os || '')));
+  const tick = (ok, n, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : `<b class="stn">${n}</b>`}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
+  const settingsLink = '<a class="btn sm" href="#/settings">Open Settings</a>';
+  return `<h2>Use Dandori on your phone <span class="note2">about 10 minutes, once</span></h2>
+  <div class="panel setup">
+    <div class="muted small" style="margin-bottom:var(--s2)">Your phone becomes a remote control for this computer. It uses <b>Tailscale</b>, a free app that links your own devices together privately. Nobody else can see Dandori.</div>
+    ${tick(known && t.installed, 1, 'Put Tailscale on this computer', 'Go to <a href="https://tailscale.com/download" target="_blank" rel="noopener">tailscale.com/download</a>, press the Windows download button, and open the file you downloaded. Click <b>Next</b> or <b>Install</b> until it finishes.')}
+    ${tick(known && t.loggedIn, 2, 'Sign in to Tailscale on this computer', 'Find the Tailscale icon near the clock at the bottom right of your screen (you may need to click the little arrow <b>^</b> first). Click it and choose <b>Log in</b>. A web page opens: pick <b>Google</b> (or another account you have). <b>Remember which account you picked.</b>')}
+    ${tick(phoneOn, 3, 'Put Tailscale on your phone', 'On your phone, open the <b>App Store</b> (iPhone) or <b>Google Play</b> (Android). Search for <b>Tailscale</b> and install it.')}
+    ${tick(phoneOn, 4, 'Sign in on your phone with the same account', 'Open Tailscale on the phone and log in with the <b>same account</b> you used on the computer. When the phone asks to add a VPN, press <b>Allow</b>. Then make sure the switch at the top is on and says <b>Connected</b>.')}
+    ${tick(known && !!rs.enabled, 5, 'Turn on phone access in Dandori', `On this computer, in Dandori, go to <b>Settings</b>, find <b>Phone &amp; remote access</b>, and turn on <b>Allow access from my phone</b>. If a message says Tailscale needs HTTPS, click the link in it, press <b>Approve</b> on the web page, then press <b>Try again</b> in Dandori.${remote ? '' : '<div class="row" style="margin-top:6px">' + settingsLink + '</div>'}`)}
+    ${tick(paired > 0, 6, 'Pair your phone', 'In the same place in Settings, press <b>Pair a phone</b>. A square black-and-white code appears. On your phone, open the <b>Camera</b>, point it at the square, and tap the link that pops up. On the page that opens, press <b>Pair this device</b>. That is it: Dandori opens on your phone.' + (paired ? ` <b>${paired} device${paired === 1 ? '' : 's'} paired.</b>` : ''))}
+    ${tick(false, 7, 'Make it an app on your phone (optional)', 'iPhone: in Safari, tap the <b>Share</b> button (a square with an arrow), then <b>Add to Home Screen</b>. Android: in Chrome, tap the <b>three dots</b> in the corner, then <b>Install app</b>. Now Dandori has its own icon.')}
+    <div class="muted small" style="margin-top:var(--s2)">To use it later, keep this computer on with Dandori running, and keep Tailscale <b>Connected</b> on the phone. Stuck? The <a href="https://github.com/Felstitch/Dandori/blob/main/docs/TAILSCALE.md" target="_blank" rel="noopener">full guide</a> has fixes for common problems.</div>
+  </div>`;
+}
+
 // ---------- Setup: other providers (Codex, Antigravity, OpenRouter, more Claude accounts) ----------
 function providerSetup() {
   const d = S.accounts; if (!d) { loadAccounts().then(() => render(true)); return '<h2>Other providers</h2><div class="panel muted">Loading…</div>'; }
@@ -1730,6 +1756,7 @@ function viewSetup() {
   ${step(su.hookInstalled, 'Message running Claude app sessions', `Lets messages you send from the dashboard reach a Claude app session mid-task (after its next tool call, or when it tries to finish). Add this to <span class="mono">~/.claude/settings.json</span> (merge with any hooks you already have):
      <pre>${esc(hookCfg)}</pre>Without it, messages wait in the agent's inbox until it checks with the dandori inbox tool. Sessions that are idle only see messages once they next run.`)}
   </div>
+  ${phoneSetup()}
   ${providerSetup()}
   <h2>Agent host</h2><div class="panel row"><div style="flex:1"><b style="font-weight:500">${su.claude.host && su.claude.host.up ? 'Running' : 'Not running'}</b>${su.claude.host && su.claude.host.pid ? ` <span class="faint small">pid ${su.claude.host.pid} · v${su.claude.host.version}</span>` : ''}
     <div class="muted small">Dashboard-launched agents run in this separate background process, so restarting the dashboard doesn't interrupt them. It starts automatically.${su.claude.host && su.claude.host.version && su.claude.host.version < su.claude.host.latest ? ' <b style="color:var(--warn)">An update is ready: restart the host when no agents are running.</b>' : ''}</div></div>

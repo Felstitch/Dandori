@@ -835,6 +835,9 @@ html.shell-phone body.budgetpaused.immersive .chat, html.shell-phone body.offlin
 /* on touch screens there is no hover: copy buttons on code stay visible */
 @media (hover: none) { .copybtn { opacity: 1; } }
 
+/* numbered steps on Setup (a number until the step is done, then a tick) */
+.step .st .stn { font: 500 var(--fs-label)/1 var(--font-mono); }
+
 /* More / Projects lists: full-width rows with one action each */
 .mlist { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
 .mrow { display: flex; align-items: center; gap: var(--s3); min-height: 52px; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); text-decoration: none; }

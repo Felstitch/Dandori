@@ -170,5 +170,11 @@
   "hash": "#/p/dandori/directives",
   "js": "setTimeout(()=>ACT.import(),1500)",
   "wait": 3000
+ },
+ {
+  "name": "setupphone",
+  "hash": "#/setup",
+  "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.includes('Use Dandori on your phone'));h&&h.scrollIntoView();},3000)",
+  "wait": 4500
  }
 ]

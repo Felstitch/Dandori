@@ -378,6 +378,10 @@ History > Plan usage, under the summary metrics, follows the History range. Per 
 
 In a conversation's header (the actions sheet on phones), **Resume after limit** (rotate-ccw icon, pressed state when on) is a per-agent switch. When the agent's account reaches 100% of a 5-hour or weekly limit, or the agent stops with a usage-limit error, Dandori waits until that limit resets and sends it one note to carry on; the status line says "out of usage: resumes when the limit resets" meanwhile. It stays on for next time. Logic: `lib/refill.js` (tested in `test/refill.test.js`).
 
+### Setup: use Dandori on your phone
+
+Setup opens with seven numbered steps for Tailscale and pairing, written for someone who has never used it: install and sign in on the computer, install and sign in on the phone with the same account, turn on phone access, pair with the camera, and optionally add to the home screen. A step shows a tick instead of its number once Dandori can see it is done (Tailscale installed and signed in here, phone access on, a phone paired or on the Tailscale network). The detailed guide with troubleshooting stays in docs/TAILSCALE.md.
+
 ### Agent host restarts
 
 Setup > Agent host offers **Restart host** when no Dandori agents are running, and **Restart when idle** otherwise: Dandori waits until no agent is mid-step or waiting on an approval (two checks 5 seconds apart, for up to 2 hours), stops them, restarts the host and sends each a short note to carry on. The page shows who it is waiting for, and the result.
