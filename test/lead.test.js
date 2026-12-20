@@ -228,3 +228,21 @@ test('a stopped member is resumed on its own account and effort', async () => {
   assert.deepStrictEqual([o.resumeSessionId, o.accountId, o.model, o.effort], ['sess-m', 'codex-1', 'gpt-5-codex', 'low']);
   assert.strictEqual(lead.resumeOpts('sess-m').accountId, 'codex-1');
 });
+
+test('rename_agent: a lead renames its own team agent, keeping the call-sign; others are refused', async () => {
+  const f = fakeCtx(); lead.attach(f.ctx);
+  await lead.tool('start_agent', { instructions: 'Docs', name: 'Docs', worktree: 'same' }, me);
+  const m = f.g.leads.p1.team[0]; m.sessionId = 'sess-a';
+  const sign = (/^([A-Z][A-Z0-9]*-\d+)/.exec(m.name) || [])[1]; assert.ok(sign, 'team agents get a call-sign: ' + m.name);
+  const out = await lead.tool('rename_agent', { agent: m.name, name: 'Settings' }, me);
+  assert.match(String(out), /Renamed .* to .*Settings/);
+  assert.strictEqual(f.g.sessionNotes['sess-a'].label, sign + ' · Settings');
+  assert.strictEqual(m.name, sign + ' · Settings');
+  // the old name still finds it
+  assert.match(String(await lead.tool('rename_agent', { agent: m.formerName, name: 'Settings UI' }, me)), /Settings UI/);
+  // an agent the user started in the same project is not the lead's to rename
+  f.ctx.liveAgents = () => [{ sessionId: 'sess-user', name: 'User agent', projectId: 'p1' }];
+  const r = await lead.tool('rename_agent', { agent: 'User agent', name: 'x' }, me);
+  assert.match(r.error, /not on your team/);
+  assert.match((await lead.tool('rename_agent', { agent: m.name, name: '' }, me)).error, /new name/);
+});
