@@ -450,7 +450,7 @@ Rules:
 
 ### Edge rail
 
-In rail profiles the bottom tabs become a vertical rail on the right edge (`--rail-w` 52px plus the safe area; left edge as a preference, `html.rail-left`). Top group: Back (not on top-level pages), the agents panel button with its count, Assistant, New agent, the offline marker. Bottom group: Overview, Agents, Projects, History, More as icons with badges and a 2px vermilion bar on the selected one. The top bar is hidden in rail profiles. While typing the rail follows the visible area and keeps Back, agents, Overview and Agents; under 420px tall it drops Assistant and New agent.
+In rail profiles the bottom tabs become a vertical rail on the right edge (`--rail-w` 52px plus the safe area; left edge as a preference, `html.rail-left`). Top group: Back (not on top-level pages), the agents panel button with its count (panel-right-open icon; the robot is reserved for the Agents section), Assistant, New agent, the offline marker. Bottom group: Overview, Agents, Projects, History, More as icons with badges and a 2px vermilion bar on the selected one. The top bar is hidden in rail profiles. When the device reserves a column on the rail's edge (a right safe-area inset of 40px or more, as on the iPhone Duo's outer display, whose clock and signal sit in a right-hand strip), the rail moves into that column (`html.rail-inset`), starting `--rail-top` (156px) down to clear the status items, and the content keeps the width the rail used to take. While typing the rail follows the visible area and keeps Back, agents, Overview and Agents; under 420px tall it drops Assistant and New agent.
 
 ### Phone shell (below 840px)
 

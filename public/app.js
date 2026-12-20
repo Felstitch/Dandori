@@ -265,7 +265,8 @@ function initShell() {
 function renderPeek(ah, list) {
   const btn = $('#peekBtn'); if (!btn) return;
   const need = list.filter(x => x.perm || x.state === 'waiting').length, work = list.filter(x => x.state === 'working').length;
-  const bh = ic('bot', 18) + (need ? `<b class="pk attn">${need}</b>` : work ? `<b class="pk">${work}</b>` : '');
+  // the agents panel (a quick switcher that slides in from the edge); the robot icon stays for the Agents section
+  const bh = ic(document.documentElement.classList.contains('rail-left') ? 'panel-left-open' : 'panel-right-open', 18) + (need ? `<b class="pk attn">${need}</b>` : work ? `<b class="pk">${work}</b>` : '');
   if (btn.innerHTML !== bh) btn.innerHTML = bh;
   // the same control as a dedicated button in the edge rail (rail profiles)
   const rb = $('#rPeek'); if (rb) { if (rb.innerHTML !== bh) rb.innerHTML = bh; rb.title = btn.title; rb.setAttribute('aria-label', btn.title); }

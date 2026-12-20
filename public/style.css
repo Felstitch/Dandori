@@ -776,6 +776,23 @@ html.shell-rail body.composing #tabbar .rtop > a, html.shell-rail body.composing
 html.shell-rail body.composing #tabbar > a[data-tab=projects], html.shell-rail body.composing #tabbar > a[data-tab=history], html.shell-rail body.composing #tabbar > a[data-tab=more] { display: none; }
 /* very short screens: the destinations stay; New agent and Assistant remain reachable from Overview and More */
 @media (max-height: 420px) { html.shell-rail #tabbar .rtop > a, html.shell-rail #tabbar .rtop > #rLaunch { display: none; } html.shell-rail #tabbar > a { height: 46px; } }
+/* rail inside a reserved edge column (the Duo's outer display): below the status items, full column width,
+   and the content no longer gives up extra width for it. --rail-top clears the clock and signal at the top. */
+:root { --rail-top: 156px; }
+html.rail-inset #tabbar, html.rail-inset body.immersive #tabbar { top: var(--rail-top); width: env(safe-area-inset-right); padding: 0 0 env(safe-area-inset-bottom) 0; border-left: 0; background: transparent; }
+html.rail-inset #tabbar .rtop { padding-top: 0; }
+html.rail-inset #view { padding-right: calc(env(safe-area-inset-right) + var(--page-pad)); }
+html.rail-inset body.immersive .chat { right: env(safe-area-inset-right); }
+html.rail-inset #view.ws-full { padding-right: env(safe-area-inset-right); }
+html.rail-inset #toast { right: calc(env(safe-area-inset-right) + var(--s3)); }
+html.rail-inset #stale, html.rail-inset #budgetbar { right: env(safe-area-inset-right); }
+html.rail-inset #notice { right: calc(env(safe-area-inset-right) + var(--s2)); }
+/* typing: the column below the status items is short, so only Back and the agents panel stay */
+html.rail-inset body.composing #tabbar { top: calc(var(--vvtop, 0px) + var(--rail-top)); height: auto; bottom: auto; max-height: calc(var(--vvh, 100dvh) - var(--rail-top)); }
+html.rail-inset body.composing #tabbar > a { display: none; }
+html.rail-inset.rail-left #tabbar { width: env(safe-area-inset-left); padding: 0 0 env(safe-area-inset-bottom) 0; border-right: 0; }
+html.rail-inset.rail-left #view { padding-left: calc(env(safe-area-inset-left) + var(--page-pad)); padding-right: calc(var(--page-pad) + env(safe-area-inset-right)); }
+html.rail-inset.rail-left body.immersive .chat { left: env(safe-area-inset-left); }
 /* left-handed preference */
 html.shell-rail.rail-left #tabbar { right: auto; left: 0; border-left: 0; border-right: 1px solid var(--border-subtle); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); }
 html.shell-rail.rail-left #tabbar > a.on::before { left: auto; right: 0; }

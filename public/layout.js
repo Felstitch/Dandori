@@ -60,6 +60,14 @@
     return { profile: 'lay-desktop', why: [touch ? 'large touch screen' : 'precise pointer and room for the sidebar'] };
   }
 
+  // safe-area insets, measured with a probe (env() values are only readable through layout)
+  let probe = null;
+  function insets() {
+    if (!document.body) return { top: 0, right: 0, bottom: 0, left: 0 };
+    if (!probe) { probe = document.createElement('div'); probe.setAttribute('aria-hidden', 'true'); probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;top:0;left:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; document.body.appendChild(probe); }
+    const cs = getComputedStyle(probe); const n = v => Math.round(parseFloat(v) || 0);
+    return { top: n(cs.paddingTop), right: n(cs.paddingRight), bottom: n(cs.paddingBottom), left: n(cs.paddingLeft) };
+  }
   let cur = null, lockedWhileTyping = null;
   const typing = () => { const a = document.activeElement; return !!(a && (/^(INPUT|TEXTAREA)$/.test(a.tagName) || a.isContentEditable)); };
   function compute() {
@@ -69,7 +77,7 @@
     // the software keyboard may shrink innerHeight on some browsers: while typing, a height-only change keeps the profile
     if (cur && typing() && lockedWhileTyping && lockedWhileTyping.w === w && h < lockedWhileTyping.h) r = { profile: cur.profile, why: ['kept while typing (keyboard)'] };
     if (!typing()) lockedWhileTyping = { w, h };
-    return { ...r, width: w, height: h, segments: seg, segmentAxis: axis, posture: post, override: override(), prefs: prefs(), coarse: coarse() };
+    return { ...r, insets: insets(), width: w, height: h, segments: seg, segmentAxis: axis, posture: post, override: override(), prefs: prefs(), coarse: coarse() };
   }
   const listeners = new Set();
   function apply(force) {
@@ -83,6 +91,10 @@
     // the shell: every profile but desktop uses the phone shell; rail profiles swap the bottom tabs for an edge rail
     root.classList.toggle('shell-phone', next.profile !== 'lay-desktop');
     root.classList.toggle('shell-rail', next.profile === 'lay-rail' || next.profile === 'lay-wide-land');
+    // A device that reserves a column on the rail's edge (the iPhone Duo's outer display keeps its clock and signal
+    // in a strip on the right) gets the rail inside that column, below the status items, instead of beside it.
+    const side = next.prefs.rail === 'left' ? next.insets.left : next.insets.right;
+    root.classList.toggle('rail-inset', root.classList.contains('shell-rail') && side >= 40);
     const prev = cur; cur = next;
     if (changed || force) for (const f of listeners) { try { f(next, prev); } catch (e) { console.error(e); } }
   }

@@ -3,7 +3,7 @@ const test = require('node:test'); const assert = require('node:assert'); const 
 function load() {
   const cls = new Set(); const mm = () => ({ matches: false, addEventListener() {} });
   const win = { innerWidth: 390, innerHeight: 844, matchMedia: mm, addEventListener() {}, requestAnimationFrame: f => f(), cancelAnimationFrame() {}, localStorage: {},
-    document: { documentElement: { classList: { toggle: (c, on) => on ? cls.add(c) : cls.delete(c), add: c => cls.add(c), remove: c => cls.delete(c), [Symbol.iterator]: () => cls[Symbol.iterator]() } }, addEventListener() {}, activeElement: null }, navigator: {}, console };
+    document: { documentElement: { classList: { toggle: (c, on) => on ? cls.add(c) : cls.delete(c), add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c), [Symbol.iterator]: () => cls[Symbol.iterator]() } }, addEventListener() {}, activeElement: null }, navigator: {}, console };
   win.window = win; win.globalThis = win;
   vm.runInNewContext(fs.readFileSync(__dirname + '/../public/layout.js', 'utf8'), win);
   return win.LAYOUT;
