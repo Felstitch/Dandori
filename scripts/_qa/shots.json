@@ -158,5 +158,11 @@
   "hash": "#/setup",
   "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.includes('Other providers'));if(h){h.scrollIntoView();document.querySelector('#view').scrollTop+=0}},1500)",
   "wait": 5000
+ },
+ {
+  "name": "bgstate",
+  "hash": "#/agents",
+  "js": "setTimeout(()=>{const p=poll;window.poll=async()=>{await p();const a=S.state.agents[0];if(a){a.state='background';a.background=[{id:'b1',label:'godot --headless --run-tests'}];}render(true);};poll();},800)",
+  "wait": 3000
  }
 ]

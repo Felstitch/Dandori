@@ -5,7 +5,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const STAGES = ['todo', 'in_progress', 'implemented', 'tested', 'validated'];
 const STAGE_LABEL = { todo: 'To do', in_progress: 'In progress', implemented: 'Implemented', tested: 'Tested', validated: 'Validated' };
 // agent display states → [label, status colour token]. Waiting means the agent needs the user.
-const STATE = { working: ['Working', 'var(--status-working)'], waiting: ['Awaiting input', 'var(--status-attention)'], idle: ['Idle', 'var(--status-idle)'], asleep: ['Asleep', 'var(--status-idle)'], stopped: ['Stopped', 'var(--text-disabled)'] };
+// background: the turn is over but a background task it started (a build, a test run, a long command) is still running
+const STATE = { working: ['Working', 'var(--status-working)'], background: ['In background', 'var(--status-info)'], waiting: ['Awaiting input', 'var(--status-attention)'], idle: ['Idle', 'var(--status-idle)'], asleep: ['Asleep', 'var(--status-idle)'], stopped: ['Stopped', 'var(--text-disabled)'] };
 const stateOf = a => (a.permRequests || []).length ? ['Awaiting approval', 'var(--status-attention)'] : STATE[a.state] || STATE.idle;
 const S = { expanded: new Set(), state: null, proj: {}, route: { view: 'overview' }, compact: localStorage.db_compact === '1', agentFilter: ({ waiting: 'attention' })[localStorage.db_af] || (['all', 'attention', 'working', 'idle', 'asleep'].includes(localStorage.db_af) ? localStorage.db_af : 'all'), issueFilter: 'open', histProject: '' };
 
@@ -367,7 +368,7 @@ function renderNav() {
   const stopped = (st.runs || []).filter(r => !r.alive && r.sessionId && !seen.has(r.sessionId) && (seen.add(r.sessionId) || true))
     .map(r => ({ sid: r.sessionId, name: (st.labels || {})[r.sessionId] || r.name, state: 'stopped', at: r.endedAt || r.startedAt || 0, pc: r.projectId }));
   // those needing the user first, then working, then the rest by recency
-  const rank = x => x.perm || x.state === 'waiting' ? 0 : x.state === 'working' ? 1 : x.state === 'idle' ? 2 : 3;
+  const rank = x => x.perm || x.state === 'waiting' ? 0 : x.state === 'working' ? 1 : x.state === 'background' ? 1.5 : x.state === 'idle' ? 2 : 3;
   const list = live.concat(stopped).sort((x, y) => rank(x) - rank(y) || y.at - x.at);
   const ah = list.map(x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
       <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span>${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
@@ -391,7 +392,7 @@ function viewOverview() {
   return `<div class="head"><div><h1>Overview</h1><div class="sub">${st.projects.length} projects · ${ag.length} agents · ${st.attention.length} items need attention</div></div><div class="grow"></div>
     <button class="btn" data-act="addProject">${ic('plus', 14)}Project</button></div>
   <div class="kpis">
-    <div class="kpi"><div class="l">Working</div><div class="v ${cnt('working') ? 'work' : ''}">${cnt('working')}</div><div class="s">${cnt('idle')} idle · ${cnt('asleep')} asleep</div></div>
+    <div class="kpi"><div class="l">Working</div><div class="v ${cnt('working') ? 'work' : ''}">${cnt('working')}</div><div class="s">${cnt('background') ? cnt('background') + ' in background · ' : ''}${cnt('idle')} idle · ${cnt('asleep')} asleep</div></div>
     <div class="kpi"><div class="l">Need you</div><div class="v ${needYou ? 'attn' : ''}">${needYou}</div><div class="s">approvals and questions</div></div>
     <div class="kpi"><div class="l">Handovers due</div><div class="v">${heavy}</div><div class="s">sessions getting heavy</div></div>
     <div class="kpi"><div class="l">Work left</div><div class="v">${hrs(totalRemaining)}</div><div class="s">estimated, all projects</div></div>
@@ -412,12 +413,13 @@ function viewOverview() {
      <div><button class="btn sm" data-act="addProject" data-root="${esc(d.root)}">Add as project</button></div></div>`).join('')}</div>` : ''}`;
 }
 // agents needing the user sort first, then working, idle, asleep
-const agentRank = a => (a.permRequests || []).length || a.state === 'waiting' ? 0 : a.state === 'working' ? 1 : a.state === 'idle' ? 2 : 3;
+const agentRank = a => (a.permRequests || []).length || a.state === 'waiting' ? 0 : a.state === 'working' ? 1 : a.state === 'background' ? 1.5 : a.state === 'idle' ? 2 : 3;
 function nowText(a) {
   const t = a.lastTool;
   if ((a.permRequests || []).length) return `Waiting for approval: ${a.permRequests[0].tool} ${a.permRequests[0].description || ''}`;
   if (a.state === 'working') return t ? `${t.name} · ${t.detail}` : 'Thinking';
   if (a.state === 'waiting') return 'Waiting for your answer';
+  if (a.state === 'background') { const b = a.background || []; return `Running in background: ${b[0] ? b[0].label : 'a task'}${b.length > 1 ? ` (+${b.length - 1} more)` : ''}`; }
   if (a.state === 'asleep') return `Asleep ${ago(Math.max(a.statusSince || 0, a.lastActivity || 0))}`;
   return t ? `Last: ${t.name} · ${t.detail}` : 'Idle';
 }
@@ -489,7 +491,7 @@ function viewMore() {
 // ================= AGENTS: monitoring =================
 function viewAgents() {
   const ag = S.state.agents; const f = S.agentFilter; const ap = appearance();
-  const match = a => f === 'all' || (f === 'attention' ? agentRank(a) === 0 : a.state === f);
+  const match = a => f === 'all' || (f === 'attention' ? agentRank(a) === 0 : f === 'working' ? a.state === 'working' || a.state === 'background' : a.state === f);
   const list = ag.filter(match).sort((x, y) => agentRank(x) - agentRank(y) || (y.lastActivity || 0) - (x.lastActivity || 0));
   const active = ag.filter(a => a.state === 'working' || a.state === 'waiting').length;
   const byProject = localStorage.db_groupAgents !== '0';
@@ -543,6 +545,7 @@ function agentCard(a, n) {
   if ((a.permRequests || []).length) nowLine = `<span class="tool">Approve</span><span class="det">${esc(a.permRequests[0].tool)} · ${esc(a.permRequests[0].description || '')}</span>`;
   else if (a.state === 'working' && t) nowLine = `<span class="tool">${esc(t.name)}</span><span class="det">${esc(t.detail)}</span><span class="ago">${ago(t.at)}</span>`;
   else if (a.state === 'working') nowLine = `<span class="tool">Thinking</span><span class="det"></span>`;
+  else if (a.state === 'background') { const bg = a.background || []; nowLine = `<span class="tool">Running</span><span class="det">${esc(bg[0] ? bg[0].label : 'a background task')}${bg.length > 1 ? ` (+${bg.length - 1} more)` : ''}</span><span class="ago">${bg[0] && bg[0].at ? ago(Date.parse(bg[0].at)) : ''}</span>`; }
   else if (a.state === 'waiting') nowLine = `<span class="tool">Waiting</span><span class="det">for your answer</span><span class="ago">${ago(a.statusSince || a.lastActivity)}</span>`;
   else nowLine = `<span class="tool">${label}</span><span class="det">${t ? 'last: ' + esc(t.name) + ' · ' + esc(t.detail) : 'no recent tool use'}</span><span class="ago">${ago(Math.max(a.statusSince || 0, a.lastActivity || 0))}</span>`;
   let plan = '';
@@ -2676,7 +2679,7 @@ function webNotify(st) {
   WN.attn = keys;
   for (const a of st.agents) {
     const prev = WN.agents.get(a.sessionId);
-    if (a.state === 'idle' && (prev === 'working' || WN.idleOnce.has(a.sessionId))) {
+    if (a.state === 'idle' && (prev === 'working' || prev === 'background' || WN.idleOnce.has(a.sessionId))) {
       if (WN.idleOnce.has(a.sessionId)) { WN.idleOnce.delete(a.sessionId); if (on && n.finished && !(S.route.view === 'chat' && S.route.sid === a.sessionId && !document.hidden)) notifyOut(`${a.name} finished`, 'It is idle and ready for its next message.', `#/chat/${a.sessionId}`); }
       else { WN.idleOnce.add(a.sessionId); continue; }
     } else WN.idleOnce.delete(a.sessionId);

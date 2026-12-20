@@ -495,6 +495,7 @@ function prodTick() {
     const a = liveAgents().find(x => x.sessionId === sid);
     if (run.alive && run.busy) continue;
     if (a && a.state === 'waiting') continue; // it asked you something; don't talk over it
+    if (a && a.state === 'background') continue; // its own background task is still running; its notification wakes it
     // paused after "NO_WORK" until the board changes
     if (pr.pausedAt && pr.pausedAt === boardVersion(run.projectId)) continue;
     if (pr.pausedAt) { pr.pausedAt = null; dirty = true; }

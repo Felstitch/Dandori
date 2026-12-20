@@ -66,7 +66,7 @@ nav a .pc { font: 400 var(--fs-meta) var(--font-mono); color: var(--text-tertiar
 /* agent rows */
 .agentnav a { height: 28px; }
 .led { width: 6px; height: 6px; flex: none; border-radius: 1px; background: var(--c, var(--status-idle)); }
-.st-working .led, .st-waiting .led { animation: blink 1.6s steps(2, jump-none) infinite; }
+.st-working .led, .st-waiting .led, .st-background .led { animation: blink 1.6s steps(2, jump-none) infinite; }
 .agentnav a.st-asleep, .agentnav a.st-stopped { color: var(--text-tertiary); } .agentnav a.st-waiting .nm { color: var(--status-attention); }
 .agentnav .flag, .flag { font: 500 var(--fs-label)/1 var(--font-mono); color: var(--status-attention); letter-spacing: .06em; text-transform: uppercase; }
 .navempty { padding: 4px var(--s4); color: var(--text-tertiary); font-size: var(--fs-meta); }

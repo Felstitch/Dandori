@@ -102,6 +102,8 @@ Every state is shown with a **text label** as well as colour (`.state`/`.badge`,
 | Disconnected | `--status-idle` | Disconnected | Lost contact. Always label it; do not show stale data as live |
 | Unknown | `--status-idle` | Unknown / `—` | No data. Never guess |
 
+**In background** (info colour, flashing dot like Working): the agent's turn has ended but a background task it started (a build, a test run, a long command) is still running, so it is not idle. Read from the transcript: a tool result "running in background with ID …" or "moved to the background (ID …)" opens a task; a `<task-notification>` with that id and a final status, or "Successfully stopped task", closes it; entries older than 2.5 hours are dropped. Cards say "Running <task>"; the Working filter includes these agents; they are never auto-prodded; "finished" notifications fire when the background task ends.
+
 ### 2.4 Board stages
 
 Kanban stages map onto the status scale. Use the stage tokens, not the status tokens, for anything that represents a stage, so the mapping can change in one place.

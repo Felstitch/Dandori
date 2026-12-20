@@ -177,7 +177,7 @@ function processFeed(f) {
   // agents that finished a turn: working -> idle, confirmed on two polls so brief pauses don't count
   for (const a of f.agents) {
     const prev = seen.agents.get(a.sessionId);
-    if (a.state === 'idle' && (prev === 'working' || seen.idleOnce.has(a.sessionId))) {
+    if (a.state === 'idle' && (prev === 'working' || prev === 'background' || seen.idleOnce.has(a.sessionId))) {
       if (seen.idleOnce.has(a.sessionId)) { seen.idleOnce.delete(a.sessionId); if (allow && n.finished) notify(`${a.name} finished`, 'It is idle and ready for its next message.', `#/chat/${a.sessionId}`); }
       else { seen.idleOnce.add(a.sessionId); continue; }
     } else seen.idleOnce.delete(a.sessionId);

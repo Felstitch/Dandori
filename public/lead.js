@@ -4,7 +4,7 @@
 
 const LEAD = { data: {}, at: {}, loading: {}, err: {}, maxPending: {}, maxT: {} }; // maxPending: a +/- limit not yet saved
 const LEAD_STATE = {
-  working: ['Working', 'var(--status-working)'], waiting: ['Asking', 'var(--status-attention)'], permission: ['Needs you', 'var(--status-attention)'],
+  working: ['Working', 'var(--status-working)'], background: ['In background', 'var(--status-info)'], waiting: ['Asking', 'var(--status-attention)'], permission: ['Needs you', 'var(--status-attention)'],
   idle: ['Idle', 'var(--status-idle)'], asleep: ['Asleep', 'var(--status-idle)'], starting: ['Starting', 'var(--status-info)'], stopped: ['Stopped', 'var(--text-disabled)'],
 };
 const LEAD_MODE = {

@@ -53,3 +53,24 @@ test('Antigravity groups pause separately; agents are judged by their model', ()
 test('single-limit accounts behave as before', () => {
   const e = B.evaluate(rows(30), {}, at(1)); assert.ok(B.pausedFor(e, 'claude', 'opus')); assert.strictEqual(B.pausedFor(B.evaluate(rows(10), {}, at(1)), 'claude', 'opus'), null);
 });
+// (agent display states live in lib/agents.js; a quick check here keeps all fast unit tests in one run)
+test('agent state: a finished turn with a background task still running is "background", not idle', () => {
+  const { agentState } = require('../lib/agents')._test;
+  const h = { needsYou: false };
+  assert.strictEqual(agentState('idle', h, Date.now(), Date.now(), [{ id: 'b1', label: 'godot --headless' }]), 'background');
+  assert.strictEqual(agentState('idle', h, Date.now(), Date.now(), []), 'idle');
+  assert.strictEqual(agentState('busy', h, Date.now(), Date.now(), [{ id: 'b1' }]), 'working');
+  assert.strictEqual(agentState('idle', { needsYou: true }, Date.now(), Date.now(), [{ id: 'b1' }]), 'waiting');
+});
+test('background tasks are read from the transcript: started, finished by a notification, or stopped', () => {
+  const fs = require('fs'), os = require('os'), path = require('path'); const { liveDetail } = require('../lib/agents')._test;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bg-')); const now = new Date().toISOString();
+  const use = (id, cmd) => JSON.stringify({ type: 'assistant', timestamp: now, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: cmd, description: cmd, run_in_background: true } }] } });
+  const res = (id, text) => JSON.stringify({ type: 'user', timestamp: now, message: { content: [{ type: 'tool_result', tool_use_id: id, content: text }] } });
+  const note = (task, status) => JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: now, content: `<task-notification>\n<task-id>${task}</task-id>\n<status>${status}</status>\n</task-notification>` });
+  const write = (name, lines) => { const f = path.join(dir, name + '.jsonl'); fs.writeFileSync(f, lines.join('\n') + '\n'); return liveDetail(f).background.map(t => t.id); };
+  assert.deepStrictEqual(write('a', [use('t1', 'godot --headless'), res('t1', 'Command running in background with ID: b1')]), ['b1']);
+  assert.deepStrictEqual(write('b', [use('t1', 'godot'), res('t1', 'Command running in background with ID: b1'), note('b1', 'completed')]), []);
+  assert.deepStrictEqual(write('c', [use('t1', 'npm test'), res('t1', 'Command did not complete within its 600s timeout and was moved to the background (ID: b2).'), use('t2', 'x'), res('t2', 'Successfully stopped task: b2')]), []);
+  assert.deepStrictEqual(write('d', [use('t1', 'a'), res('t1', 'Command running in background with ID: b1'), use('t2', 'b'), res('t2', 'Command running in background with ID: b3'), note('b1', 'failed')]), ['b3']);
+});
