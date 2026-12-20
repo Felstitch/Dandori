@@ -1832,7 +1832,7 @@ function acctProvSync() {
   f.querySelector('[data-f=configDir]').hidden = !p.configDir || p.id === 'openrouter';
   f.querySelector('[data-f=apiKey]').hidden = !p.needsKey;
   if (S.state.client?.remote && p.needsKey) f.querySelector('[data-f=apiKey]').innerHTML = '<span class="muted">API keys can only be entered on the PC.</span>';
-  f.querySelector('[data-h=configDir]').textContent = p.id === 'claude' ? 'its own folder. Then sign in to it once: in PowerShell run $env:CLAUDE_CONFIG_DIR="<folder>"; claude and use /login' : p.id === 'codex' ? 'its CODEX_HOME folder (the default is your .codex folder)' : '';
+  f.querySelector('[data-h=configDir]').textContent = p.id === 'claude' ? 'Give this account its own folder. Then sign in to it once: in PowerShell run $env:CLAUDE_CONFIG_DIR="<folder>"; claude and use /login' : p.id === 'codex' ? 'Its CODEX_HOME folder (the default is your .codex folder).' : '';
   const note = f.querySelector('[data-note]'); note.textContent = p.note || ''; note.hidden = !p.note;
 }
 
