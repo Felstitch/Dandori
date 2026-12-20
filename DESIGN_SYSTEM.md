@@ -436,6 +436,14 @@ Rules:
 - Fixed elements respect `env(safe-area-inset-*)`; full-height views use `dvh`.
 - `scripts/_qa/mobile.js` screenshots every page in `shots.json` at 320–1440px and lists any element that overflows the viewport. Run it for every interface change.
 
+### Layout profiles
+
+`public/layout.js` puts exactly one profile class on `<html>` from the layout viewport (never the visual viewport, so the keyboard cannot switch it), the pointer, the fold APIs and the device-local override (`localStorage.db_layout`: auto, phone, foldable, tablet, desktop; set on Device info). No user-agent checks. Profiles: `lay-compact` (narrow and tall), `lay-rail` (compact but short for its width: a foldable's outer display, landscape phones), `lay-wide` (600+ wide and tall enough for two panes: unfolded portrait), `lay-wide-land` (landscape, 800+, touch: unfolded landscape), `lay-desktop`. Derived: `shell-phone` (every profile but desktop) and `shell-rail` (rail and wide-land), plus `seg-h2`/`seg-v2`/`posture-*` when reported. Test cases for the Duo matrix: `test/layout.test.js`. In CSS write phone-shell rules as `html.shell-phone …` (not width media queries); in JS use `isMobile()`, `LAYOUT.current` and `LAYOUT.on(fn)`.
+
+### Edge rail
+
+In rail profiles the bottom tabs become a vertical rail on the right edge (`--rail-w` 52px plus the safe area; left edge as a preference, `html.rail-left`). Top group: Back (not on top-level pages), the agents panel button with its count, Assistant, New agent, the offline marker. Bottom group: Overview, Agents, Projects, History, More as icons with badges and a 2px vermilion bar on the selected one. The top bar is hidden in rail profiles. While typing the rail follows the visible area and keeps Back, agents, Overview and Agents; under 420px tall it drops Assistant and New agent.
+
 ### Phone shell (below 840px)
 
 - **Top bar** `#mbar` (52px plus safe area): Back (`#mBack`, hidden on the five top-level pages), the title (the wordmark on top-level pages, otherwise the page, project or agent name), an offline marker `#mConn` when the server can't be reached, Assistant, and New agent.
@@ -449,7 +457,7 @@ Rules:
 
 ### Agents peek (phones)
 
-A tab on the left edge (`#peekBtn`, 30px wide, bot icon plus the number of agents working, or needing you in the attention colour) opens `#peek`: a panel sliding in from the left with the same agent list as the desktop sidebar (state light, name, LEAD flag, time, APPROVE/INPUT flags) and a link to all agents. Tapping an agent opens its conversation; Back or the backdrop closes the panel. The tab hides while typing, in sheets and dialogs.
+A tab on the right edge (`#peekBtn`, a dedicated button in the edge rail in rail profiles, 30px wide, bot icon plus the number of agents working, or needing you in the attention colour) opens `#peek`: a panel sliding in from the right with the same agent list as the desktop sidebar (state light, name, LEAD flag, time, APPROVE/INPUT flags) and a link to all agents. Tapping an agent opens its conversation; Back or the backdrop closes the panel. The tab hides while typing, in sheets and dialogs.
 
 ### Composing on phones
 
