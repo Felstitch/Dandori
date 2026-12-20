@@ -572,10 +572,10 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
   #drawer { width: 100vw; }
   .kanban { grid-template-columns: repeat(5, 84vw); scroll-snap-type: x mandatory; } .kcol { scroll-snap-align: start; }
   .chat { height: calc(100dvh - var(--mbar-h) - env(safe-area-inset-top) - var(--s3) - env(safe-area-inset-bottom)); }
-  .je { grid-template-columns: 1fr; gap: 2px; } .je .jm { flex-direction: row; text-align: left; gap: var(--s2); }
+  .je { grid-template-columns: minmax(0, 1fr); gap: 2px; } .je .jm { flex-direction: row; text-align: left; gap: var(--s2); }
   input, select, textarea { font-size: 16px !important; } /* stops iOS zooming into fields */
   .split, .ov2 { grid-template-columns: minmax(0, 1fr) !important; } .split > *, .ov2 > * { min-width: 0; }
-  .ubig { grid-template-columns: 1fr; } .amet { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ubig { grid-template-columns: minmax(0, 1fr); } .amet { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .assist { padding-top: 0; } .acompose .arow span { display: none; }
   #toast { left: var(--s3); right: var(--s3); max-width: none; text-align: center; bottom: calc(var(--tabbar-h) + 12px + env(safe-area-inset-bottom)); transform: translateY(8px); } #toast.on { transform: none; }
   body.immersive #toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
