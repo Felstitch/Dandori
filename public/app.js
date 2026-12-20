@@ -143,11 +143,12 @@ function markOffline() {
 // a strip while any account is paused by the usage budget
 function renderBudgetBar() {
   const b = S.state && S.state.budget; let el = $('#budgetbar');
-  const paused = b ? Object.values(b.accounts || {}).filter(a => a.paused) : [];
+  // paused limit groups: an account, or one of its groups (Antigravity: Gemini, Claude & GPT)
+  const paused = b ? (b.pausedRows || Object.values(b.accounts || {}).filter(a => a.paused).map(a => ({ label: (a.rows[0] && a.rows[0].label) || a.accountId, liftAt: a.liftAt }))) : [];
   if (!paused.length) { if (el) el.remove(); document.body.classList.remove('budgetpaused'); return; }
   if (!el) { el = document.createElement('div'); el.id = 'budgetbar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   document.body.classList.add('budgetpaused');
-  const names = paused.map(a => esc((a.rows[0] && a.rows[0].label || a.accountId).split(' · ')[0])).join(', ');
+  const names = paused.map(p => esc(p.label)).join(', ');
   const html = `${ic('pause', 14)}<span>Usage budget: ${names} paused until ${esc(fmtWhen(Math.max(...paused.map(a => a.liftAt || 0))))}.</span><a class="btn sm" href="#/settings">Details</a>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
@@ -1954,8 +1955,9 @@ function budgetPanel() {
   const c = b.settings; const accts = Object.values(b.accounts || {});
   const rowsHtml = accts.length ? accts.map(a => {
     const r = a.rows.filter(x => x.known);
-    const stat = !r.length ? 'pace unknown' : a.paused ? `<b style="color:var(--status-attention)">paused</b> until ${esc(fmtWhen(a.liftAt))}` : a.bypassed ? 'bypassed until ' + esc(fmtWhen(c.bypass[a.accountId])) : a.over ? 'over pace (budget off)' : 'on pace';
-    const figs = r.map(x => `${esc(x.label)}: ${x.used}% used, ${x.allowed}% allowed on day ${x.day}`).join('<br>') || 'No weekly figure';
+    const stat = !r.length ? 'pace unknown' : a.bypassed ? 'bypassed until ' + esc(fmtWhen(c.bypass[a.accountId])) : a.paused ? `<b style="color:var(--status-attention)">paused</b> until ${esc(fmtWhen(a.liftAt))}` : a.partly ? 'partly paused (see the groups above)' : a.over ? 'over pace (budget off)' : 'on pace';
+    // one line per limit group, each with its own state: Antigravity's Gemini and Claude & GPT groups pause separately
+    const figs = r.map(x => `${esc(x.label)}: ${x.used}% used, ${x.allowed}% allowed on day ${x.day}${x.paused ? ` · <b style="color:var(--status-attention)">paused</b> until ${esc(fmtWhen(x.liftAt))}` : x.over && !a.bypassed && c.enabled ? '' : ''}`).join('<br>') || 'No weekly figure';
     const btn = a.bypassed ? `<button type="button" class="btn sm" data-act="budgetBypass" data-id="${esc(a.accountId)}" data-on="0">End bypass</button>`
       : r.length ? `<button type="button" class="btn sm" data-act="budgetBypass" data-id="${esc(a.accountId)}" data-on="1" title="Ignore the pace for this account until its weekly limit resets">Bypass until reset</button>` : '';
     return srow(esc((a.rows[0] && a.rows[0].label || a.accountId).split(' · ')[0]), `<span class="small">${figs}</span><br><span class="small">${stat}</span>`, btn);

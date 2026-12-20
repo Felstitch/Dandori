@@ -137,7 +137,7 @@ function attention() {
     }
     for (const i of p.issues) if (i.status === 'open' && i.kind === 'bug' && i.severity === 'critical') add(`crit:${meta.id}:${i.id}`, 'high', `${meta.name}: critical bug ${i.id} — ${i.title}`, { project: meta.id, tab: 'issues', item: i.id });
   }
-  for (const a of Object.values(budgetNow())) if (a.paused) add('budget:' + a.accountId + ':' + (a.liftAt || 0), 'high', budget.refusal(a), { view: 'settings' });
+  for (const a of Object.values(budgetNow())) for (const r of a.rows) if (r.paused) add('budget:' + r.rowId + ':' + (r.liftAt || 0), 'high', budget.refusal({ ...a, rows: [r], liftAt: r.liftAt }), { view: 'settings' });
   const unassigned = live.filter(a => !a.projectId && !isAssistantSession(a.sessionId));
   if (unassigned.length) add('unassigned:' + unassigned.map(a => a.sessionId).join(','), 'low', `${unassigned.length} running session${unassigned.length > 1 ? 's aren\'t' : ' isn\'t'} in any project yet: ${unassigned.map(a => a.name).join(', ')}.`, { view: 'agents' });
   const rank = { high: 0, med: 1, low: 2 };
@@ -668,24 +668,26 @@ const HIST_FILE = path.join(store.DATA_DIR, 'usage-history.jsonl');
 const budgetCfg = () => budget.settings(G().budget);
 let budgetRows = [], budgetLast = {}, budgetPaused = new Set();
 const budgetNow = () => budget.evaluate(budgetRows, budgetCfg());
-function budgetView() { const e = budgetNow(); return { settings: budgetCfg(), accounts: e, paused: Object.values(e).filter(a => a.paused).map(a => a.accountId) }; }
+function budgetView() { const e = budgetNow(); return { settings: budgetCfg(), accounts: e, paused: Object.values(e).filter(a => a.paused).map(a => a.accountId), pausedRows: Object.values(e).flatMap(a => a.rows.filter(r => r.paused).map(r => ({ rowId: r.rowId, label: r.label, liftAt: r.liftAt }))) }; }
 // every launch and message on a paused account is refused (the user can send anyway from the dashboard)
-runner.setGuard(({ accountId, bypass }) => {
-  if (bypass) return; const a = budgetNow()[accountId || 'claude'];
-  if (a && a.paused) { const e = new Error(budget.refusal(a)); e.code = 'BUDGET'; e.status = 409; throw e; }
+runner.setGuard(({ accountId, model, bypass }) => {
+  if (bypass) return; const why = budget.pausedFor(budgetNow(), accountId || 'claude', model);
+  if (why) { const e = new Error(why); e.code = 'BUDGET'; e.status = 409; throw e; }
 });
 async function budgetTick() {
   try { budgetRows = await usage.accountRows(5 * 60000); } catch { return; }
   const fresh = budget.sampleRows(budgetRows, budgetLast);
   if (fresh.length) try { fs.appendFileSync(HIST_FILE, fresh.map(x => JSON.stringify(x)).join('\n') + '\n'); } catch {}
-  const e = budgetNow(); const cfg = budgetCfg(); const now = new Set(Object.values(e).filter(a => a.paused).map(a => a.accountId));
-  for (const id of now) if (!budgetPaused.has(id)) {
-    if (cfg.interrupt) for (const r of liveRuns().filter(r => r.alive && r.busy && (r.accountId || 'claude') === id)) { try { runner.interrupt(r.id); (G().budgetInterrupted ||= {})[r.sessionId] = id; } catch {} }
-  }
+  // paused limit groups (row ids: an account, or an account's group such as <id>:gemini)
+  const e = budgetNow(); const cfg = budgetCfg(); const now = new Set();
+  for (const a of Object.values(e)) for (const r of a.rows) if (r.paused) now.add(r.rowId);
+  const groupOf = run => { const a = e[run.accountId || 'claude']; const r = budget.rowFor(a, run.model); return r ? r.rowId : null; };
+  for (const id of now) if (!budgetPaused.has(id) && cfg.interrupt)
+    for (const r of liveRuns().filter(r => r.alive && r.busy && groupOf(r) === id)) { try { runner.interrupt(r.id); (G().budgetInterrupted ||= {})[r.sessionId] = id; } catch {} }
   for (const id of budgetPaused) if (!now.has(id)) {
     // lifted: agents interrupted by the budget carry on (others resume through prods, leads and the user)
     const I = G().budgetInterrupted || {};
-    for (const [sid, acct] of Object.entries(I)) if (acct === id) { try { await deliverMessage(sid, { text: '[Dandori] The usage budget pause has lifted. Continue where you left off.' }); } catch {} delete I[sid]; }
+    for (const [sid, grp] of Object.entries(I)) if (grp === id) { try { await deliverMessage(sid, { text: '[Dandori] The usage budget pause has lifted. Continue where you left off.' }); } catch {} delete I[sid]; }
     store.saveGlobal();
   }
   budgetPaused = now; agentCache.at = 0;

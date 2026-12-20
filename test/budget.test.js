@@ -18,7 +18,7 @@ const rows = p => [{ accountId: 'claude', label: 'Claude', kind: 'limits', limit
   { accountId: 'or', label: 'OpenRouter', kind: 'spend', spend: { total: 3 } }];
 test('evaluate: paused accounts, per-group rows, spend accounts ignored', () => {
   const e = B.evaluate(rows(30), {}, at(1));
-  assert.strictEqual(e.claude.paused, true); assert.strictEqual(e.ag.paused, true); assert.strictEqual(e.ag.rows.length, 2); assert.strictEqual(e.or, undefined);
+  assert.strictEqual(e.claude.paused, true); assert.strictEqual(e.ag.paused, false); assert.strictEqual(e.ag.partly, true); assert.strictEqual(e.ag.rows.length, 2); assert.strictEqual(e.or, undefined);
 });
 test('bypass until a time, and the master switch', () => {
   assert.strictEqual(B.evaluate(rows(30), { bypass: { claude: at(3) } }, at(1)).claude.paused, false);
@@ -37,4 +37,19 @@ test('sampling records changes and a heartbeat, not repeats', () => {
   assert.strictEqual(B.sampleRows(r, last, at(1)).length, 4); // claude 5h + week, two AG weeks
   assert.strictEqual(B.sampleRows(r, last, at(1) + 60000).length, 0);
   assert.strictEqual(B.sampleRows(r, last, at(1) + 31 * 60000).length, 4);
+});
+test('Antigravity groups pause separately; agents are judged by their model', () => {
+  const ag = [{ accountId: 'ag:gemini', label: 'AG · Gemini', kind: 'limits', limits: [lim(5)] }, { accountId: 'ag:claude-and-gpt', label: 'AG · Claude & GPT', kind: 'limits', limits: [lim(40)] }];
+  const e = B.evaluate(ag, {}, at(1));
+  assert.strictEqual(e.ag.paused, false); assert.strictEqual(e.ag.partly, true);
+  assert.strictEqual(B.pausedFor(e, 'ag', 'gemini-4-neon'), null);
+  assert.strictEqual(B.pausedFor(e, 'ag', ''), null);                       // no model chosen: Antigravity's own (Gemini) default
+  assert.match(B.pausedFor(e, 'ag', 'claude-opus-5-5'), /AG · Claude & GPT has used 40%/);
+  assert.match(B.pausedFor(e, 'ag', 'gpt-6.2-astra'), /Claude & GPT/);
+  // both over: the whole account is paused
+  const both = B.evaluate([{ ...ag[0], limits: [lim(30)] }, ag[1]], {}, at(1));
+  assert.strictEqual(both.ag.paused, true); assert.ok(B.pausedFor(both, 'ag', 'gemini-4-neon'));
+});
+test('single-limit accounts behave as before', () => {
+  const e = B.evaluate(rows(30), {}, at(1)); assert.ok(B.pausedFor(e, 'claude', 'opus')); assert.strictEqual(B.pausedFor(B.evaluate(rows(10), {}, at(1)), 'claude', 'opus'), null);
 });
