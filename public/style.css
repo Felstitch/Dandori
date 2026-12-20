@@ -228,13 +228,13 @@ table.t tr.click { cursor: pointer; }
 .prow .avatars { grid-column: 2 / 4; }
 .avatars { display: flex; gap: var(--s1); flex-wrap: wrap; }
 .av { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 6px; font-size: 11px; border-radius: var(--radius-small); background: var(--bg-surface); color: var(--text-secondary); max-width: 180px; }
-.av span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .av i { width: 6px; height: 6px; border-radius: 1px; background: var(--status-idle); flex: none; }
+.av span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .av .flag { flex: none; overflow: visible; text-overflow: clip; } .av i { width: 6px; height: 6px; border-radius: 1px; background: var(--status-idle); flex: none; }
 /* overview agent mini-panels */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--s1); }
 .tile { position: relative; cursor: pointer; background: var(--bg-secondary); border: 1px solid var(--border-subtle); padding: var(--s2) var(--s3); display: flex; flex-direction: column; gap: 5px; min-height: 84px; transition: background var(--dur-hover); }
 .tile:hover { background: var(--bg-hover); }
-.tile .tn { display: flex; gap: 6px; align-items: center; font-size: var(--fs-meta); font-weight: 500; min-width: 0; } .tile .tn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.tile .tn .state { margin-left: auto; height: 16px; font-size: 10.5px; }
+.tile .tn { display: flex; gap: 6px; align-items: center; font-size: var(--fs-meta); font-weight: 500; min-width: 0; } .tile .tn span:not(.state) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.tile .tn .state { flex: none; margin-left: auto; height: 16px; font-size: 10.5px; }
 .tile .td { font: 400 11px/1.45 var(--font-mono); color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: 1; }
 .tile.idle .td, .tile.asleep .td { color: var(--text-tertiary); } .tile.asleep { opacity: .7; }
 .tile .tb { text-transform: uppercase; display: flex; gap: var(--s1); align-items: center; font: 400 var(--fs-label) var(--font-mono); color: var(--text-tertiary); } .tile .tl2 { flex: 1; height: 2px; background: var(--border-default); } .tile .tl2 b { display: block; height: 100%; }
