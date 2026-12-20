@@ -737,7 +737,7 @@ body.offline #view:has(> .chat) { padding-top: var(--stale-h, 0px); }
     width: 30px; min-height: 56px; padding: var(--s2) 0; background: var(--bg-surface); border: 1px solid var(--border-strong); border-left: 0; border-radius: 0 var(--radius-medium) var(--radius-medium) 0; color: var(--text-secondary); }
   #peekBtn:active { background: var(--bg-hover); } #peekBtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   #peekBtn .pk { font: 500 var(--fs-label)/1 var(--font-mono); color: var(--status-working); } #peekBtn .pk.attn { color: var(--status-attention); }
-  body.composing #peekBtn, body.sheetopen #peekBtn, body.peekopen #peekBtn, body:has(#modal:not([hidden])) #peekBtn { display: none; }
+  body.composing #peekBtn, body.sheetopen #peekBtn, body.peekopen #peekBtn, body:has(#modal:not([hidden])) #peekBtn, body:has(.cin.expanded) #peekBtn { display: none; }
   #peek:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 75; }
   #peek .pbk { position: absolute; inset: 0; background: var(--overlay); opacity: 0; transition: opacity var(--dur-panel) var(--ease); }
   #peek .ppanel { position: absolute; top: 0; bottom: 0; left: 0; width: min(320px, 86vw); display: flex; flex-direction: column; background: var(--bg-secondary); border-right: 1px solid var(--border-default);
