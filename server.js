@@ -137,6 +137,7 @@ function attention() {
     }
     for (const i of p.issues) if (i.status === 'open' && i.kind === 'bug' && i.severity === 'critical') add(`crit:${meta.id}:${i.id}`, 'high', `${meta.name}: critical bug ${i.id} — ${i.title}`, { project: meta.id, tab: 'issues', item: i.id });
   }
+  for (const a of Object.values(budgetNow())) if (a.paused) add('budget:' + a.accountId + ':' + (a.liftAt || 0), 'high', budget.refusal(a), { view: 'settings' });
   const unassigned = live.filter(a => !a.projectId && !isAssistantSession(a.sessionId));
   if (unassigned.length) add('unassigned:' + unassigned.map(a => a.sessionId).join(','), 'low', `${unassigned.length} running session${unassigned.length > 1 ? 's aren\'t' : ' isn\'t'} in any project yet: ${unassigned.map(a => a.name).join(', ')}.`, { view: 'agents' });
   const rank = { high: 0, med: 1, low: 2 };
@@ -311,7 +312,7 @@ async function discover() {
 const routes = [];
 const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
-route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, refill: G().refill || {}, projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, refill: G().refill || {}, budget: budgetView(), projects: G().projects.map(projectSummary), agents: agentList(), runs: runList(), assistantCurrent: assistantStore().current || null, attention: attention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 route('POST', '/api/projects', async (q, b) => {
@@ -405,14 +406,14 @@ async function deliverMessage(sid, b) {
   // Dashboard-launched agent: send directly, or resume it if its process has ended.
   const runsFor = liveRuns().filter(r => r.sessionId === sid);
   const run = runsFor.find(r => r.alive) || runsFor.sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
-  if (run) { const r = await runner.send(run.id, b.text || '', images); agentCache.at = 0; return { delivered: run.alive ? 'now' : 'resumed', runId: r.id }; }
+  if (run) { const r = await runner.send(run.id, b.text || '', images, { bypass: !!b.overBudget }); agentCache.at = 0; return { delivered: run.alive ? 'now' : 'resumed', runId: r.id }; }
   // A conversation that isn't running anywhere (e.g. a Claude app session after the app closed):
   // continue it here, in the agent host, from where it left off.
   if (!liveAgents().some(a => a.sessionId === sid)) {
     const info = agents.sessionInfo(sid); if (!info) throw new Error('No transcript for this conversation.');
     if (!info.cwd || !fs.existsSync(info.cwd)) throw new Error(`Its folder no longer exists: ${info.cwd || 'unknown'}`);
     const mode = ['auto', 'acceptEdits', 'bypassPermissions', 'plan'].includes(info.permissionMode) ? info.permissionMode : 'auto';
-    const r = await runner.start({ name: info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, accountId: accounts.claudeAccountForDir(info.claudeDir), permissionMode: mode, prompt: b.text || '', promptImages: images, ...(isAssistantSession(sid) ? assistantRunOpts() : {}), ...((plugins.lead && plugins.lead.resumeOpts && plugins.lead.resumeOpts(sid)) || {}) });
+    const r = await runner.start({ budgetBypass: !!b.overBudget, name: info.title, projectId: info.projectId, cwd: info.cwd, resumeSessionId: sid, accountId: accounts.claudeAccountForDir(info.claudeDir), permissionMode: mode, prompt: b.text || '', promptImages: images, ...(isAssistantSession(sid) ? assistantRunOpts() : {}), ...((plugins.lead && plugins.lead.resumeOpts && plugins.lead.resumeOpts(sid)) || {}) });
     agentCache.at = 0; return { delivered: 'continued', runId: r.id };
   }
   // Claude app sessions only take text through the hook: save images and point the agent at the files.
@@ -619,7 +620,7 @@ route('POST', '/api/runs', async (q, b) => {
   if (b.taskId && meta) prompt = taskBrief(meta.id, b.taskId) + (prompt ? '\n\n## Extra instructions\n' + prompt : '');
   if (b.handoffFrom) prompt = agents.handoffBrief(b.handoffFrom) + (prompt ? '\n\n## Extra instructions\n' + prompt : '');
   if (!prompt) throw new Error('Give the agent something to do');
-  const run = await runner.start({ name: b.name || (b.taskId ? b.taskId : 'Agent'), projectId: b.projectId, taskId: b.taskId, cwd, branch, prompt, accountId: b.accountId || undefined, model: b.model, effort: b.effort, ultracode: !!b.ultracode, permissionMode: b.permissionMode, readOnly: !!b.readOnly, handoffFrom: b.handoffFrom || null, addDirs: (b.addDirs || []).filter(d => d && fs.existsSync(d)) });
+  const run = await runner.start({ budgetBypass: !!b.overBudget, name: b.name || (b.taskId ? b.taskId : 'Agent'), projectId: b.projectId, taskId: b.taskId, cwd, branch, prompt, accountId: b.accountId || undefined, model: b.model, effort: b.effort, ultracode: !!b.ultracode, permissionMode: b.permissionMode, readOnly: !!b.readOnly, handoffFrom: b.handoffFrom || null, addDirs: (b.addDirs || []).filter(d => d && fs.existsSync(d)) });
   if (b.handoffFrom) {
     G().sessionNotes[b.handoffFrom] = { ...(G().sessionNotes[b.handoffFrom] || {}), replacedByName: run.name }; store.saveGlobal();
     // A fresh session replaces the old one: retire the old agent as soon as the new one is
@@ -647,6 +648,60 @@ route('POST', '/api/runs/:id/reconfigure', async ({ id }, b) => {
 route('POST', '/api/runs/:id/permission', async ({ id }, b) => { const r = await runner.respond(id, b.requestId, b); agentCache.at = 0; return r; });
 route('DELETE', '/api/runs/:id', async ({ id }) => { const r = await runner.forget(id); agentCache.at = 0; return r; });
 route('POST', '/api/runs/:id/stop', async ({ id }) => { await runner.stop(id); return { ok: true }; });
+// ---------- usage budget (lib/budget.js): pace weekly usage, pause accounts that run ahead ----------
+const budget = require('./lib/budget');
+const HIST_FILE = path.join(store.DATA_DIR, 'usage-history.jsonl');
+const budgetCfg = () => budget.settings(G().budget);
+let budgetRows = [], budgetLast = {}, budgetPaused = new Set();
+const budgetNow = () => budget.evaluate(budgetRows, budgetCfg());
+function budgetView() { const e = budgetNow(); return { settings: budgetCfg(), accounts: e, paused: Object.values(e).filter(a => a.paused).map(a => a.accountId) }; }
+// every launch and message on a paused account is refused (the user can send anyway from the dashboard)
+runner.setGuard(({ accountId, bypass }) => {
+  if (bypass) return; const a = budgetNow()[accountId || 'claude'];
+  if (a && a.paused) { const e = new Error(budget.refusal(a)); e.code = 'BUDGET'; e.status = 409; throw e; }
+});
+async function budgetTick() {
+  try { budgetRows = await usage.accountRows(5 * 60000); } catch { return; }
+  const fresh = budget.sampleRows(budgetRows, budgetLast);
+  if (fresh.length) try { fs.appendFileSync(HIST_FILE, fresh.map(x => JSON.stringify(x)).join('\n') + '\n'); } catch {}
+  const e = budgetNow(); const cfg = budgetCfg(); const now = new Set(Object.values(e).filter(a => a.paused).map(a => a.accountId));
+  for (const id of now) if (!budgetPaused.has(id)) {
+    if (cfg.interrupt) for (const r of liveRuns().filter(r => r.alive && r.busy && (r.accountId || 'claude') === id)) { try { runner.interrupt(r.id); (G().budgetInterrupted ||= {})[r.sessionId] = id; } catch {} }
+  }
+  for (const id of budgetPaused) if (!now.has(id)) {
+    // lifted: agents interrupted by the budget carry on (others resume through prods, leads and the user)
+    const I = G().budgetInterrupted || {};
+    for (const [sid, acct] of Object.entries(I)) if (acct === id) { try { await deliverMessage(sid, { text: '[Dandori] The usage budget pause has lifted. Continue where you left off.' }); } catch {} delete I[sid]; }
+    store.saveGlobal();
+  }
+  budgetPaused = now; agentCache.at = 0;
+}
+// load the last recorded value of each limit so a restart doesn't write duplicates, and keep 180 days
+try { const lines = fs.readFileSync(HIST_FILE, 'utf8').trim().split('\n'); const cut = Date.now() - 180 * 86400000; const keep = [];
+  for (const l of lines) { try { const x = JSON.parse(l); if (x.at >= cut) { keep.push(l); budgetLast[x.row + '|' + x.key] = x; } } catch {} }
+  if (keep.length < lines.length) fs.writeFileSync(HIST_FILE, keep.join('\n') + (keep.length ? '\n' : ''));
+} catch {}
+setInterval(() => budgetTick().catch(() => {}), 5 * 60000).unref(); setTimeout(() => budgetTick().catch(() => {}), 3000).unref();
+route('GET', '/api/budget', async () => { await budgetTick(); return budgetView(); });
+route('POST', '/api/budget', (q, b) => {
+  const cur = budgetCfg(); const next = { ...cur };
+  for (const k of ['enabled', 'interrupt']) if (b[k] !== undefined) next[k] = !!b[k];
+  for (const k of ['daily', 'buffer']) if (b[k] !== undefined) next[k] = Number(b[k]);
+  G().budget = budget.settings(next); store.saveGlobal(); agentCache.at = 0; return budgetView();
+});
+// bypass one account until its next weekly reset (or a given time), or end the bypass
+route('POST', '/api/budget/bypass', (q, b) => {
+  const cfg = budgetCfg(); const id = String(b.accountId || ''); if (!id) throw new Error('Which account?');
+  if (b.on === false) delete cfg.bypass[id];
+  else { const a = budgetNow()[id]; const until = Number(b.until) || (a && Math.max(...a.rows.map(r => r.resetsAt || 0))) || Date.now() + 7 * 86400000; cfg.bypass[id] = until; }
+  G().budget = cfg; store.saveGlobal(); agentCache.at = 0; return budgetView();
+});
+route('GET', '/api/usage/history', (q, b, url) => {
+  let samples = []; try { samples = fs.readFileSync(HIST_FILE, 'utf8').trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+  const days = Math.max(1, Math.min(180, Number(url.searchParams.get('days')) || 30));
+  return { rows: budget.history(samples, { days, tzOffsetMin: Number(url.searchParams.get('tz')) || 0 }), since: samples.length ? samples[0].at : null, settings: budgetCfg() };
+});
+
 // ---------- resume after a usage limit ----------
 // Per agent, opt-in (G().refill[sid] = { on, since, limitedAt, resumedAt }): when the agent's account runs out
 // (a 5-hour or weekly limit at 100%, or the agent stopped with a usage-limit error), wait until the limit has

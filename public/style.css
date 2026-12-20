@@ -793,6 +793,18 @@ html.shell-rail.rail-left #peek.on .ppanel { transform: none; }
 /* metric values never wrap or truncate: they shrink to fit a narrow tile */
 .kpi { container-type: inline-size; } .kpi .v { white-space: nowrap; font-size: min(var(--fs-metric), 16.5cqi); }
 
+/* usage budget strip (#budgetbar): an account is paused by the pace; sits where the offline strip does */
+#budgetbar { position: fixed; z-index: 43; left: 0; right: 0; top: var(--topbar-h, 36px); display: flex; align-items: center; gap: var(--s2); padding: 4px var(--s4); background: color-mix(in srgb, var(--status-attention) 10%, var(--bg-secondary)); border-bottom: 1px solid color-mix(in srgb, var(--status-attention) 35%, transparent); font-size: var(--fs-meta); }
+#budgetbar > .ic { color: var(--status-attention); flex: none; } #budgetbar > span { flex: 1; min-width: 0; }
+html:not(.shell-phone) #budgetbar { left: var(--sidebar-w); } html.nav-collapsed:not(.shell-phone) #budgetbar { left: var(--sidebar-w-collapsed); }
+html.shell-phone #budgetbar { top: calc(var(--mbar-h) + env(safe-area-inset-top)); padding: 4px var(--page-pad); }
+html.shell-rail #budgetbar { right: var(--rail-w); }
+body.offline #budgetbar { display: none; }
+/* the page moves down while a strip (budget or offline) is showing, so nothing hides under it */
+body.budgetpaused #view, body.offline #view { padding-top: calc(var(--s5) + 30px); }
+html.shell-phone body.budgetpaused #view, html.shell-phone body.offline #view { padding-top: calc(var(--page-pad) + 40px); }
+html.shell-phone body.budgetpaused.immersive .chat, html.shell-phone body.offline.immersive .chat { padding-top: 40px; }
+
 /* More / Projects lists: full-width rows with one action each */
 .mlist { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
 .mrow { display: flex; align-items: center; gap: var(--s3); min-height: 52px; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); text-decoration: none; }

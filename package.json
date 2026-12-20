@@ -17,7 +17,7 @@
   },
   "scripts": {
     "serve": "node server.js",
-    "test": "node --test test/providers.test.js test/lead.test.js test/refill.test.js test/layout.test.js",
+    "test": "node --test test/providers.test.js test/lead.test.js test/refill.test.js test/layout.test.js test/budget.test.js",
     "app": "electron .",
     "dist": "electron-builder --win nsis",
     "dist:dir": "electron-builder --win dir",

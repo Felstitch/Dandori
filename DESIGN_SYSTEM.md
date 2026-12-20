@@ -364,6 +364,10 @@ When a pair changes, recompute it and update both tables in the same change.
 
 ---
 
+### Usage budget
+
+Settings > Usage budget paces each account's weekly limit (`lib/budget.js`, no model involved): by the end of day d of the weekly window an account may have used d × the daily share (default 14.3%, an even seventh) plus a buffer (default 5%), cumulative, never more than 100%. Over pace, Dandori refuses new turns on that account (launches, prods, lead dispatch, resume notes); the user's own sends and launches ask "Go ahead anyway, just this once?". Running agents finish their turn unless *Interrupt running agents* is on (then they get a carry-on note when it lifts). It lifts by itself when a later day covers the usage. Per account: *Bypass until reset*. A master switch turns it off. While any account is paused, `#budgetbar` (attention colour, pause icon) says which and until when, and the attention feed carries it (so notifications fire). Usage is sampled every 5 minutes into `usage-history.jsonl` in the data folder (kept 180 days) for the History charts.
+
 ### Resume after a usage limit
 
 In a conversation's header (the actions sheet on phones), **Resume after limit** (rotate-ccw icon, pressed state when on) is a per-agent switch. When the agent's account reaches 100% of a 5-hour or weekly limit, or the agent stops with a usage-limit error, Dandori waits until that limit resets and sends it one note to carry on; the status line says "out of usage: resumes when the limit resets" meanwhile. It stays on for next time. Logic: `lib/refill.js` (tested in `test/refill.test.js`).

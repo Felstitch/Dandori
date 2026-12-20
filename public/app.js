@@ -140,6 +140,17 @@ function markOffline() {
   const m = $('#mConn'); m.hidden = false; m.innerHTML = ic('wifi-off', 14) + '<span>Offline</span>'; m.title = `Can't reach the Dandori server since ${new Date(S.lostAt).toLocaleTimeString()}. Agents keep running; showing what was last loaded. Retrying.`;
   renderStale();
 }
+// a strip while any account is paused by the usage budget
+function renderBudgetBar() {
+  const b = S.state && S.state.budget; let el = $('#budgetbar');
+  const paused = b ? Object.values(b.accounts || {}).filter(a => a.paused) : [];
+  if (!paused.length) { if (el) el.remove(); document.body.classList.remove('budgetpaused'); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'budgetbar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  document.body.classList.add('budgetpaused');
+  const names = paused.map(a => esc((a.rows[0] && a.rows[0].label || a.accountId).split(' · ')[0])).join(', ');
+  const html = `${ic('pause', 14)}<span>Usage budget: ${names} paused until ${esc(fmtWhen(Math.max(...paused.map(a => a.liftAt || 0))))}.</span><a class="btn sm" href="#/settings">Details</a>`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
 function renderStale() {
   let el = $('#stale');
   if (!S.lostAt) { if (el) el.remove(); return; }
@@ -338,7 +349,7 @@ function renderNav() {
   $('#gear').classList.toggle('on', S.route.view === 'settings');
   const ide = !!st.app?.ideMode; $('#navWorkspace').hidden = !ide; $('#idebadge').hidden = !ide;
   if (st.version) $('#ver').textContent = 'v' + st.version.replace(/\.0$/, '');
-  renderUsageNav(); renderCrumbs(); renderUpdateBar(); renderMobileShell();
+  renderUsageNav(); renderCrumbs(); renderUpdateBar(); renderMobileShell(); renderBudgetBar();
   const high = st.attention.filter(a => a.level === 'high').length;
   $('#navAttn').textContent = high || '';
   const busy = st.agents.filter(a => a.state === 'working').length; const waiting = st.agents.filter(a => a.state === 'waiting').length;
@@ -1195,7 +1206,10 @@ async function chatSend(text, images = []) {
   // one retry on a dropped connection; the client id lets the server ignore the copy if the first got through
   const body = { text, clientId, images: images.map(({ name, type, data }) => ({ name, type, data })) };
   try {
-    try { await api('POST', `/api/sessions/${C.sid}/message`, body); }
+    try {
+      try { await api('POST', `/api/sessions/${C.sid}/message`, body); }
+      catch (e) { if (!isBudgetErr(e)) throw e; if (!await overBudgetOk(e)) throw new Error('Not sent: the account is over its usage budget. Your text is back in the box.'); body.overBudget = true; await api('POST', `/api/sessions/${C.sid}/message`, body); }
+    }
     catch (e) { if (!/fetch|network|Failed/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500)); await api('POST', `/api/sessions/${C.sid}/message`, body); }
     setTimeout(() => chatFetch(false), 600);
   }
@@ -1845,6 +1859,29 @@ function acctProvSync() {
   const note = f.querySelector('[data-note]'); note.textContent = p.note || ''; note.hidden = !p.note;
 }
 
+// ---------- usage budget (lib/budget.js on the server) ----------
+const fmtWhen = t => t ? new Date(t).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+function budgetPanel() {
+  const b = S.state.budget; if (!b) return '<div class="panel muted">Unavailable on this server version.</div>';
+  const c = b.settings; const accts = Object.values(b.accounts || {});
+  const rowsHtml = accts.length ? accts.map(a => {
+    const r = a.rows.filter(x => x.known);
+    const stat = !r.length ? 'pace unknown' : a.paused ? `<b style="color:var(--status-attention)">paused</b> until ${esc(fmtWhen(a.liftAt))}` : a.bypassed ? 'bypassed until ' + esc(fmtWhen(c.bypass[a.accountId])) : a.over ? 'over pace (budget off)' : 'on pace';
+    const figs = r.map(x => `${esc(x.label)}: ${x.used}% used, ${x.allowed}% allowed on day ${x.day}`).join('<br>') || 'No weekly figure';
+    const btn = a.bypassed ? `<button type="button" class="btn sm" data-act="budgetBypass" data-id="${esc(a.accountId)}" data-on="0">End bypass</button>`
+      : r.length ? `<button type="button" class="btn sm" data-act="budgetBypass" data-id="${esc(a.accountId)}" data-on="1" title="Ignore the pace for this account until its weekly limit resets">Bypass until reset</button>` : '';
+    return srow(esc((a.rows[0] && a.rows[0].label || a.accountId).split(' · ')[0]), `<span class="small">${figs}</span><br><span class="small">${stat}</span>`, btn);
+  }).join('') : '<div class="muted small">No account reports a weekly limit yet.</div>';
+  return `<div class="panel">
+    ${srow('Pace weekly usage', 'When an account has used more of its weekly limit than the pace allows for the day, Dandori stops starting turns on it (launches, prods, leads, resume notes) until a later day covers it. Your own messages ask before going ahead. No model is involved.', `<label class="switch"><input type="checkbox" id="bgEnabled" ${c.enabled ? 'checked' : ''}><i></i></label>`)}
+    ${srow('Daily share of the week', 'Allowed by the end of each day of the weekly window, cumulative. 14.3% = an even 7th; unused days carry forward.', `<span class="row" style="gap:4px;flex-wrap:nowrap"><input type="number" id="bgDaily" min="1" max="100" step="0.1" value="${Math.round(c.daily * 10) / 10}" style="width:80px">%</span>`, c.enabled ? '' : 'off')}
+    ${srow('Buffer', 'Extra allowance on top of the line, so a busy first day can run a little ahead. Day 7 always allows 100%.', `<span class="row" style="gap:4px;flex-wrap:nowrap"><input type="number" id="bgBuffer" min="0" max="50" step="1" value="${c.buffer}" style="width:80px">%</span>`, c.enabled ? '' : 'off')}
+    ${srow('Interrupt running agents', 'Off: an agent mid-turn finishes that turn, then waits. On: it is interrupted as soon as the account goes over pace and told to carry on when the pause lifts.', `<label class="switch"><input type="checkbox" id="bgInterrupt" ${c.interrupt ? 'checked' : ''}><i></i></label>`, c.enabled ? '' : 'off')}
+    ${rowsHtml}</div>`;
+}
+const isBudgetErr = e => /^Usage budget:/.test(e && e.message || '');
+async function overBudgetOk(e) { return confirmBox('Over the usage budget', esc(e.message) + '<br><br>Go ahead anyway, just this once?', 'Go ahead'); }
+
 function viewSettings() {
   const a = S.state.app; const n = a.notify; const u = S.state.usage;
   const appOnly = IS_APP ? '' : 'off';
@@ -1874,6 +1911,7 @@ function viewSettings() {
     ${srow('Play a sound', '', sw('notify.sound', n.sound), 'sub ' + nOff)}
   </div>
   <h2>Accounts</h2>${accountsPanel()}
+  <h2>Usage budget</h2>${budgetPanel()}
   <h2>Claude usage</h2><div class="panel">
     ${srow('Show usage in the sidebar', 'Your 5-hour and weekly plan usage, read from the Claude account Claude Code is logged in with.', sw('usage.show', a.usage.show))}
     ${srow('Refresh every', '', `<select data-set="usage.refreshMin" data-num="1" ${a.usage.show ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30].map(m => `<option value="${m}" ${a.usage.refreshMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select>`, 'sub ' + (a.usage.show ? '' : 'off'))}
@@ -2167,6 +2205,7 @@ function headMore(el) {
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
+  async budgetBypass(el) { try { await api('POST', '/api/budget/bypass', { accountId: el.dataset.id, on: el.dataset.on === '1' }); toast(el.dataset.on === '1' ? 'Budget bypassed for this account until its weekly reset' : 'Budget bypass ended'); poll(); } catch (e) { fail(e); } },
   async refillToggle(el) { try { await api('POST', `/api/sessions/${el.dataset.sid}/refill`, { on: el.dataset.on === '1' }); toast(el.dataset.on === '1' ? 'This agent will resume when its usage limit resets' : 'Resume after limit is off'); await poll(); drawChatChrome(); } catch (e) { fail(e); } },
   headMore, acctDetail,
   acctAdd() { (S.accounts ? Promise.resolve() : loadAccounts()).then(acctAddModal); },
@@ -2370,6 +2409,7 @@ document.addEventListener('change', e => {
   if (el.dataset.act === 'acctProv') { acctProvSync(); return; }
   if (el.dataset.act === 'launchAcct' || (el.name === 'model' && el.closest('form[data-form=launch]'))) { launchModelSync(); return; }
   if (el.id === 'webnotify') { webNotifyEnable(el.checked); return; }
+  if (['bgEnabled', 'bgInterrupt', 'bgDaily', 'bgBuffer'].includes(el.id)) { const k = { bgEnabled: 'enabled', bgInterrupt: 'interrupt', bgDaily: 'daily', bgBuffer: 'buffer' }[el.id]; api('POST', '/api/budget', { [k]: el.type === 'checkbox' ? el.checked : Number(el.value) }).then(() => { toast('Usage budget saved'); poll(); }).catch(fail); return; }
   if (el.dataset.act === 'histProject') { S.histProject = el.value; render(true); }
   if (el.dataset.act === 'pipeProject') { S.pipeProject = el.value; loadProject(el.value).then(() => render(true)); }
   if (el.name === 'where') { const c = $('#modal [data-custom]'); if (c) c.hidden = el.value !== 'custom'; }
@@ -2410,7 +2450,8 @@ document.addEventListener('submit', async e => {
         if (v.where === 'new') body.worktree = 'new'; else body.cwd = v.where === 'custom' ? v.cwd : v.where;
         if (v.accountId) body.accountId = v.accountId;
         const btn = f.querySelector('.btn.pri'); btn.disabled = true; btn.textContent = 'Launching…';
-        const r = await api('POST', '/api/runs', body); closeModal(); toast(`Launched in ${r.cwd}`); location.hash = `#/run/${r.id}`; setTimeout(poll, 1500); break;
+        let r; try { r = await api('POST', '/api/runs', body); } catch (e) { if (!isBudgetErr(e) || !await overBudgetOk(e)) throw e; r = await api('POST', '/api/runs', { ...body, overBudget: true }); }
+        closeModal(); toast(`Launched in ${r.cwd}`); location.hash = `#/run/${r.id}`; setTimeout(poll, 1500); break;
       }
       case 'acctRename': { await api('PATCH', `/api/accounts/${f.dataset.id}`, { label: v.label }); closeModal(); toast('Renamed'); await loadAccounts(); await loadAcctUsage(); render(true); break; }
       case 'acctAdd': {
