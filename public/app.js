@@ -2389,7 +2389,7 @@ document.addEventListener('submit', async e => {
         if (kind === 'system') v.dependsOn = [...f.querySelector('[name=dependsOn]').selectedOptions].map(o => o.value);
         if (kind === 'task') { v.commits = v.commits.split(/[\s,]+/).filter(Boolean); v.estimate = Number(v.estimate); }
         for (const k of ['parentId', 'systemId', 'directiveId', 'assignee']) if (k in v && v[k] === '') v[k] = null;
-        if (id) await api('PATCH', `/api/projects/${pid}/items/${id}`, v); else { const it = await api('POST', `/api/projects/${pid}/items`, { ...v, kind }); S.flash = it.id; }
+        if (id) await api('PATCH', `/api/projects/${pid}/items/${id}`, v); else { const it = await api('POST', `/api/projects/${pid}/items`, kind === 'issue' ? { ...v, itemType: 'issue', kind: v.kind || 'bug' } : { ...v, kind }); S.flash = it.id; }
         closeModal(); await refreshProject(); break;
       }
       case 'launch': {

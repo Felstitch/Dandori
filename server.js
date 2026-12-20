@@ -332,7 +332,7 @@ route('GET', '/api/projects/:id', async ({ id }, b, url) => {
 });
 route('PATCH', '/api/projects/:id', ({ id }, b) => store.updateProjectMeta(id, b));
 route('DELETE', '/api/projects/:id', ({ id }) => { store.removeProject(id); return { ok: true }; });
-route('POST', '/api/projects/:id/items', ({ id }, b) => store.createItem(id, b.kind, b, 'you'));
+route('POST', '/api/projects/:id/items', ({ id }, b) => store.createItem(id, b.itemType || (b.kind === 'bug' || b.kind === 'debt' ? 'issue' : b.kind), b, 'you'));
 route('PATCH', '/api/projects/:id/items/:item', ({ id, item }, b) => store.updateItem(id, item, b, 'you'));
 route('DELETE', '/api/projects/:id/items/:item', ({ id, item }) => { store.deleteItem(id, item, 'you'); return { ok: true }; });
 route('GET', '/api/projects/:id/docs', ({ id }) => {
