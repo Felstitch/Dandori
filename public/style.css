@@ -240,7 +240,7 @@ table.t tr.click { cursor: pointer; }
 .tile .tb { text-transform: uppercase; display: flex; gap: var(--s1); align-items: center; font: 400 var(--fs-label) var(--font-mono); color: var(--text-tertiary); } .tile .tl2 { flex: 1; height: 2px; background: var(--border-default); } .tile .tl2 b { display: block; height: 100%; }
 .tile .pcol { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--pc); }
 /* attention */
-.attn { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
+.attn:not(.v):not(.pk):not(.apanel) { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
 .attn .it { display: flex; gap: var(--s3); align-items: center; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border-subtle); min-height: 40px; } .attn .it:last-child { border-bottom: 0; }
 .attn .lv { flex: none; width: 52px; font: 500 var(--fs-label)/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
 .attn .lv.high { color: var(--status-error-text); } .attn .lv.med { color: var(--status-attention); } .attn .lv.low { color: var(--status-info); }
