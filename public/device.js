@@ -99,7 +99,7 @@
       return `<section class="panel"><h2>${title}</h2><table class="t" aria-label="${title}"><tbody>${cells}</tbody></table></section>`;
     }).join('');
     template = `<div id="device-info"><i aria-hidden="true" class="device-probe"></i>
-      <div class="head"><h1 class="grow">Device info</h1><button class="btn" id="device-copy">${ic('copy', 16)} Copy report</button></div>
+      <div class="head"><div><h1>Device info</h1><div class="sub">Measured on this device; nothing is sent anywhere</div></div><div class="grow"></div><button class="btn" id="device-copy">${ic('copy', 16)} Copy report</button></div>
       <div class="device-grid"><section class="panel csform"><h2>Layout preferences</h2>
         ${field('device-layout', 'Layout', layouts)}${field('device-rail', 'Foldable rail position', { right: 'Right', left: 'Left' })}
         <span class="fh">These preferences apply to this device only.</span></section>${sections}</div></div>`;
