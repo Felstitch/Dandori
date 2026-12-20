@@ -966,7 +966,9 @@ async function chatFetch(initial) {
     C.pending = C.pending.filter(p => !(p.how !== 'inbox' && d.items.some(it => it.kind === 'user' && (p.text ? it.text.trim().startsWith(p.text.trim()) : (it.images || []).length))) && !(p.how === 'inbox' && !d.inbox && (p.delivered = true) && Date.now() - p.at > 8000));
     if (changed) drawChatLog(initial);
     drawChatChrome();
-  } catch (e) { $('#clog') && ($('#clog').innerHTML = `<div class="empty"><b>Can't open this conversation</b>${esc(e.message)}</div>`); }
+  } catch (e) {
+    if (initial && !C.data && !C.items.length) $('#clog') && ($('#clog').innerHTML = `<div class="empty"><b>Can't open this conversation</b>${esc(e.message)}</div>`);
+  }
   finally { C.busyFetch = false; }
 }
 
