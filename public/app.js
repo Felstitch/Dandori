@@ -369,9 +369,12 @@ function renderNav() {
     .map(r => ({ sid: r.sessionId, name: (st.labels || {})[r.sessionId] || r.name, state: 'stopped', at: r.endedAt || r.startedAt || 0, pc: r.projectId }));
   // those needing the user first, then working, then the rest by recency
   const rank = x => x.perm || x.state === 'waiting' ? 0 : x.state === 'working' ? 1 : x.state === 'background' ? 1.5 : x.state === 'idle' ? 2 : 3;
-  const list = live.concat(stopped).sort((x, y) => rank(x) - rank(y) || y.at - x.at);
-  const ah = list.map(x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
-      <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span>${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
+  // pinned agents keep a fixed place at the top, in the order they were pinned; the rest sort by what needs you
+  const pins = st.pins || {};
+  const list = live.concat(stopped).sort((x, y) => (pins[x.sid] ? 0 : 1) - (pins[y.sid] ? 0 : 1) || (pins[x.sid] && pins[y.sid] ? pins[x.sid] - pins[y.sid] : rank(x) - rank(y) || y.at - x.at));
+  const nPinned = list.filter(x => pins[x.sid]).length;
+  const ah = list.map((x, i) => `${i === nPinned && nPinned ? '<div class="navsep" role="separator"></div>' : ''}<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
+      <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span><span class="pinb ${pins[x.sid] ? 'on' : ''}" role="button" tabindex="0" data-act="pinAgent" data-sid="${x.sid}" title="${pins[x.sid] ? 'Unpin' : 'Pin to the top'}" aria-label="${pins[x.sid] ? 'Unpin' : 'Pin to the top'} ${esc(x.name)}">${ic(pins[x.sid] ? 'pin' : 'pin', 12)}</span>${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
     || '<div class="navempty">No agents</div>';
   if ($('#agentNav').innerHTML !== ah) $('#agentNav').innerHTML = ah;
   renderPeek(ah, list);
@@ -1102,7 +1105,7 @@ function drawChatChrome() {
   const row = isAs ? `<div class="crow"><span class="aicon">${ic('message-square-text', 15)}</span><div class="ct"><b>Assistant</b><span>${meta}</span></div><span class="state" style="--c:${col}">${lbl}</span>
       <select id="ashist" title="Earlier conversations"><option value="">History…</option>${(asList || []).map(c => `<option value="${c.sessionId}" ${c.sessionId === C.sid ? 'disabled' : ''}>${esc(c.title)} · ${ago(c.lastActivity)}</option>`).join('')}</select>
       <button type="button" class="btn sm pri" data-act="asNew">${ic('plus', 13)}New chat</button></div>`
-    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>${refillBtn(C.sid)}
+    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>${refillBtn(C.sid)}${(() => { const p = !!(S.state.pins || {})[C.sid]; return `<button type="button" class="iconbtn sec ${p ? 'on' : ''}" data-act="pinAgent" data-sid="${C.sid}" aria-pressed="${p}" data-label="${p ? 'Unpin from the agents list' : 'Pin to the agents list'}" title="${p ? 'Unpin from the top of the agents list' : 'Pin to the top of the agents list'}">${ic(p ? 'pin-off' : 'pin', 14)}</button>`; })()}
       ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
       ${a && a.health.suggestFresh ? `<button class="btn sm sec" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
       ${a ? `<button class="iconbtn danger sec" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger sec" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}${managed && run.alive ? `<button type="button" class="btn danger msec" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 14)}Stop the agent</button>` : ''}${moreBtn('Agent actions')}</div>`;
@@ -2454,6 +2457,9 @@ function headMore(el) {
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
+  // pin an agent to a fixed place at the top of the sidebar list (stored on the PC, so every device sees it)
+  async pinAgent(el, e) { if (e) { e.preventDefault(); e.stopPropagation(); } const sid = el.dataset.sid; const on = !(S.state.pins || {})[sid];
+    try { await api('POST', `/api/sessions/${sid}/meta`, { pinned: on ? Date.now() : null }); await poll(); toast(on ? 'Pinned to the top of the agents list' : 'Unpinned'); if (isChatView()) drawChatChrome(); } catch (err) { fail(err); } },
   voiceToggle() { if (V.on) voiceDoneNow(); else voiceStart(); },
   voiceDone() { voiceDoneNow(); },
   voiceCancel() { voiceStop(true); },
@@ -2878,6 +2884,9 @@ document.addEventListener('change', e => { if (S.openItem && e.target.closest('#
 // (the phone shell uses bottom tabs; the sidebar drawer only closes now)
 document.getElementById('navback').addEventListener('click', () => document.body.classList.remove('navopen'));
 document.getElementById('nav').addEventListener('click', e => { if (e.target.closest('a[href], #launchBtn')) document.body.classList.remove('navopen'); });
+
+// the pin toggle inside a sidebar row is a span (a link can't hold a button): give it Enter and Space
+document.addEventListener('keydown', e => { const p = e.target.closest && e.target.closest('.pinb'); if (p && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); ACT.pinAgent(p, e); } });
 
 // what to tell the user after asking Tailscale to publish Dandori
 function serveNote(r) {

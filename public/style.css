@@ -850,6 +850,15 @@ form.cin.recording .cbtns .cmic { color: var(--accent-text); }
 form.cin.recording .cbtns .hint { display: none; }
 .vsetup select { max-width: 100%; min-width: 0; }
 
+/* pinned agents in the sidebar and the agents panel: a pin toggle on each row (shown on hover, always when pinned) */
+nav a .pinb { display: inline-grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: var(--radius-small); color: var(--text-tertiary); opacity: 0; }
+nav a:hover .pinb, nav a .pinb:focus-visible, nav a .pinb.on { opacity: 1; }
+nav a .pinb:hover { color: var(--text-primary); background: var(--bg-hover); } nav a .pinb.on { color: var(--accent-text); } nav a .pinb .ic { color: inherit; }
+nav a .pinb:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+@media (hover: none) { nav a .pinb:not(.on) { display: none; } }
+.navsep { height: 1px; margin: 4px var(--s3); background: var(--border-subtle); }
+html.nav-collapsed #nav .pinb, html.nav-collapsed #nav .navsep { display: none; }
+
 /* More / Projects lists: full-width rows with one action each */
 .mlist { border: 1px solid var(--border-subtle); background: var(--bg-secondary); }
 .mrow { display: flex; align-items: center; gap: var(--s3); min-height: 52px; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); text-decoration: none; }

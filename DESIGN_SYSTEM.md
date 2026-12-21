@@ -469,6 +469,10 @@ In rail profiles the bottom tabs become a vertical rail on the right edge (`--ra
 - Type scales up: body 15px, page heading 24px, section labels with less letter spacing. Inputs are 16px so iOS does not zoom.
 - Modals are full screen; `.form .two`, `.split`, `.ov2` collapse to one column; `.kpis` becomes two columns; the kanban scrolls one column (84vw) at a time.
 
+### Pinned agents
+
+Any agent can be pinned to a fixed place at the top of the sidebar's agent list (and the agents panel), in the order pinned, regardless of state; a thin divider separates them from the rest, which keep sorting by what needs you. Each row has a pin toggle (shown on hover, always shown in the accent colour when pinned; Enter and Space work on it); on phones, pin and unpin from a conversation's actions menu. Pins are stored on the PC (session notes), so every device sees the same order.
+
 ### Agents peek (phones)
 
 A tab on the right edge (`#peekBtn`, a dedicated button in the edge rail in rail profiles, 30px wide, bot icon plus the number of agents working, or needing you in the attention colour) opens `#peek`: a panel sliding in from the right with the same agent list as the desktop sidebar (state light, name, LEAD flag, time, APPROVE/INPUT flags) and a link to all agents. Tapping an agent opens its conversation; Back or the backdrop closes the panel. The tab hides while typing, in sheets and dialogs.
