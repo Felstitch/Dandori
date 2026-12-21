@@ -673,6 +673,19 @@ route('POST', '/api/runs/:id/reconfigure', async ({ id }, b) => {
 route('POST', '/api/runs/:id/permission', async ({ id }, b) => { const r = await runner.respond(id, b.requestId, b); agentCache.at = 0; return r; });
 route('DELETE', '/api/runs/:id', async ({ id }) => { const r = await runner.forget(id); agentCache.at = 0; return r; });
 route('POST', '/api/runs/:id/stop', async ({ id }) => { await runner.stop(id); return { ok: true }; });
+// ---------- voice input transcribed on this PC (lib/voice.js, whisper.cpp) ----------
+const voice = require('./lib/voice'); voice.init(store.DATA_DIR);
+route('GET', '/api/voice', () => voice.status());
+route('POST', '/api/voice/install', (q, b) => voice.install(b && b.model));
+route('POST', '/api/voice/model', (q, b) => voice.setModel(b && b.model));
+// audio: base64 16 kHz mono 16-bit WAV recorded by the page (up to 10 minutes)
+route('POST', '/api/transcribe', async (q, b) => {
+  const wav = Buffer.from(String(b.audio || ''), 'base64');
+  if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') throw new Error('Send the recording as WAV.');
+  if (wav.length > 25 * 1024 * 1024) throw new Error('That recording is too long (over about 10 minutes).');
+  return voice.transcribe(wav, { language: b.language });
+});
+
 // ---------- usage budget (lib/budget.js): pace weekly usage, pause accounts that run ahead ----------
 const budget = require('./lib/budget');
 const HIST_FILE = path.join(store.DATA_DIR, 'usage-history.jsonl');

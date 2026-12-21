@@ -1160,7 +1160,7 @@ function drawChatChrome() {
   if (cp && !typing && cp.dataset.key !== permKey) { cp.innerHTML = permHtml; cp.dataset.key = permKey; }
   maybeSuggest(state, perms.length > 0);
   // buttons + note
-  const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger cstop" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button class="btn sm pri csend" id="csend">${ic('send', 13)}Send</button>`;
+  const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger cstop" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button type="button" class="iconbtn cmic" data-act="voiceToggle" title="Speak instead of typing" aria-label="Speak instead of typing">${ic('mic', 16)}</button><button class="btn sm pri csend" id="csend">${ic('send', 13)}Send</button>`;
   if ($('#cbtns').innerHTML !== btns) $('#cbtns').innerHTML = btns;
   syncSendBtn();
   $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Setup so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
@@ -1207,6 +1207,99 @@ function chatQueues() {
   if (run) return !!(run.alive && run.busy);
   return !!d.agent && d.agent.state === 'working';
 }
+// ---------- voice input: speak into the composer ----------
+// Two engines, chosen per device (Settings > Voice input, or tap the engine name while recording):
+//   browser: the browser's own speech recognition (Safari on iPhone, Chrome, Edge); live words as you speak
+//   local:   recorded here, transcribed on the PC by whisper.cpp (lib/voice.js); works everywhere, incl. the desktop app
+// The waveform comes from the microphone stream in both cases. Text lands at the cursor, never sent automatically.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const browserVoiceOk = () => !!SR && !IS_APP; // the desktop app's Chromium has no speech service behind it
+const voicePref = () => ['browser', 'local'].includes(localStorage.db_voice) ? localStorage.db_voice : 'auto';
+const voiceEngine = () => { const p = voicePref(); return p === 'auto' ? (browserVoiceOk() ? 'browser' : 'local') : p === 'browser' && !browserVoiceOk() ? 'local' : p; };
+const V = { on: false };
+function voiceInsert(text) {
+  const ta = $('form[data-form=chat] textarea'); if (!ta || !text) return;
+  const s0 = ta.selectionStart ?? ta.value.length, e0 = ta.selectionEnd ?? ta.value.length;
+  const before = ta.value.slice(0, s0), after = ta.value.slice(e0);
+  const add = (before && !/\s$/.test(before) ? ' ' : '') + text.trim() + (after && !/^\s/.test(after) ? ' ' : '');
+  ta.value = before + add + after; const c = (before + add).length; ta.setSelectionRange(c, c);
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function voiceBar() {
+  let bar = $('#cvoice'); const form = $('form[data-form=chat]'); if (!form) return null;
+  if (!bar) { bar = document.createElement('div'); bar.id = 'cvoice'; bar.className = 'cvoice'; form.insertBefore(bar, $('#cbtns'));
+    bar.innerHTML = `<button type="button" class="iconbtn" data-act="voiceCancel" title="Cancel recording" aria-label="Cancel recording">${ic('x', 16)}</button>
+      <canvas class="cvw" aria-hidden="true"></canvas><span class="cvt mono">0:00</span>
+      <button type="button" class="btn sm ghost cve" data-act="voiceSwap" title="Switch between the browser's speech recognition and transcription on the PC"></button>
+      <button type="button" class="iconbtn cvd" data-act="voiceDone" title="Finish and insert the text" aria-label="Finish and insert the text">${ic('check', 16)}</button><div class="cvi" aria-live="polite"></div>`; }
+  bar.querySelector('.cve').textContent = V.engine === 'browser' ? 'Browser' : 'This PC';
+  return bar;
+}
+async function voiceStart() {
+  if (V.on) return; const engine = voiceEngine();
+  Object.assign(V, { on: true, engine, chunks: [], levels: [], interim: '', final: '', t0: Date.now(), busy: false });
+  const form = $('form[data-form=chat]'); form && form.classList.add('recording'); voiceBar();
+  try { V.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+  catch (e) { if (engine === 'local') { voiceStop(true); return fail(new Error('Dandori could not use the microphone: ' + (e.message || e.name) + '. Allow microphone access for this site.')); } }
+  if (V.stream) {
+    const AC = window.AudioContext || window.webkitAudioContext; V.ctx = new AC();
+    const src = V.ctx.createMediaStreamSource(V.stream); V.an = V.ctx.createAnalyser(); V.an.fftSize = 1024; src.connect(V.an);
+    if (engine === 'local') { V.proc = V.ctx.createScriptProcessor(4096, 1, 1); V.proc.onaudioprocess = ev => { if (V.on) V.chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0))); }; src.connect(V.proc); V.proc.connect(V.ctx.destination); }
+  }
+  if (engine === 'browser') {
+    const r = V.rec = new SR(); r.continuous = true; r.interimResults = true; r.lang = navigator.language || 'en-US';
+    r.onresult = ev => { let interim = ''; for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) V.final += t + ' '; else interim += t; } V.interim = interim; const el = $('#cvoice .cvi'); if (el) el.textContent = (V.final + interim).trim(); };
+    r.onerror = ev => { if (ev.error === 'no-speech' || ev.error === 'aborted') return; toast('Speech recognition: ' + ev.error + (ev.error === 'not-allowed' ? ' (allow the microphone for this site)' : ev.error === 'network' ? ' (switch to This PC)' : ''), true); };
+    r.onend = () => { if (V.on && V.engine === 'browser' && !V.stopping) { try { r.start(); } catch {} } }; // browsers end sessions on pauses; keep listening
+    try { r.start(); } catch (e) { voiceStop(true); return fail(e); }
+  }
+  voiceDraw();
+}
+function voiceDraw() {
+  if (!V.on) return; const cv = $('#cvoice .cvw'); const tEl = $('#cvoice .cvt');
+  const secs = Math.floor((Date.now() - V.t0) / 1000); if (tEl) tEl.textContent = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+  if (secs >= 600) { voiceDoneNow(); return; } // ten minutes at most
+  if (cv) {
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    let lvl = 0; if (V.an) { const d = new Uint8Array(V.an.fftSize); V.an.getByteTimeDomainData(d); let sum = 0; for (const x of d) sum += (x - 128) ** 2; lvl = Math.min(1, Math.sqrt(sum / d.length) / 40); } else lvl = 0.15 + 0.1 * Math.sin(Date.now() / 180);
+    V.levels.push(lvl); const n = Math.max(8, Math.floor(w / 4)); if (V.levels.length > n) V.levels.splice(0, V.levels.length - n);
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    g.fillStyle = getComputedStyle(cv).color;
+    V.levels.forEach((l, i) => { const bh = Math.max(2, l * (h - 2)); g.fillRect(w - (V.levels.length - i) * 4, (h - bh) / 2, 2, bh); });
+  }
+  V.raf = requestAnimationFrame(voiceDraw);
+}
+function voiceStop(cancel) {
+  V.on = false; V.stopping = true; cancelAnimationFrame(V.raf);
+  try { V.rec && V.rec.stop(); } catch {} try { V.proc && V.proc.disconnect(); } catch {}
+  try { V.stream && V.stream.getTracks().forEach(t => t.stop()); } catch {} try { V.ctx && V.ctx.close(); } catch {}
+  const form = $('form[data-form=chat]'); form && form.classList.remove('recording'); const bar = $('#cvoice'); if (bar) bar.remove();
+  const rec = V.rec; V.rec = null; V.stream = null; V.proc = null; V.an = null; V.ctx && (V.rate = V.ctx.sampleRate); V.ctx = null; V.stopping = false;
+  if (cancel) { V.chunks = []; return; }
+  return rec;
+}
+// downsample the recording to 16 kHz mono and wrap it as 16-bit WAV (what whisper.cpp reads)
+function voiceWav(chunks, rate) {
+  const len = chunks.reduce((a, c) => a + c.length, 0); const all = new Float32Array(len); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = rate / 16000, n = Math.floor(len / ratio), pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) { const a = Math.floor(i * ratio), b = Math.min(len, Math.floor((i + 1) * ratio)); let s = 0; for (let j = a; j < b; j++) s += all[j]; const v = Math.max(-1, Math.min(1, s / Math.max(1, b - a))); pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+  const buf = new ArrayBuffer(44 + pcm.length * 2), dv = new DataView(buf); const str = (p, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(p + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); dv.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); str(36, 'data'); dv.setUint32(40, pcm.length * 2, true);
+  new Int16Array(buf, 44).set(pcm); return new Uint8Array(buf);
+}
+async function voiceDoneNow() {
+  const engine = V.engine; const chunks = V.chunks || []; const text0 = (V.final + ' ' + (V.interim || '')).trim();
+  voiceStop(false);
+  if (engine === 'browser') { voiceInsert(text0); return; }
+  if (!chunks.length) return;
+  const wav = voiceWav(chunks, V.rate || 48000); let bin = ''; for (let i = 0; i < wav.length; i += 0x8000) bin += String.fromCharCode.apply(null, wav.subarray(i, i + 0x8000));
+  toast('Transcribing on the PC…');
+  try { const r = await api('POST', '/api/transcribe', { audio: btoa(bin) }); if (r.text) voiceInsert(r.text); else toast('Nothing was heard', true); }
+  catch (e) { fail(/not set up/.test(e.message) ? new Error('Transcription on the PC is not set up yet. Settings > Voice input > Set up.') : e); }
+}
+
 async function chatSend(text, images = []) {
   const d = C.data; const managed = !!d?.run;
   if (C.sending) return; C.sending = true; syncSendBtn();
@@ -1933,6 +2026,28 @@ function launchModelSync() {
   const n = f.querySelector('[data-hostnote]'); if (n) n.innerHTML = hostNote(acct);
 }
 document.addEventListener('dandori:models', () => { launchModelSync(); refreshChatSettings(); });
+// ---------- Settings > Voice input ----------
+S.voice = null; let voiceTimer = null;
+function loadVoice() { return api('GET', '/api/voice').then(v => { S.voice = v; return v; }).catch(e => { S.voice = { error: e.message }; }); }
+function voicePoll() { clearInterval(voiceTimer); voiceTimer = setInterval(async () => { const v = await loadVoice(); render(true); if (!v || !v.installing || v.installing.done || v.installing.error) clearInterval(voiceTimer); }, 1500); }
+function voicePanel() {
+  if (!S.voice) { loadVoice().then(() => render(true)); return '<div class="panel muted">Loading…</div>'; }
+  const v = S.voice; const pref = voicePref(); const inst = v.installing;
+  const engineSel = `<select id="voicePref" aria-label="Voice engine on this device">${[['auto', 'Automatic'], ['browser', 'Browser speech recognition'], ['local', 'Transcribe on this PC']].map(([k, l]) => `<option value="${k}" ${pref === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const now = voiceEngine() === 'browser' ? 'the browser\'s speech recognition' : 'transcription on this PC';
+  const prog = inst && !inst.done ? (inst.error ? `<span style="color:var(--status-error-text)">${esc(inst.error)}</span>` : `${esc(inst.step)}${inst.total ? ` · ${Math.round(inst.received / inst.total * 100)}%` : ''}`) : '';
+  const local = v.error ? `<span class="muted small">${esc(v.error)}</span>` : !v.supported ? '<span class="muted small">Automatic setup is for Windows.</span>'
+    : v.installed ? `<b style="color:var(--status-success)">ready</b> · whisper.cpp ${esc(v.version || '')} · ${esc((v.models.find(m => m.id === v.model) || {}).label || v.model)}`
+    : prog || 'not set up yet';
+  const models = v.models ? `<select id="voiceModel" aria-label="Transcription model">${v.models.map(m => `<option value="${m.id}" ${v.model === m.id ? 'selected' : ''}>${esc(m.label)}${m.ready ? ' (downloaded)' : ''}</option>`).join('')}</select>` : '';
+  const busy = inst && !inst.done && !inst.error;
+  return `<div class="panel">
+    ${srow('Voice engine on this device', `The mic button next to Send. Now using ${now}. Browser recognition shows words as you speak (Safari on iPhone, Chrome, Edge; not in the desktop app). On this PC, your recording is transcribed by the PC, privately, and works everywhere. Tap the engine name while recording to swap.`, engineSel)}
+    ${srow('Transcription on this PC', `${local}${prog && v.installed ? ' · ' + prog : ''}<br><span class="muted small">Uses whisper.cpp; downloads about 160 MB once (more for the larger model), checked against its published checksums. Nothing leaves the PC.</span>`,
+      `<span class="row vsetup" style="gap:6px;flex-wrap:wrap;max-width:100%;min-width:0">${models}<button type="button" class="btn sm ${v.installed ? '' : 'pri'}" data-act="voiceSetup" ${busy ? 'disabled' : ''}>${busy ? 'Setting up…' : v.installed ? 'Download model' : 'Set up'}</button></span>`)}
+  </div>`;
+}
+
 // ---------- signing accounts in ----------
 // Status comes from the provider's own CLI (GET /api/accounts/:id/status); Sign in opens its sign-in in a
 // PowerShell window on the PC (POST /api/accounts/:id/signin). OpenRouter uses a key instead.
@@ -2041,6 +2156,7 @@ function viewSettings() {
     ${srow('Only when Dandori is in the background', "Skip notifications while you're looking at the Dandori window. The taskbar button still flashes.", sw('notify.onlyWhenAway', n.onlyWhenAway), 'sub ' + nOff)}
     ${srow('Play a sound', '', sw('notify.sound', n.sound), 'sub ' + nOff)}
   </div>
+  <h2>Voice input</h2>${voicePanel()}
   <h2>Accounts</h2>${accountsPanel()}
   <h2>Usage budget</h2>${budgetPanel()}
   <h2>Claude usage</h2><div class="panel">
@@ -2338,6 +2454,11 @@ function headMore(el) {
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
+  voiceToggle() { if (V.on) voiceDoneNow(); else voiceStart(); },
+  voiceDone() { voiceDoneNow(); },
+  voiceCancel() { voiceStop(true); },
+  voiceSwap() { const next = V.engine === 'browser' ? 'local' : 'browser'; if (next === 'browser' && !browserVoiceOk()) return toast(IS_APP ? "The desktop app has no browser speech recognition; This PC is used instead." : "This browser has no speech recognition; This PC is used instead.", true); localStorage.db_voice = next; voiceStop(true); voiceStart(); toast(next === 'browser' ? 'Voice: the browser\'s speech recognition' : 'Voice: transcribed on this PC'); },
+  async voiceSetup() { try { await api('POST', '/api/voice/install', { model: ($('#voiceModel') || {}).value || 'base.en' }); toast('Setting up transcription on the PC…'); voicePoll(); } catch (e) { fail(e); } },
   async acctSignIn(el) {
     try { const r = await api('POST', `/api/accounts/${encodeURIComponent(el.dataset.id)}/signin`);
       if (r.opened) toast('A PowerShell window opened: finish signing in there (a browser page may open), then press Check');
@@ -2550,6 +2671,8 @@ document.addEventListener('change', e => {
   if (el.dataset.act === 'acctProv') { acctProvSync(); return; }
   if (el.dataset.act === 'launchAcct' || (el.name === 'model' && el.closest('form[data-form=launch]'))) { launchModelSync(); return; }
   if (el.id === 'webnotify') { webNotifyEnable(el.checked); return; }
+  if (el.id === 'voicePref') { localStorage.db_voice = el.value; toast('Voice engine saved for this device'); render(true); return; }
+  if (el.id === 'voiceModel') { const m = el.value; const ready = S.voice && S.voice.models && S.voice.models.find(x => x.id === m && x.ready); if (ready) api('POST', '/api/voice/model', { model: m }).then(v => { S.voice = v; toast('Model switched'); render(true); }).catch(fail); return; }
   if (['bgEnabled', 'bgInterrupt', 'bgDaily', 'bgBuffer'].includes(el.id)) { const k = { bgEnabled: 'enabled', bgInterrupt: 'interrupt', bgDaily: 'daily', bgBuffer: 'buffer' }[el.id]; api('POST', '/api/budget', { [k]: el.type === 'checkbox' ? el.checked : Number(el.value) }).then(() => { toast('Usage budget saved'); poll(); }).catch(fail); return; }
   if (el.dataset.act === 'histProject') { S.histProject = el.value; render(true); }
   if (el.dataset.act === 'pipeProject') { S.pipeProject = el.value; loadProject(el.value).then(() => render(true)); }

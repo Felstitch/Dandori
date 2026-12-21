@@ -176,5 +176,11 @@
   "hash": "#/setup",
   "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.includes('Use Dandori on your phone'));h&&h.scrollIntoView();},3000)",
   "wait": 4500
+ },
+ {
+  "name": "voiceset",
+  "hash": "#/settings",
+  "js": "setTimeout(()=>{const h=[...document.querySelectorAll('#view h2')].find(x=>x.textContent.startsWith('Voice input'));h&&h.scrollIntoView();},2500)",
+  "wait": 4000
  }
 ]

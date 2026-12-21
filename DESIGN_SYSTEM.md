@@ -760,6 +760,10 @@ Each agent in the monitoring grid. Panels sit in `.mongrid` (1px dividers). The 
 - **Sending**: Send is the dominant control; it reads **Queue** while the agent is mid-step (delivered when the step finishes) and **Sending** while a request is in flight, when it is disabled. Each message carries a client id; the server ignores a repeat within 10 minutes, so a retry on a bad connection never sends twice. A failed send puts the text back in the box. Drafts are kept per conversation on the device.
 - **Phones**: the conversation is fixed to the visible area and follows `window.visualViewport` (`--vvh`, `--vvtop`), so the composer stays above the software keyboard. Stop moves out of the composer into the header's actions sheet; the expand button opens full-screen composition.
 
+### Voice input
+
+A mic icon button sits just left of Send in every conversation composer. Pressing it opens a recording bar above the buttons: cancel (x), a live waveform (2px bars in the accent text colour, from the microphone level), a timer, the engine name as a small button (tap to swap engines), and done (check). The mic turns vermilion while recording. Text is inserted at the cursor and never sent automatically. Engines, chosen per device in Settings > Voice input (Automatic, Browser speech recognition, Transcribe on this PC): the browser's own recognition shows words live (Safari on iPhone, Chrome, Edge; not available in the desktop app), and "This PC" records 16 kHz mono WAV in the page and has the PC transcribe it with whisper.cpp (MIT licence, downloaded once into the data folder with its model and checked against published SHA-256 checksums; nothing leaves the PC). Recordings stop at ten minutes.
+
 ### Command palette
 
 ```html
