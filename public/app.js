@@ -150,7 +150,8 @@ function renderBudgetBar() {
   if (!el) { el = document.createElement('div'); el.id = 'budgetbar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   document.body.classList.add('budgetpaused');
   const names = paused.map(p => esc(p.label)).join(', ');
-  const html = `${ic('pause', 14)}<span>Usage budget: ${names} paused until ${esc(fmtWhen(Math.max(...paused.map(a => a.liftAt || 0))))}.</span><a class="btn sm" href="#/settings">Details</a>`;
+  const msg = `Usage budget: ${names} paused until ${esc(fmtWhen(Math.max(...paused.map(a => a.liftAt || 0))))}.`;
+  const html = `${ic('pause', 14)}<span title="${msg}">${msg}</span><a class="btn sm" href="#/settings">Details</a>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
 function renderStale() {
@@ -1121,7 +1122,7 @@ function drawChatChrome() {
     </div>` : (!isAs && a ? `<div class="strip"><span class="sl">Claude app session</span><span class="faint small">Settings are controlled in the Claude app.</span><span class="sep"></span>${prodControl(C.sid, false)}</div>` : '');
   // phones: a one-line summary of the settings opens them in a sheet (the strip is for wide screens)
   const sumBits = managed ? [run.provider && run.provider !== 'claude' ? provLabel(run.provider) : '', a?.model || run.model ? modelName(a?.model || run.model) : '', !isAs ? PERM[run.permissionMode] || run.permissionMode : '', run.effort ? (EFFORT_LABEL[run.effort] || run.effort) + ' effort' : 'Default effort', run.readOnly && !isAs ? 'Read-only' : '', run.ultracode ? 'Ultracode' : ''].filter(Boolean) : ['Settings in the Claude app'];
-  const csum = (managed || (!isAs && a)) ? `<div class="csum"><span>${esc(sumBits.join(' · '))}</span><button type="button" class="btn sm" data-act="chatSettings">${ic('sliders-horizontal', 14)}Configure</button></div>` : '';
+  const csum = (managed || (!isAs && a)) ? `<div class="csum"><span>${esc(sumBits.join(' · '))}</span><button type="button" class="btn sm" data-act="chatSettings" title="${esc('Configure: ' + sumBits.join(' · '))}" aria-label="Configure this agent">${ic('sliders-horizontal', 14)}Configure</button></div>` : '';
   const head = row + strip + csum;
   if (!$('#chead').contains(document.activeElement) && $('#chead').innerHTML !== head) $('#chead').innerHTML = head;
   refreshChatSettings();

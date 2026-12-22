@@ -800,7 +800,7 @@ For phones and sheets: `.csform` holds `.ff` fields (label `.fl` above a full-wi
 
 ### Agent settings on phones
 
-The conversation header shows a one-line summary (`.csum`: permissions · effort · read-only · ultracode) with **Configure**, which opens the settings as a vertical form in a sheet: model, permissions, effort, read-only, ultracode, automatic prompting, working directory and extra folders. The wide control strip (`.strip`) is hidden below 840px. Rename, Fresh session and Shut down move into the header's More actions sheet.
+The conversation header is a single line: project, folder and model (the name only on rail layouts, which have no top bar), the role and state tags, More actions, and an icon-only **Configure** whose tooltip carries the settings summary (`.csum`: permissions · effort · read-only · ultracode). Reply suggestions sit in one sideways-scrolling row, and the usage budget strip keeps to one line. **Configure** opens the settings as a vertical form in a sheet: model, permissions, effort, read-only, ultracode, automatic prompting, working directory and extra folders. The wide control strip (`.strip`) is hidden below 840px. Rename, Fresh session and Shut down move into the header's More actions sheet.
 
 ### History and analytics
 

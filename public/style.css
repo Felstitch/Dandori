@@ -654,11 +654,20 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
 .chead .csum { display: none; }
 /* phone shell (every profile but lay-desktop; see public/layout.js) */
   html.shell-phone .chead .strip { display: none; }
-  html.shell-phone .chead .csum { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) 0; border-top: 1px solid var(--border-subtle); }
-  html.shell-phone .chead .csum > span { flex: 1; min-width: 0; color: var(--text-secondary); font-size: var(--fs-meta); }
+  /* one header line: the top bar already shows the name, the settings summary lives in Configure's tooltip and sheet */
+  html.shell-phone .chead { flex-direction: row; align-items: center; gap: var(--s1); padding: var(--s1) 0; }
+  html.shell-phone .chead .crow { flex: 1; min-width: 0; flex-wrap: nowrap; gap: var(--s1); }
+  html.shell-phone .chead .crow .ct { flex: 1 1 auto; } html.shell-phone .chead .crow .ct b { display: none; }
+  html.shell-rail .chead .crow .ct b { display: block; font-size: var(--fs-body); } /* rail layouts have no top bar to carry the name */
+  html.shell-phone .chead .crow .tag, html.shell-phone .chead .crow .state { flex: none; }
+  html.shell-phone .chead .csum { display: flex; flex: none; } html.shell-phone .chead .csum > span { display: none; }
+  html.shell-phone .chead .csum .btn { width: 36px; padding: 0; font-size: 0; gap: 0; justify-content: center; } html.shell-phone .chead .csum .btn .ic { margin: 0; }
+  /* reply suggestions: one row that scrolls sideways */
+  html.shell-phone .chat .csug { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; } html.shell-phone .chat .csug .sugbtn { flex: none; }
+  /* the budget strip: one line (the full text is in its tooltip and under Details) */
+  html.shell-phone #budgetbar > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   html.shell-phone .chead .sec { display: none !important; } html.shell-phone .chead .moreb { display: inline-grid; }
   html.shell-phone .chead .crow > a.iconbtn:first-child { display: none; } /* the top bar has Back */
-  html.shell-phone .chead .crow .ct b { white-space: normal; }
 
 
 
@@ -693,7 +702,7 @@ pre.brief { white-space: pre-wrap; background: var(--bg-recessed); border: 1px s
   /* full-screen composition for long directives */
   html.shell-phone .cin.expanded { position: fixed; inset: calc(var(--vvtop, 0px) + var(--mbar-h) + env(safe-area-inset-top)) 0 auto 0; height: calc(var(--vvh, 100dvh) - var(--mbar-h) - env(safe-area-inset-top)); z-index: 30; border-radius: 0; border-width: 1px 0 0; }
   html.shell-phone .cin.expanded textarea { flex: 1; max-height: none; min-height: 0; }
-  html.shell-phone .chead .crow { flex-wrap: wrap; row-gap: var(--s1); } html.shell-phone .chead .crow .ct { flex: 1 1 100%; } html.shell-phone .chead .crow .moreb { margin-left: auto; }
+
 
 
 
@@ -804,10 +813,6 @@ html.shell-rail.rail-left #peek.on .ppanel { transform: none; }
 /* short screens (folded landscape, any screen under 500px tall): the conversation header keeps to two short rows */
 @media (max-height: 500px) {
   html.shell-phone .chead .crow .ct > span { display: none; }
-  html.shell-phone .chead .crow { row-gap: 0; padding: 2px 0; }
-  html.shell-phone .chead .csum { padding: 2px 0; }
-  html.shell-phone .chead .csum .btn { width: 36px; padding: 0; font-size: 0; gap: 0; }
-  html.shell-phone .chead .csum .btn .ic { margin: 0; }
   /* B11 (tester): keep the history and the composer both on screen */
   html.shell-phone .chat #cplan { display: none; }
   html.shell-phone .chat .cfoot { gap: var(--s1); padding-top: var(--s1); }
