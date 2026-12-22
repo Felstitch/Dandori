@@ -392,7 +392,7 @@ function viewOverview() {
   const needYou = ag.filter(a => a.state === 'waiting' || (a.permRequests || []).length).length;
   const heavy = ag.filter(a => a.health?.suggestFresh && a.state !== 'asleep' && !a.replacedBy).length;
   if (!discoverCache) { discoverCache = []; api('GET', '/api/discover').then(d => { discoverCache = d; render(true); }).catch(() => {}); }
-  return `<div class="head"><div><h1>Overview</h1><div class="sub">${st.projects.length} projects · ${ag.length} agents · ${st.attention.length} items need attention</div></div><div class="grow"></div>
+  return `<div class="head"><div><h1>Overview</h1><div class="sub">${st.projects.length} projects · ${ag.length} agents · ${st.attentionTotal ?? st.attention.length} items need attention</div></div><div class="grow"></div>
     <button class="btn" data-act="addProject">${ic('plus', 14)}Project</button></div>
   <div class="kpis">
     <div class="kpi"><div class="l">Working</div><div class="v ${cnt('working') ? 'work' : ''}">${cnt('working')}</div><div class="s">${cnt('background') ? cnt('background') + ' in background · ' : ''}${cnt('idle')} idle · ${cnt('asleep')} asleep</div></div>
@@ -409,7 +409,7 @@ function viewOverview() {
       ${ag.length ? `<div class="tiles">${ag.slice().sort((x, y) => agentRank(x) - agentRank(y)).map(agentTile).join('')}</div>` : `<div class="empty"><b>No agents running</b>Start one with New agent.</div>`}
       ${st.app?.usage.show && S.acct.rows && S.acct.rows.length ? `<h2>Usage</h2><div class="panel">${usageMeter({ wide: true })}</div>` : st.usage && st.usage.limits && st.usage.limits.length ? `<h2>Plan usage <span class="note2">measured</span></h2><div class="panel col">${st.usage.limits.map(gauge).join('')}</div>` : ''}</div>
   </div>
-  <h2>Needs attention <span class="cnt">${st.attention.length || ''}</span></h2>
+  <h2>Needs attention <span class="cnt">${(st.attentionTotal ?? st.attention.length) || ''}</span></h2>
   ${st.attention.length ? `<div class="attn">${st.attention.slice(0, 14).map(attnItem).join('')}</div>` : `<div class="empty small"><b>All clear</b>Nothing needs you right now.</div>`}
   ${discoverCache.length ? `<h2>Folders your agents have worked in</h2><div class="grid sm">${discoverCache.slice(0, 9).map(d => `<div class="panel col"><div class="row"><b style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500">${esc(d.root.split(/[\\/]/).pop())}</b>${d.git ? '<span class="tag">git</span>' : ''}</div>
      <div class="faint mono" style="word-break:break-all">${esc(d.root)}</div><div class="muted small">${d.sessions} session${d.sessions > 1 ? 's' : ''} · last ${ago(d.lastAt)} ago</div>
