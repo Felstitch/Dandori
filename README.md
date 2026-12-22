@@ -93,6 +93,18 @@ Dandori can be used from your phone, also away from home, through **Tailscale**:
 
 Every request that comes through Tailscale must carry a paired device's key; everything else is refused. Paired devices are listed in Settings with **Revoke**. Remote access and pairing can only be changed on the PC. The PC has to be on with Dandori running (tray mode is fine). On a phone the layout adapts: a menu button opens the sidebar, and chats, boards and item windows use the full screen.
 
+### Talking to Dandori through Claude (voice calls too)
+
+**Settings → Claude connector → Let Claude use Dandori** (off by default) lets Claude chats, including voice calls on the phone, use Dandori: read what agents are doing, read their conversations and boards, add tasks, directives and bugs, and pass an instruction to a project's lead, which acts on it at once.
+
+Claude reaches it over the internet, so this is the one feature that publishes something publicly, and it is kept narrow:
+
+- It publishes a **separate listener** that answers only one secret address (`https://<your-pc>.<tailnet>.ts.net:10000/mcp/<secret>`) through Tailscale Funnel. Dandori's own pages and API are not published by it; phone access stays private to your Tailscale devices.
+- Its tools cannot stop or start agents, change permissions or models, or read files. Messages to leads are marked as coming from you through the connector.
+- Every call is listed under **Recent calls**; requests are rate limited. **New address** replaces the secret at once.
+
+To add it: turn it on, press **Copy**, then in Claude open **Settings → Connectors → Add custom connector**, name it Dandori and paste the address. The first time, Tailscale may ask you to allow Funnel for this PC (Dandori shows the link). The PC has to be on with Dandori running.
+
 ### Updates
 
 Dandori checks GitHub for a newer release at start-up and every 6 hours (Settings → Updates; can be switched off). When one exists, a banner at the top says **A newer version is available** with **Update**, **What's new** and a dismiss button. Nothing installs unless you press Update. In the desktop app, Update downloads the installer, verifies its size and published checksum, installs it silently and reopens Dandori; agents keep running in the background throughout. In a browser, or from a phone, the banner links to the release page instead. The check sends no personal data and needs the GitHub repository to be public.

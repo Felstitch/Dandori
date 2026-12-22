@@ -17,6 +17,7 @@ const usage = require('./lib/usage');
 const accounts = require('./lib/accounts');
 const providers = require('./lib/providers');
 const remote = require('./lib/remote');
+const connector = require('./lib/connector');
 const updater = require('./lib/update');
 const APP_VERSION = require('./package.json').version;
 const plugins = {}; // feature modules, loaded near the end of this file
@@ -929,6 +930,10 @@ route('POST', '/api/remote/pair', async () => {
   return { code, expires, url, qr: await require('qrcode').toString(url, { type: 'svg', margin: 1, color: { dark: '#0d0f14', light: '#ffffff' } }) };
 });
 route('DELETE', '/api/remote/devices/:id', ({ id }) => { remote.revoke(id); return { ok: true }; });
+// Claude connector (lib/connector.js): managed from the PC only, like the rest of /api/remote
+route('GET', '/api/remote/connector', () => connector.status());
+route('POST', '/api/remote/connector/enable', (q, b) => connector.enable(!!b.on));
+route('POST', '/api/remote/connector/rotate', () => connector.rotate());
 
 const MIME = { '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => handleRequest(req, res).catch(e => { console.error('request failed:', e && e.message); try { if (!res.headersSent) res.writeHead(500); res.end(); } catch {} }));
@@ -1006,6 +1011,10 @@ for (const name of ['ide', 'lead']) {
 
 // OpenRouter has no rolling 5-hour figure; sample each key's total so the meter can show one.
 usage.startSampling(5 * 60000);
+
+connector.init({ dataDir: store.DATA_DIR, port: PORT, version: APP_VERSION, tsBin: remote.tsBin, agentTool: a => ASSISTANT_TOOLS[a.tool] ? ASSISTANT_TOOLS[a.tool](a.args) : agentTool(a), deliver: deliverMessage, findProject: findProjectId,
+  projectNames: () => G().projects.map(p => p.name), projectName: pid => (projMeta(pid) || {}).name || pid,
+  leads: pid => liveAgents().filter(a => a.role === 'lead' && a.projectId === pid && !a.replacedBy) });
 
 const ready = new Promise((resolve, reject) => {
   server.once('error', reject);

@@ -2150,6 +2150,7 @@ function viewSettings() {
     ${srow('Start in the tray', 'When launched at startup, start in the tray without opening a window.', sw('startHidden', a.startHidden), 'sub ' + (IS_APP && a.launchAtStartup ? '' : 'off'))}
   </div>
   <h2>Phone &amp; remote access</h2>${remotePanel()}
+  <h2>Claude connector</h2>${connectorPanel()}
   <h2>Notifications</h2><div class="panel">
     ${IS_APP ? '' : srow('Notifications on this device', webDesc, `<label class="switch"><input type="checkbox" id="webnotify" ${webNotifyOn() ? 'checked' : ''}><i></i></label>`)}
     ${srow('Desktop notifications', 'Windows notifications from Dandori. Clicking one opens the agent or item it is about.', sw('notify.enabled', n.enabled), appOnly)}
@@ -2222,6 +2223,33 @@ function remotePanel() {
     ${t.loggedIn && rs.enabled && !t.serving ? `<div class="note">Tailscale isn't publishing Dandori yet. <button class="btn sm" data-act="remoteServe">Try again</button></div>` : ''}
     ${rs.enabled && t.serving ? srow('Pair a phone', 'Shows a QR code. Scan it with the phone (with Tailscale on), tap Pair, then use Share → Add to Home Screen to get the app icon. The code works once and expires in 10 minutes.', '<button class="btn pri" data-act="remotePair">Pair a phone</button>') : ''}
     ${rs.devices.length ? `<div class="srow"><div class="lbl"><b>Paired devices</b>${rs.devices.map(d => `<div class="devrow"><span>${esc(d.name)}</span><span class="faint small">paired ${fmtDay(d.createdAt)} · last used ${ago(d.lastSeen)} ago</span><button class="btn sm ghost danger" data-act="remoteRevoke" data-id="${d.id}">Revoke</button></div>`).join('')}</div></div>` : ''}
+  </div>`;
+}
+// ---------- Claude connector: Claude chats and voice calls use Dandori (lib/connector.js; PC only) ----------
+let cs = null, csAt = 0, csBusy = false;
+function loadConnector(force) {
+  if (S.state.client?.remote || csBusy || (!force && Date.now() - csAt < 8000)) return;
+  csBusy = true; csAt = Date.now();
+  api('GET', '/api/remote/connector').then(r => { cs = { ...r, note: cs && cs.note, enableUrl: cs && cs.enableUrl }; render(true); }).catch(e => { cs = { error: e.message }; render(true); }).finally(() => { csBusy = false; });
+}
+const CONNECTOR_TOOL = { dandori_state: 'Read the dashboard', read_agent: "Read an agent's conversation", overview: 'Read a board', list_tasks: 'List tasks', get_item: 'Read a task or bug', message_lead: 'Message a lead', create_task: 'Add a task', add_directive: 'Add a directive', report_issue: 'Report a bug', log: 'Write to the log' };
+function connectorPanel() {
+  if (S.state.client?.remote) return `<div class="panel"><div class="srow"><div class="lbl"><b>Managed on the PC</b><div class="muted small">The Claude connector can only be changed on the PC itself.</div></div></div></div>`;
+  loadConnector();
+  if (!cs) return '<div class="panel"><div class="srow muted small">Checking…</div></div>';
+  if (cs.error) return `<div class="panel"><div class="srow muted small">${esc(cs.error)}</div></div>`;
+  const live = cs.enabled && cs.funnel && cs.listening;
+  return `<div class="panel">
+    ${srow('Let Claude use Dandori', `Claude chats and voice calls, on your phone too, can see what your agents are doing, add tasks and pass instructions to project leads. Turning this on publishes one secret address to the internet through Tailscale Funnel (port ${cs.funnelPort}); Dandori's own pages stay private. It cannot stop agents, change their permissions or read your files.`,
+      `<label class="switch"><input type="checkbox" data-act-change="connectorToggle" ${cs.enabled ? 'checked' : ''} aria-label="Let Claude use Dandori"><i></i></label>`)}
+    ${!cs.tailscaleRunning ? '<div class="note">Tailscale isn\'t running on this PC. Set it up under Phone &amp; remote access first.</div>' : ''}
+    ${cs.note ? `<div class="note">Tailscale said: <span class="mono small">${esc(cs.note)}</span>${cs.enableUrl ? `<br>Funnel has to be allowed for this PC once: <a href="${esc(cs.enableUrl)}" target="_blank" rel="noopener">allow it in Tailscale</a>, then turn this off and on again.` : ''}</div>` : ''}
+    ${cs.enabled && !live && !cs.note ? '<div class="note">Not reachable yet: Tailscale Funnel is off for this address. Turn the switch off and on again.</div>' : ''}
+    ${cs.enabled && cs.url ? `<div class="srow"><div class="lbl"><b>Connector address</b><div class="muted small">Keep it private: anyone with it can use these tools. In Claude, open Settings → Connectors → Add custom connector, name it Dandori and paste this address. It then shows on your phone and in voice calls.</div>
+        <div class="mono small" style="margin-top:6px;overflow-wrap:anywhere;color:var(--text-primary)">${esc(cs.url)}</div></div>
+        <div style="display:flex;gap:var(--s2);flex:none"><button class="btn sm" data-act="connectorCopy">${ic('copy', 13)}Copy</button><button class="btn sm ghost" data-act="connectorRotate" title="Make a new address; the old one stops working">${ic('refresh-cw', 13)}New address</button></div></div>` : ''}
+    ${cs.enabled ? srow('What Claude can do', esc(cs.tools.map(t => CONNECTOR_TOOL[t] || t).join(' · ')), '') : ''}
+    ${cs.enabled || (cs.log || []).length ? `<div class="srow"><div class="lbl"><b>Recent calls</b>${(cs.log || []).length ? cs.log.map(l => `<div class="devrow"><span>${esc(CONNECTOR_TOOL[l.tool] || l.tool)}${l.project ? ' · ' + esc(l.project) : ''}${l.text ? ` <span class="faint">${esc(l.text.slice(0, 90))}</span>` : ''}</span>${l.ok ? '' : `<span class="state" style="--c:var(--status-error)" title="${esc(l.error || '')}">Failed</span>`}<span class="faint small">${ago(l.at)} ago</span></div>`).join('') : '<div class="muted small">None yet.</div>'}</div></div>` : ''}
   </div>`;
 }
 async function saveSetting(key, value) {
@@ -2528,6 +2556,8 @@ const ACT = {
   reloadItem() { const o = S.openItem; if (o && o.pending) itemModal(o.kind, o.pending); },
   async asNew() { S.state.assistantCurrent = null; await api('POST', '/api/assistant/current', { sessionId: null }).catch(() => {}); closeChat(); location.hash = '#/assistant/new'; },
   remoteRefresh() { loadRemote(true); },
+  connectorCopy() { if (cs && cs.url) navigator.clipboard.writeText(cs.url).then(() => toast('Address copied'), fail); },
+  async connectorRotate() { if (!await confirmBox('Make a new connector address?', 'The current address stops working at once. You will need to paste the new one into Claude\'s connector settings.', 'New address', true)) return; try { cs = { ...(await api('POST', '/api/remote/connector/rotate')), note: null }; toast('New address made'); render(true); } catch (e) { fail(e); } },
   async remoteServe() { try { const r = await api('POST', '/api/remote/enable', { on: true }); rs = { ...rs, enabled: r.enabled, tailscale: r.tailscale, serveNote: serveNote(r.serve) }; render(true); } catch (e) { fail(e); } },
   async remotePair() {
     try {
@@ -2633,6 +2663,11 @@ document.addEventListener('change', e => {
   if (el.dataset.appear) { const k = el.dataset.appear; setAppearance({ [k]: k === 'scale' ? Number(el.value) : k === 'collapsed' ? el.value === '1' : el.value }); toast('Appearance updated'); render(true); return; }
   if (el.dataset.prod) { api('POST', `/api/sessions/${el.dataset.prod}/prod`, { enabled: el.checked }).then(() => { toast(el.checked ? 'Auto-prod on' : 'Auto-prod off'); poll(); }).catch(fail); }
   if (el.dataset.prodmin) { api('POST', `/api/sessions/${el.dataset.prodmin}/prod`, { minutes: el.value }).then(() => { toast(`Interval set to ${el.value} min`); poll(); }).catch(fail); }
+  if (el.dataset.actChange === 'connectorToggle') {
+    el.disabled = true;
+    api('POST', '/api/remote/connector/enable', { on: el.checked }).then(r => { cs = r; toast(r.enabled ? 'Claude connector on' : 'Claude connector off'); render(true); }).catch(e => { fail(e); loadConnector(true); });
+    return;
+  }
   if (el.dataset.actChange === 'remoteToggle') {
     el.disabled = true;
     api('POST', '/api/remote/enable', { on: el.checked }).then(r => { rs = { ...rs, enabled: r.enabled, tailscale: r.tailscale, serveNote: r.enabled ? serveNote(r.serve) : '' }; toast(r.enabled ? 'Remote access on' : 'Remote access off'); render(true); }).catch(e => { fail(e); loadRemote(true); });
