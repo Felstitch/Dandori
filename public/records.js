@@ -56,7 +56,12 @@ function diffHtml(rows, ctx = 3) {
   if (gap) out += diffRow('@', `${gap} unchanged line${gap > 1 ? 's' : ''}`);
   return `<div class="diffv">${out}</div>`;
 }
-const patchHtml = p => `<div class="diffv">${p.replace(/\n$/, '').split('\n').filter(l => !/^(diff --git|index |--- |\+\+\+ )/.test(l)).map(l => l.startsWith('@@') ? diffRow('@', l) : diffRow(l[0] === '+' || l[0] === '-' ? l[0] : ' ', l.slice(1))).join('')}</div>`;
+// git's header lines are dropped up to the first hunk; a file with none (binary, rename, mode change) shows what git says
+const patchHtml = p => {
+  const ls = p.replace(/\r?\n$/, '').split(/\r?\n/); const at = ls.findIndex(l => l.startsWith('@@'));
+  if (at < 0) return `<div class="diffv">${ls.filter(l => l && !/^(diff --git|index )/.test(l)).map(l => diffRow(' ', l)).join('') || diffRow(' ', 'No text changes')}</div>`;
+  return `<div class="diffv">${ls.slice(at).map(l => l.startsWith('@@') ? diffRow('@', l.replace(/^@@ (.*?) @@/, '$1')) : l[0] === '\\' ? diffRow(' ', l.slice(2)) : diffRow(l[0] === '+' || l[0] === '-' ? l[0] : ' ', l.slice(1))).join('')}</div>`;
+};
 
 // ================= DIRECTIVES (DIR-01, DIR-02) =================
 const RD = { q: '', sel: {}, shut: new Set(), tab: 'doc', page: 'list', detail: false, ver: {}, cmp: null };
@@ -331,7 +336,7 @@ function commitTasks(b, commits) {
   return map;
 }
 function pCommits(d, meta) {
-  const L = commitLoad(meta.id); if (!L.commits) return L.error ? `<div class="empty"><b>No commit history</b>${esc(L.error)}</div>` : '<div class="muted">Loading commits</div>';
+  const L = commitLoad(meta.id); if (!L.commits) return L.error ? `<div class="empty"><b>${/not a git repository|No repository folder/.test(L.error) ? 'No commit history' : 'Couldn\'t read the commits'}</b>${esc(L.error)}</div>` : '<div class="muted">Loading commits</div>';
   const b = d.board, tt = Object.fromEntries(b.tasks.map(t => [t.id, t])); const links = commitTasks(b, L.commits); const typeOf = c => c.merge ? 'merge' : links.get(c.hash).size ? 'impl' : 'other';
   const q = RC.q.trim().toLowerCase(), from = recDate(RC.from), to = recDate(RC.to); const at = c => Date.parse(c.at);
   const list = L.commits.filter(c => { const ts = [...links.get(c.hash)]; return (!q || [c.hash, c.subject, c.author, c.branch, ...ts].some(v => String(v || '').toLowerCase().includes(q))) && (!RC.task || ts.includes(RC.task)) && (!RC.agent || ts.some(t => tt[t].assignee === RC.agent)) && (!RC.branch || c.branch === RC.branch) && (!RC.type || typeOf(c) === RC.type) && (!from || at(c) >= from) && (!to || at(c) < to + 86400000); });
@@ -352,7 +357,7 @@ function pCommits(d, meta) {
   return `<div class="recbar ${recFOpen ? 'fopen' : ''}"><div class="seg" role="group" aria-label="Commits view">${[['all', 'All commits'], ['task', 'By task']].map(([k, l]) => `<button class="btn sm ${RC.view === k ? 'on' : ''}" data-r="cView" data-v="${k}" aria-pressed="${RC.view === k}">${l}</button>`).join('')}</div>${recSearch('cq', RC.q, 'Search message, hash, author, branch')}
     ${recSel('ctask', RC.task, 'Task', [['', 'Any task'], ...linkedTasks.map(t => [t.id, clipTxt(`${t.id} ${t.title}`, 50)])])}${recSel('cagent', RC.agent, 'Agent assigned to the linked task', [['', 'Any task agent'], ...assignees.map(a => [a, agentNameOf(a)])])}${recSel('cbranch', RC.branch, 'Branch', [['', 'Any branch'], ...branches.map(x => [x, x])])}${recSel('ctype', RC.type, 'Kind of commit', [['', 'Any kind'], ...Object.entries(CTYPE).map(([k, v]) => [k, v[0]])])}
     <label class="recd">From<input type="date" data-rf="cfrom" value="${RC.from}"></label><label class="recd">To<input type="date" data-rf="cto" value="${RC.to}"></label>${on ? '<button class="btn sm ghost" data-r="cClear">Clear</button>' : ''}</div>
-    <p class="faint small recnote">${on ? `${list.length} shown. ` : ''}${uniq.length} commits in the last ${L.days} days across all branches, ${nLinked} linked to a task. Merges and rebased copies are listed but not counted.${L.truncated ? ` Only the newest ${L.max} are read.` : ''} The author is the git identity, which agents may share; the agent filter uses the linked task's assignee.</p>${body}`;
+    <p class="faint small recnote">${on ? `${list.length} shown. ` : ''}${uniq.length} commit${uniq.length === 1 ? '' : 's'} in the last ${L.days} days across all branches, ${nLinked} linked to a task. Merges and rebased copies are listed but not counted.${L.truncated ? ` Only the newest ${L.max} are read.` : ''} The author is the git identity, which agents may share; the agent filter uses the linked task's assignee.</p>${body}`;
 }
 function commitDetail(pid, c, b, tt, ts) {
   const k = pid + c.hash, x = RC.det[k];

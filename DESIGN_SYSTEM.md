@@ -820,7 +820,7 @@ Code in `public/crew.js`.
 
 - **Organisation** (`.orgt`, `.orgtree`, `.onode`): a lead and the agents it started, only from recorded lead and team data. An agent marked as a lead with no team record, and agents without a lead, get their own flat groups. Never infer a relationship from a name.
 - **Session details** (`.insp`): docked beside the conversation from 1180px, a bottom sheet below that. Rows are `.ir`; an unknown value is `—` or says why. CPU is measured for all agents together and labelled so.
-- **Senders** (`.je.user.from-lead`, `.from-sys`): messages from the lead or from Dandori itself are never labelled as yours. A message not delivered yet is `.pending.queued`, a failed one `.pending.failed` with a way to retry.
+- **Senders** (`.je.user.from-lead`, `.from-sys`): messages from the lead or from Dandori itself are never labelled as yours. A message not delivered yet is `.pending.queued`, a failed one `.pending.failed` with the reason and a Dismiss button (its text goes back to the composer when that is empty).
 
 ### Workspace scope and worktree guard
 

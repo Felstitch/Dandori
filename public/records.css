@@ -142,7 +142,7 @@ html:not(.shell-phone) .cin textarea { min-height: 62px; }
 }
 @media (max-width: 599.98px) {
   .recq { flex: 1 1 100%; } .recbar select, .monhead select { flex: 1 1 40%; max-width: none; } .recd { flex: 1 1 40%; } .recd input { flex: 1; min-width: 0; }
-  .cr1 { grid-template-columns: 28px minmax(0, 1fr) auto; } .cr1 .cs { grid-column: 2 / -1; grid-row: 2; } .cw { flex-direction: row; gap: var(--s2); } .cw > span { display: none; } .cdet { padding-left: var(--s3); padding-right: var(--s3); } .cdl { grid-template-columns: minmax(0, 1fr); gap: 0; } .cdl dd { margin-bottom: var(--s2); }
+  .cr1 { grid-template-columns: 28px minmax(0, 1fr) auto; } .cr1 > :first-child { grid-row: 1 / span 2; } .cr1 .cs { grid-column: 2 / -1; grid-row: 2; } .cw { flex-direction: row; gap: var(--s2); } .cw > span { display: none; } .cdet { padding-left: var(--s3); padding-right: var(--s3); } .cdl { grid-template-columns: minmax(0, 1fr); gap: 0; } .cdl dd { margin-bottom: var(--s2); }
 }
 html.shell-phone .recbar select, html.shell-phone .monhead select, html.shell-phone .recq, html.shell-phone .recd input { min-height: 44px; font-size: 16px; }
 html.shell-phone .recf:has(~ select, ~ .recd) { display: inline-flex; } html.shell-phone .recbar:has(.recf):not(.fopen) .recf ~ select, html.shell-phone .recbar:has(.recf):not(.fopen) .recd { display: none; } html.shell-phone .recbar:has(.recf ~ select, .recf ~ .recd) .recq { flex: 1 1 180px; }
