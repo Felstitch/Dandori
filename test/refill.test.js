@@ -28,3 +28,10 @@ test('uses the agent\'s own account (and per-group rows like antigravity-x:gemin
   const r = [...rows(100), { accountId: 'antigravity-x:gemini', limits: [{ percent: 10, resetsAt: T + H }] }];
   assert.strictEqual(decide(st({ limitedAt: T - H }), run, r, T).resume, true);
 });
+test('a note that could not be delivered is retried with growing gaps, then not at all', () => {
+  const { failed, resumed, MAX_TRIES } = require('../lib/refill');
+  const s = st({ limitedAt: T - H }); let now = T; const tries = [];
+  for (let m = 0; m < 120; m++, now += 60000) if (decide(s, idle, rows(3), now).resume) { tries.push((now - T) / 60000); failed(s, new Error('This account is paused by the usage budget'), now); }
+  assert.deepStrictEqual(tries, [0, 2, 6, 14, 30]); assert.strictEqual(tries.length, MAX_TRIES); assert.match(s.error, /gave up after 5 tries/);
+  resumed(s, now); assert.strictEqual(s.failures, 0); assert.strictEqual(s.limitedAt, null);
+});

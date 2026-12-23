@@ -100,7 +100,7 @@ Every request that comes through Tailscale must carry a paired device's key; eve
 - **Containment.** Dandori records every process an agent starts, with the agent that owns it. A background loop, wrapper or soak script keeps its owner after the shell that started it has ended, and so does everything it launches later. Process ids are matched with their start time, so a reused id is never mistaken for an agent's process.
 - **Stopping an agent kills everything it started**, not only the processes still under it.
 - **Clean up after agents** (on by default): when an agent ends any other way (crash, host restart, closed in the Claude app), whatever it left running is killed 10 seconds later.
-- **Stop everything** (top bar, phone bar and the command palette): stops every agent and kills every process they started, repeating for 10 seconds so respawning loops die too. Dandori then holds: no auto-prod, no resume after a usage limit, no host-restart resume, and leads and the Claude connector cannot start or message agents. You can still launch and message agents yourself. **Resume** (in the red strip) ends the hold and, if you choose, tells each stopped agent what happened so it checks where it was cut off and carries on.
+- **Stop everything** (top bar, phone bar and the command palette): stops every agent and kills every process they started, repeating for 10 seconds so respawning loops die too. Dandori then holds: no auto-prod, no resume after a usage limit, no host-restart resume, no reply suggestions, and leads and the Claude connector cannot start or message agents. You can still launch and message agents yourself. **Resume** (in the red strip) ends the hold and, if you choose, tells each stopped agent what happened so it checks where it was cut off and carries on.
 - **CPU limit** (on by default, 50%): each agent tree gets at most that share of the PC's CPU and runs below normal priority, so a runaway test slows down instead of freezing the PC. Windows enforces it with job objects. Overview shows current use against the limit.
 
 Only the main Dandori (port 4317) touches agent processes; a sandbox never moves or kills your agents.
@@ -324,7 +324,7 @@ Tick **Auto-prod** on an agent and set an interval in minutes (1 to 1,440; the d
 Rules:
 - It **never prods an agent that is working or waiting on your answer**.
 - After a `NO_WORK` reply it **pauses until the project board changes** (new tasks, stage changes, issues), so it doesn't spend usage asking the same question. The control shows "paused" with the agent's reason.
-- Each prod is logged in the project's activity feed, and the control shows how many prods have been sent.
+- Each delivered prod is logged in the project's activity feed, and the control shows how many prods have been sent. The prods' own log entries do not count as a board change. A prod that cannot be delivered is retried after twice the interval, then four times, and so on (at most a day apart).
 - **Only dashboard-launched agents** can be prodded, including stopped ones, which are resumed. An idle Claude app session can only be started from the app, so the control is disabled on those.
 
 ### Task briefs
@@ -532,19 +532,28 @@ Installs that started under the app's earlier name keep using `~/.devboard`. Set
 | Path | Contents |
 |---|---|
 | `global.json` | Project list; session→project assignments; agent notes; inboxes; launched agents; dismissed attention items; file claims; CLI login status |
-| `projects/<id>.json` | Each project's board: directives, systems, tasks, issues, activity log (last 2,000 events) |
+| `projects/<id>.json` | Each project's board: directives, systems, tasks, issues, activity log (last 2,000 events), each directive's last 20 wordings |
+| `projects/<id>.archive.jsonl` | Older activity-log events and directive wordings, moved here from the board file instead of being deleted |
+| `usage-history.jsonl`, `usage-history.archive.jsonl` | Usage-limit samples for the budget and history charts (last 180 days; older samples in the archive) |
 | `transcript-index.json` | Cached transcript totals |
 | `runs/` | Per-launch tool configuration for dashboard-launched agents |
 | `host-runs.json`, `host.token` | The agent host's saved state and its access token |
-| `suggest/`, `uploads/` | Working folder for reply suggestions; images you sent to Claude app sessions |
+| `suggest/`, `uploads/` | Reply suggestions (working folder, and `cache.json` with the last 300 so a turn is never asked about twice); images you sent to Claude app sessions |
 | `bin/` | The copies of the hook and tool scripts that Claude actually runs (refreshed each time the dashboard starts) |
 
-Removing a project archives its board file instead of deleting it.
+Removing a project archives its board file instead of deleting it. Board and global files are written atomically (a temporary file, flushed, then renamed). If a file exists but cannot be read, Dandori never treats it as empty: an unreadable `global.json` stops the start, and an unreadable board is shown empty and refuses changes; a copy of the damaged file is kept next to it (`.corrupt-<time>`).
 
 ### Code
 | File | Role |
 |---|---|
-| `server.js` | HTTP server and API, attention feed, task briefs, test runner, agent tool calls, project discovery |
+| `server.js` | The API routes, access policy, attention feed, test runner, timers for the automations, project discovery |
+| `lib/http.js` | Router, JSON bodies and replies, the page's files and bundled libraries |
+| `lib/persist.js` | Atomic JSON writes, reads that refuse damaged files, append-only archives |
+| `lib/settings.js` | App settings: defaults and validation |
+| `lib/board-tools.js` | The agents' board tools and task briefs |
+| `lib/prods.js`, `lib/refill.js`, `lib/host-restart.js` | Auto-prod, resume after a usage limit, restart the agent host when idle (fixed notes, bounded retries) |
+| `lib/suggest.js` | Reply suggestions (one Haiku call per agent turn, cached, held by the kill switch) |
+| `lib/budget.js`, `lib/usage-history.js` | Usage budget decisions; the usage history file |
 | `lib/store.js` | Board storage, IDs, change history, completion/effort/ETA calculations, markdown import, inboxes |
 | `lib/agents.js` | Session registry, transcript index, live detail, health scoring, statuses, project mapping, history, handoff briefs |
 | `lib/git.js` | Worktrees, ahead/behind, changes, merge-conflict detection, overlaps, commits, worktree creation |
