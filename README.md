@@ -48,13 +48,17 @@ A project can have one **Lead**: an agent that runs the project's work through a
 
 - **How many agents it may run at once.** The limit is enforced; the lead stops finished agents to free slots.
 - **Manage only** or **Manage + develop.** Manage only turns off the lead's file-editing tools so it coordinates and delegates; Manage + develop lets it also write code. (Manage only is a strong instruction plus disabled edit tools, not a sandbox: the shell could still change files.)
-- Model, effort, and whether Dandori nudges it to look for work when it has been idle (keep busy).
+- Model, effort, and whether Dandori nudges it to look for work when it has been idle (keep busy). Keep busy is off by default; when on, the nudge comes after at least an hour idle.
 
 The lead reads the board, picks well-scoped work, starts agents (each in its own git worktree by default), assigns tasks, reads their conversations and keeps the board accurate. It never marks tasks validated; that stays with you. Pause it to stop new agents starting; dismiss it to remove the role (optionally stopping its team).
 
 **Names.** The lead's agents get stable call-signs from the project's initials and a number (`GIS-03`, `TG-01`), optionally with a short role (`GIS-03 · Frontend`). They are never named after a task, because agents move between tasks; what each one is **working on** is shown separately on its panel, in the sidebar and in its chat, and always follows the board. Any agent can be renamed with the pencil button (display name only; *Use original name* undoes it).
 
 **Heavy agents refresh themselves.** When a team agent's session grows heavy (the same signal as the *Handover* flag on its panel), Dandori swaps it for a fresh session as soon as it is idle: same call-sign, folder, branch, task, model and permissions, continuing from a handover brief built from the old conversation. The task's assignee moves to the new session, and the heavy session is shut down and removed from Dandori (its transcript stays on disk and in History). This happens without spending a lead turn. Toggle it with **Refresh heavy agents automatically** on the Lead panel (on by default).
+
+**So does the lead.** When the lead itself is idle and its context has passed about 250k tokens, Dandori starts a fresh lead session from a handover brief and moves the lead role to it. Its settings, team limit, accounts, team and pause stay as they were. Turn this off with the same auto-fresh setting.
+
+**How runs end.** Every Dandori-launched run records how it ended: *Stopped* (by the user, the lead, the kill switch, a host restart or Dandori), *Usage limit*, *Finished*, or *Failed (exit N)*. On Windows a forced stop ends the process with exit 1; that reads as Stopped, not as a failure. The attention feed lists only runs that failed with nobody asking them to stop. Older runs are read from their logs (a "Stopping…" line means stopped). Agent host v14 records this; an older host still running works, with stops known only from the dashboard's own record.
 
 **Completion phrase (saves usage).** Team agents are told to end their final message with `Task T12 Complete` (their task id) on a line of its own once the work is done and verified. Dandori watches for that line without using any model: it reads only the new part of each team agent's conversation file every few seconds. Only that line wakes the lead, with the message "An agent has completed it's task." and the agent's name. Several completions while the lead is busy arrive as one message; each task fires once. Nothing else (an agent going idle, stopping or asking something) wakes the lead, so when it is active it checks team status itself.
 

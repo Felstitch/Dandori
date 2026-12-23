@@ -15,7 +15,7 @@ const codexDriver = require(path.join(__dirname, 'codex-driver.js'));
 // Antigravity agents (agy acp); also copied next to this file.
 const agyDriver = require(path.join(__dirname, 'agy-driver.js'));
 
-const VERSION = 13;
+const VERSION = 14;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // ~/.dandori, or the older ~/.dandori if that's where an existing install keeps its data
 const DATA_DIR = (process.env.DANDORI_DIR || process.env.DEVBOARD_DIR || (fs.existsSync(path.join(os.homedir(), '.devboard')) && !fs.existsSync(path.join(os.homedir(), '.dandori')) ? path.join(os.homedir(), '.devboard') : path.join(os.homedir(), '.dandori')));
@@ -52,7 +52,7 @@ try {
   for (const r of saved.runs || []) {
     if (!r.sessionId && !r.alive) continue;
     if (Date.now() - (r.startedAt || 0) > 7 * 86400000) continue;
-    runs.set(r.id, { ...r, alive: false, busy: false, pending: [], proc: null, endedAt: r.endedAt || Date.now(),
+    runs.set(r.id, { ...r, alive: false, busy: false, pending: [], proc: null, endedAt: r.endedAt || Date.now(), ...(r.alive && !r.stopReq ? { stopReq: { by: 'host restart', at: Date.now() } } : {}),
       log: [...(r.log || []), ...(r.alive ? [{ at: Date.now(), kind: 'info', text: 'The agent host restarted, which ended this agent. Send a message to resume the same conversation.' }] : [])] });
   }
 } catch {}
@@ -164,8 +164,9 @@ function onEvent(run, ev) {
     run.pending = []; run.busy = false; run.statusSince = Date.now(); run.cost = ev.total_cost_usd ?? run.cost;
     if (ev.is_error || /not logged in/i.test(ev.result || '')) {
       push(run, { kind: 'error', text: ev.result || ev.subtype });
+      if (USAGE_LIMIT.test(ev.result || '')) run.usageHit = Date.now();
       if (ownLogin(run) && /not logged in|login/i.test(ev.result || '')) auth = { checked: Date.now(), ok: false, message: ev.result };
-    } else { push(run, { kind: 'done', text: `Turn finished${ev.total_cost_usd != null ? ` · $${ev.total_cost_usd.toFixed(2)}` : ''}` }); if (ownLogin(run)) auth = { checked: Date.now(), ok: true, message: '' }; }
+    } else { run.usageHit = null; push(run, { kind: 'done', text: `Turn finished${ev.total_cost_usd != null ? ` · $${ev.total_cost_usd.toFixed(2)}` : ''}` }); if (ownLogin(run)) auth = { checked: Date.now(), ok: true, message: '' }; }
     persist();
   }
 }
@@ -190,8 +191,10 @@ function send(id, text, images, secretEnv) {
   return run;
 }
 
-function stop(id) {
+// Who asked for a stop is recorded, so a forced stop (on Windows taskkill ends the process with exit 1) never reads as a failure.
+function stop(id, o = {}) {
   const run = runs.get(id); if (!run || !run.alive) return;
+  run.stopReq = { by: String(o.by || 'dandori').slice(0, 60), ...(o.reason ? { reason: String(o.reason).slice(0, 120) } : {}), at: Date.now() };
   push(run, { kind: 'info', text: 'Stopping…' });
   if (process.platform === 'win32') execFile('taskkill', ['/pid', String(run.pid), '/T', '/F'], { windowsHide: true }, () => {});
   else run.proc.kill('SIGTERM');
@@ -201,7 +204,7 @@ function stop(id) {
 const BOARD_BLOCK = /^You are an agent managed from the user's Dandori dashboard[\s\S]*?instructions there\./;
 async function reconfigure(id, { permissionMode, readOnly, addDirs, systemPrompt, projectId, boardPrompt }) {
   const run = runs.get(id); if (!run) throw new Error('No such agent');
-  if (run.alive) { stop(id); await Promise.race([run.exited, new Promise(r => setTimeout(r, 8000))]); }
+  if (run.alive) { stop(id, { by: 'dandori', reason: 'restarted with new settings' }); await Promise.race([run.exited, new Promise(r => setTimeout(r, 8000))]); }
   if (permissionMode) run.permissionMode = permissionMode;
   if (readOnly !== undefined) run.readOnly = !!readOnly;
   if (Array.isArray(addDirs)) run.addDirs = addDirs.filter(Boolean);
@@ -294,8 +297,18 @@ function importRuns(list) {
   fresh = false; persist(); return { imported: n };
 }
 
+// How a run ended: stopped (by whom), usage limit, finished (exit 0) or failed (exit N). null while it runs.
+const USAGE_LIMIT = /usage limit|rate limit|limit reached|out of (extra )?usage|credit balance|quota/i;
+function endOf(r) {
+  if (r.alive) return null;
+  if (r.stopReq) return { kind: 'stopped', by: r.stopReq.by, ...(r.stopReq.reason ? { reason: r.stopReq.reason } : {}) };
+  if (r.usageHit) return { kind: 'usage' };
+  if (r.exitCode === 0) return { kind: 'finished' };
+  if (r.exitCode != null) return { kind: 'failed', code: r.exitCode };
+  return null;
+}
 function summary(r) {
-  return { ...strip(r), bin: undefined, systemPrompt: undefined, mcp: undefined, waiters: undefined, env: undefined,
+  return { ...strip(r), end: endOf(r), bin: undefined, systemPrompt: undefined, mcp: undefined, waiters: undefined, env: undefined,
     pending: (r.pending || []).map(p => ({ ...p, input: p.toolName === 'AskUserQuestion' ? p.input : undefined, inputText: JSON.stringify(p.input, null, 1).slice(0, 4000) })),
     lastLog: r.log.slice(-1)[0] || null };
 }
@@ -311,7 +324,7 @@ const routes = {
 const runRoutes = {
   'GET': (r) => ({ ...summary(r), log: r.log }),
   'POST send': (r, b) => summary(send(r.id, b.text || '', b.images, b.secretEnv)),
-  'POST stop': (r) => { stop(r.id); return { ok: true }; },
+  'POST stop': (r, b) => { stop(r.id, b); return { ok: true }; },
   'POST interrupt': (r) => { interrupt(r.id); return { ok: true }; },
   'POST flags': (r, b) => setFlags(r.id, b),
   'POST reconfigure': async (r, b) => summary(await reconfigure(r.id, b)),

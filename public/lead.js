@@ -164,8 +164,8 @@ function leadPanel(pid) {
         <div class="h">${used} running · ${Math.max(0, max - used)} free${used > max ? ' · over the limit, the lead will stop some' : ''}</div></div>
       <div><span class="k">Keep busy</span>
         <div class="kb"><label class="switch" title="Nudge the lead to look for work when it has been idle"><input type="checkbox" data-lead-keep="${esc(pid)}" ${L.keepBusy ? 'checked' : ''}><i></i></label>
-          after <select data-lead-min="${esc(pid)}" ${L.keepBusy ? '' : 'disabled'}>${[5, 10, 15, 30, 60].map(n => `<option value="${n}" ${L.prodMinutes === n ? 'selected' : ''}>${n} min</option>`).join('')}</select> idle</div>
-        <div class="kb" style="margin-top:6px"><label class="switch" title="When a team agent's session gets heavy, continue it in a fresh session (same name, folder, branch and task) and remove the heavy one"><input type="checkbox" data-lead-fresh="${esc(pid)}" ${L.autoFresh !== false ? 'checked' : ''}><i></i></label> Refresh heavy agents automatically</div>
+          after <select data-lead-min="${esc(pid)}" ${L.keepBusy ? '' : 'disabled'}>${[...new Set([L.prodMinutes || 60, 60, 90, 120, 180, 240])].sort((x, y) => x - y).map(n => `<option value="${n}" ${(L.prodMinutes || 60) === n ? 'selected' : ''}>${n} min</option>`).join('')}</select> idle</div>
+        <div class="kb" style="margin-top:6px"><label class="switch" title="When a team agent's session gets heavy, or the lead's passes about 250k tokens, continue it in a fresh session (same name, folder, branch, task and lead settings) and remove the heavy one"><input type="checkbox" data-lead-fresh="${esc(pid)}" ${L.autoFresh !== false ? 'checked' : ''}><i></i></label> Refresh heavy agents and the lead automatically</div>
         <div class="h">${!L.keepBusy ? 'Off: the lead only acts when an agent reports back or you message it.' : L.prodPaused ? 'Resting: it found no work. It wakes when the board changes.' : pr && pr.count ? `Nudged ${pr.count}× so far.` : 'Checks the board for new work when idle.'}</div></div>
     </div>
     ${leadAccountsRow(pid, L)}
@@ -261,7 +261,7 @@ function leadAppointModal(pid) {
       <label>Effort<select name="effort">${effortOpts(def.effort)}</select></label>
     </div>
     ${(S.accounts?.accounts || []).filter(a => a.canRun).length > 1 ? leadAccountFields({ accounts: null, defaultAccount: '' }) : ''}
-    <div class="leadkb"><label class="switch"><input type="checkbox" name="keepBusy" checked><i></i></label> Keep it busy: after <select name="prodMinutes">${[5, 10, 15, 30, 60].map(n => `<option value="${n}" ${n === 15 ? 'selected' : ''}>${n} min</option>`).join('')}</select> idle, nudge it to look for more work</div>
+    <div class="leadkb"><label class="switch"><input type="checkbox" name="keepBusy"><i></i></label> Keep it busy: after <select name="prodMinutes">${[60, 90, 120, 180, 240].map(n => `<option value="${n}" ${n === 60 ? 'selected' : ''}>${n} min</option>`).join('')}</select> idle, nudge it to look for more work</div>
     <label>Notes for the lead <span class="hint">optional: priorities, areas to leave alone, how to test</span><textarea name="instructions" placeholder="e.g. Focus on the open bugs first. Run npm test before marking anything tested."></textarea></label>
     <div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button type="button" class="btn pri" data-act="leadAppointGo">${ic('user-cog', 14)} Appoint lead</button></div>
   </div>`, true);
@@ -293,7 +293,7 @@ Object.assign(ACT, {
     const v = n => (f.querySelector(`[name=${n}]`) || {}).value;
     const promote = $('.leadsrc .opt.on', f).dataset.v === 'promote';
     const body = { maxAgents: Number(v('maxAgents')) || 3, mode: $('[data-act=leadModeSel].on', f).dataset.v, keepBusy: f.querySelector('[name=keepBusy]').checked,
-      prodMinutes: Number(v('prodMinutes')) || 15, instructions: (v('instructions') || '').trim() };
+      prodMinutes: Number(v('prodMinutes')) || 60, instructions: (v('instructions') || '').trim() };
     const acc = leadAccountValue(f); if (acc.error) return toast(acc.error, true); Object.assign(body, acc);
     if (promote) { body.sessionId = v('sessionId'); if (!body.sessionId) return toast('Pick an agent to promote', true); }
     else { body.model = v('model'); body.effort = v('effort'); }
