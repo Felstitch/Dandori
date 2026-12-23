@@ -8,6 +8,11 @@ const STAGE_LABEL = { todo: 'To do', in_progress: 'In progress', implemented: 'I
 // background: the turn is over but a background task it started (a build, a test run, a long command) is still running
 const STATE = { working: ['Working', 'var(--status-working)'], background: ['In background', 'var(--status-info)'], waiting: ['Awaiting input', 'var(--status-attention)'], idle: ['Idle', 'var(--status-idle)'], asleep: ['Asleep', 'var(--status-idle)'], stopped: ['Stopped', 'var(--text-disabled)'] };
 const stateOf = a => (a.permRequests || []).length ? ['Awaiting approval', 'var(--status-attention)'] : STATE[a.state] || STATE.idle;
+// permission modes: [short label, what it means]. Only bypassPermissions runs every action unasked; it is flagged wherever an agent is shown.
+const PERM_MODE = { bypassPermissions: ['No permission checks', 'Runs every action without asking'], auto: ['Auto', 'Approves safe actions, asks about the rest'], acceptEdits: ['Edit files', 'Edits files freely, asks before commands'], plan: ['Plan only', 'Reads and plans, changes nothing'], default: ['Asks first', 'Asks before edits and commands'] };
+const permLabel = m => m ? (PERM_MODE[m] || [m])[0] : 'Unknown';
+const isBypass = a => !!a && a.permissionMode === 'bypassPermissions';
+const permFlag = (a, short) => isBypass(a) ? `<span class="riskflag" title="${a.readOnly ? 'Runs every action without asking; file-editing tools are off' : 'This agent runs every action without asking'}">${ic('shield-alert', 12)}${short ? 'No checks' : 'No permission checks'}</span>` : '';
 const S = { expanded: new Set(), state: null, proj: {}, route: { view: 'overview' }, compact: localStorage.db_compact === '1', agentFilter: ({ waiting: 'attention' })[localStorage.db_af] || (['all', 'attention', 'working', 'idle', 'asleep'].includes(localStorage.db_af) ? localStorage.db_af : 'all'), issueFilter: 'open', histProject: '' };
 
 // ---------------- utils ----------------
@@ -56,6 +61,8 @@ function parseRoute() {
   if (h[0] === 'run' && h[1]) return { view: 'run', id: h[1] };
   if (h[0] === 'assistant') return { view: 'assistant', sid: h[1] || null };
   if (h[0] === 'workspace') return { view: 'workspace', id: h[1] || null };
+  if (h[0] === 'settings') return { view: 'settings', cat: h[1] || null };
+  if (h[0] === 'integrations') return { view: 'setup' };
   return { view: h[0] || 'overview' };
 }
 // ---------------- app shell: one scroller, a navigation stack and remembered scroll positions ----------------
@@ -151,7 +158,7 @@ function renderBudgetBar() {
   document.body.classList.add('budgetpaused');
   const names = paused.map(p => esc(p.label)).join(', ');
   const msg = `Usage budget: ${names} paused until ${esc(fmtWhen(Math.max(...paused.map(a => a.liftAt || 0))))}.`;
-  const html = `${ic('pause', 14)}<span title="${msg}">${msg}</span><a class="btn sm" href="#/settings">Details</a>`;
+  const html = `${ic('pause', 14)}<span title="${msg}">${msg}</span><a class="btn sm" href="#/settings/usage">Details</a>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
 function renderStale() {
@@ -201,7 +208,7 @@ function render(force) {
   const v = S.route.view;
   if (v === 'workspace') return renderWorkspace();
   if (wsMounted) unmountWorkspace();
-  const html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : v === 'projects' ? viewProjects() : v === 'more' ? viewMore() : v === 'device' ? (window.DEVICE ? DEVICE.view() : '<div class="muted">Loading…</div>') : viewOverview();
+  const html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'attention' && window.viewAttention ? window.viewAttention() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : v === 'projects' ? viewProjects() : v === 'more' ? viewMore() : v === 'device' ? (window.DEVICE ? DEVICE.view() : '<div class="muted">Loading…</div>') : viewOverview();
   if (html !== lastHtml || force) { const vw = $('#view'); const y = vw.scrollTop; vw.innerHTML = html; lastHtml = html; if (!force) vw.scrollTop = y; afterRender(); }
 }
 // IDE mode: the workspace owns #view while its route is active (public/workspace.js).
@@ -223,11 +230,12 @@ function renderWorkspace() {
 function unmountWorkspace() { try { window.WS && WS.unmount(); } catch {} wsMounted = null; $('#view').classList.remove('ws-full'); $('#view').innerHTML = ''; lastHtml = ''; }
 
 // ---------------- shell ----------------
-const APPEAR_DEFAULT = { collapsed: false, density: 'normal', motion: 'system', accent: 'normal', theme: 'iron', grid: 'normal', scale: 100, board: 'expanded' };
+const APPEAR_DEFAULT = { collapsed: false, density: 'normal', motion: 'system', accent: 'normal', theme: 'iron', grid: 'normal', scale: 100, board: 'expanded', sidebar: 0 };
 const appearance = () => ({ ...APPEAR_DEFAULT, ...(JSON.parse(localStorage.db_appearance || '{}')) });
 function setAppearance(patch) {
   const a = { ...appearance(), ...patch }; localStorage.db_appearance = JSON.stringify(a); const h = document.documentElement;
-  h.classList.toggle('nav-collapsed', !!a.collapsed); h.classList.toggle('density-compact', a.density === 'compact');
+  h.classList.toggle('nav-collapsed', !!a.collapsed); h.classList.toggle('density-compact', a.density === 'compact'); h.classList.toggle('density-comfortable', a.density === 'comfortable');
+  if (a.sidebar) h.style.setProperty('--sidebar-w', a.sidebar + 'px'); else h.style.removeProperty('--sidebar-w');
   h.classList.toggle('reduce-motion', a.motion === 'reduce'); h.classList.toggle('accent-low', a.accent === 'low'); h.classList.toggle('theme-graphite', a.theme === 'graphite');
   h.classList.remove('grid-dense', 'grid-wide'); if (a.grid !== 'normal') h.classList.add('grid-' + a.grid);
   h.style.zoom = a.scale && a.scale !== 100 ? a.scale / 100 : ''; h.style.setProperty('--zoom', (a.scale || 100) / 100);
@@ -251,11 +259,17 @@ function initShell() {
   setCollapseIcon(); window.refreshCollapseIcon = setCollapseIcon;
   $('#collapseBtn').addEventListener('click', () => { setAppearance({ collapsed: !appearance().collapsed }); setCollapseIcon(); });
   for (const sec of $$('.navsec[data-sec]')) {
-    sec.insertAdjacentHTML('afterbegin', ic('chevron-down', 12, 'chev'));
-    const apply = () => { const closed = !!navClosed()[sec.dataset.sec]; sec.classList.toggle('closed', closed); sec.nextElementSibling.hidden = closed; };
+    const btn = sec.querySelector('.nst'); btn.insertAdjacentHTML('afterbegin', ic('chevron-down', 12, 'chev'));
+    const apply = () => { const closed = !!navClosed()[sec.dataset.sec]; btn.setAttribute('aria-expanded', !closed); sec.classList.toggle('closed', closed); sec.nextElementSibling.hidden = closed; };
     apply();
-    sec.addEventListener('click', e => { if (e.target.closest('button')) return; const n = navClosed(); n[sec.dataset.sec] = !n[sec.dataset.sec]; localStorage.db_navsec = JSON.stringify(n); apply(); });
+    sec.addEventListener('click', e => { if (e.target.closest('button:not(.nst)')) return; const n = navClosed(); n[sec.dataset.sec] = !n[sec.dataset.sec]; localStorage.db_navsec = JSON.stringify(n); apply(); });
   }
+  $('#navFilterBox').insertAdjacentHTML('afterbegin', ic('search', 14));
+  $('#navFilter').addEventListener('input', () => S.state && renderNav());
+  $('#navFilter').addEventListener('keydown', e => { if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); e.target.value = ''; renderNav(); } else if (e.key === 'Enter') { const a = $('#projNav a, #agentNav a'); if (a) location.hash = a.getAttribute('href'); } });
+  $('#nestBtn').addEventListener('click', () => { localStorage.db_navnest = navNested() ? '0' : '1'; renderNav(); });
+  $('#usageHd').addEventListener('click', () => { const n = navClosed(); n.usage = !n.usage; localStorage.db_navsec = JSON.stringify(n); renderUsageNav(); });
+  initNavResize();
   $('#cmdk').addEventListener('click', () => window.PALETTE && PALETTE.open());
   for (const a of $$('#tabbar a[data-ic]')) { a.insertAdjacentHTML('afterbegin', ic(a.dataset.ic, 20)); a.addEventListener('click', e => { e.preventDefault(); tabGo(a.dataset.tab); }); }
   $('#mBack').innerHTML = ic('arrow-left', 22); $('#mBack').addEventListener('click', goBack);
@@ -263,6 +277,25 @@ function initShell() {
   $('#rBack').innerHTML = ic('arrow-left', 20); $('#rBack').addEventListener('click', goBack);
   $('#rAssist').innerHTML = ic('message-square-text', 20); $('#rLaunch').innerHTML = ic('plus', 20); $('#rLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
   $('#mLaunch').innerHTML = ic('plus', 22); $('#mLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
+}
+// the sidebar's right edge: drag, or arrow keys when focused; the width is kept on this device
+function initNavResize() {
+  const el = $('#navResize'), root = document.documentElement; const clamp = w => Math.round(Math.max(200, Math.min(420, w)));
+  const width = () => Math.round(parseFloat(getComputedStyle(root).getPropertyValue('--sidebar-w')) || 248);
+  const show = w => { root.style.setProperty('--sidebar-w', w + 'px'); el.setAttribute('aria-valuenow', w); };
+  el.setAttribute('aria-valuenow', width());
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); const x0 = e.clientX, w0 = width(), z = (appearance().scale || 100) / 100; let w = w0;
+    root.classList.add('nav-resizing'); el.classList.add('on');
+    const move = ev => { w = clamp(w0 + (ev.clientX - x0) / z); show(w); };
+    const up = () => { el.removeEventListener('pointermove', move); root.classList.remove('nav-resizing'); el.classList.remove('on'); if (w !== w0) setAppearance({ sidebar: w }); };
+    el.addEventListener('pointermove', move); el.addEventListener('lostpointercapture', up, { once: true });
+  });
+  el.addEventListener('dblclick', () => { setAppearance({ sidebar: 0 }); el.setAttribute('aria-valuenow', width()); });
+  el.addEventListener('keydown', e => {
+    const d = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (!d && e.key !== 'Home') return; e.preventDefault();
+    if (e.key === 'Home') setAppearance({ sidebar: 0 }); else setAppearance({ sidebar: clamp(width() + d) }); el.setAttribute('aria-valuenow', width());
+  });
 }
 // ---------- agents peek (phones): a tab on the left edge slides out the sidebar's agent list ----------
 function renderPeek(ah, list) {
@@ -274,13 +307,13 @@ function renderPeek(ah, list) {
   // the same control as a dedicated button in the edge rail (rail profiles)
   const rb = $('#rPeek'); if (rb) { if (rb.innerHTML !== bh) rb.innerHTML = bh; rb.title = btn.title; rb.setAttribute('aria-label', btn.title); }
   btn.title = `Agents: ${work} working${need ? `, ${need} need you` : ''}`; btn.setAttribute('aria-label', btn.title);
-  const box = $('#peek .peekl'); if (box && box.innerHTML !== ah) box.innerHTML = ah;
+  S.peekHtml = ah; const box = $('#peek .peekl'); if (box && box.innerHTML !== ah) box.innerHTML = ah;
 }
 function openPeek() {
   const el = $('#peek');
   el.innerHTML = `<div class="pbk" data-peek-close></div><aside class="ppanel" role="dialog" aria-modal="true" aria-label="Agents">
     <div class="phead"><b>Agents</b><a class="btn sm ghost" href="#/agents">All agents</a><button type="button" class="iconbtn" data-peek-close title="Close" aria-label="Close">${ic('x', 18)}</button></div>
-    <nav class="agentnav peekl">${$('#agentNav').innerHTML}</nav></aside>`;
+    <nav class="agentnav peekl">${S.peekHtml || ''}</nav></aside>`;
   el.hidden = false; document.body.classList.add('peekopen');
   if (!history.state || !history.state.peek) history.pushState({ peek: 1 }, '');
   requestAnimationFrame(() => el.classList.add('on'));
@@ -319,7 +352,7 @@ function renderMobileShell() {
   const su = st.setup; const setupBad = !su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin;
   $('#tAttn').textContent = high || ''; $('#tAttn').title = high ? `${high} need attention` : '';
   $('#tAgents').textContent = waiting || ''; $('#tAgents').title = waiting ? `${waiting} awaiting you` : '';
-  $('#tMore').textContent = setupBad ? '!' : ''; $('#tMore').title = setupBad ? 'Setup needs attention' : '';
+  $('#tMore').textContent = setupBad ? '!' : ''; $('#tMore').title = setupBad ? 'Integrations need attention' : '';
   // full-screen tasks (a conversation, the IDE) hide the tabs to give the screen to the work
   document.body.classList.toggle('immersive', r.view === 'chat' || r.view === 'run' || r.view === 'workspace' || (r.view === 'assistant' && !!asTarget()));
 }
@@ -339,15 +372,20 @@ function renderUpdateBar() {
   if (el.innerHTML !== html) el.innerHTML = html;
   el.hidden = !html;
 }
-const CRUMB = { device: 'Device info', projects: 'Projects', more: 'More', overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Setup', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
+const CRUMB = { device: 'Device info', projects: 'Projects', more: 'More', overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Integrations', attention: 'Attention', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
 function renderCrumbs() {
-  const r = S.route; const parts = ['dandori'];
-  if (r.view === 'project') { const p = projById(r.id); parts.push(p ? p.name : r.id, (TABS.find(t => t[0] === r.tab) || [0, 'Overview'])[1]); }
-  else if (r.view === 'chat') { const a = S.state.agents.find(x => x.sessionId === r.sid); parts.push('Agents', a ? a.name : 'Conversation'); }
-  else parts.push(CRUMB[r.view] || r.view);
-  const html = parts.map((p, i) => i === parts.length - 1 ? `<b>${esc(p)}</b>` : esc(p)).join(ic('chevron-right', 12));
+  // [label, link]; the last one is where you are
+  const r = S.route; const parts = [['dandori', '#/']];
+  if (r.view === 'project') { const p = projById(r.id); parts.push([p ? p.name : r.id, `#/p/${r.id}`], [r.tab === 'settings' ? 'Project settings' : (TABS.find(t => t[0] === r.tab) || [0, 'Overview'])[1]]); }
+  else if (r.view === 'chat') { const a = S.state.agents.find(x => x.sessionId === r.sid), p = a && projById(a.projectId); parts.push(['Agents', '#/agents']); if (p) parts.push([p.name, `#/p/${p.id}`]); parts.push([a ? a.name : (S.state.labels || {})[r.sid] || 'Conversation']); }
+  else if (r.view === 'settings') { const c = SET_CATS.find(x => x[0] === r.cat); parts.push(['Settings', '#/settings']); if (c) parts.push([c[1]]); }
+  else parts.push([CRUMB[r.view] || r.view]);
+  const html = parts.map(([p, h], i) => i === parts.length - 1 ? `<b title="${esc(p)}">${esc(p)}</b>` : `<a href="${esc(h)}">${esc(p)}</a>`).join(ic('chevron-right', 12));
   if ($('#crumbs').innerHTML !== html) $('#crumbs').innerHTML = html;
 }
+// which sidebar groups are open, kept on this device
+const navOpen = (key, dflt) => { const v = JSON.parse(localStorage.db_navopen || '{}')[key]; return v === undefined ? dflt : v; };
+const navNested = () => localStorage.db_navnest === '1';
 function renderNav() {
   const st = S.state;
   const navV = S.route.view === 'chat' && (st.assistant || []).includes(S.route.sid) ? 'assistant' : S.route.view;
@@ -357,14 +395,17 @@ function renderNav() {
   if (st.version) $('#ver').textContent = 'v' + st.version.replace(/\.0$/, '');
   renderUsageNav(); renderCrumbs(); renderUpdateBar(); renderMobileShell(); renderBudgetBar();
   const high = st.attention.filter(a => a.level === 'high').length;
-  $('#navAttn').textContent = high || '';
+  // the Attention page has its own entry (and takes the badge) once this build includes it
+  const hasAttn = typeof window.viewAttention === 'function'; $('#navAttention').hidden = !hasAttn; $('#navAttn').textContent = hasAttn ? '' : high || ''; $('#navAttn2').textContent = high || ''; $('#navAttn').title = $('#navAttn2').title = high ? `${high} urgent` : '';
+  const risky = st.agents.filter(isBypass); const rb = $('#riskbadge'); rb.hidden = !risky.length;
+  if (risky.length) { const h = ic('shield-alert', 14) + `${risky.length} without permission checks`; if (rb.innerHTML !== h) rb.innerHTML = h; rb.title = 'Runs every action without asking: ' + risky.map(a => a.name).join(', '); }
   const busy = st.agents.filter(a => a.state === 'working').length; const waiting = st.agents.filter(a => a.state === 'waiting').length;
   $('#navBusy').textContent = busy || ''; $('#navBusy').title = `${busy} working, ${waiting} awaiting input`;
   const su = st.setup; $('#navSetup').textContent = (!su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin) ? '!' : '';
-  const html = st.projects.map(p => `<a href="#/p/${p.id}" class="${S.route.view === 'project' && S.route.id === p.id ? 'on' : ''}" style="--c:${p.color}" title="${esc(p.name)} · ${pct(p.metrics.completion)} complete"><i class="sq"></i><span class="nm">${esc(p.name)}</span><span class="pc">${pct(p.metrics.completion)}</span><span class="pbar"><i style="width:${Math.round(p.metrics.completion * 100)}%"></i></span></a>`).join('')
-    || `<div class="navempty">No projects yet</div>`;
-  if ($('#projNav').innerHTML !== html) $('#projNav').innerHTML = html;
-  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, work: a.work, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role }));
+  const q = ($('#navFilter').value || '').trim().toLowerCase(), hit = t => !q || String(t || '').toLowerCase().includes(q); const nest = navNested();
+  const grpBtn = (key, label, n, dflt) => `<button type="button" class="navgrp" data-act="navGroup" data-key="${esc(key)}" data-open="${q || navOpen(key, dflt) ? 1 : 0}" aria-expanded="${!!(q || navOpen(key, dflt))}">${ic('chevron-down', 12, 'chev')}<span class="nm">${esc(label)}</span><span class="cnt">${n}</span></button>`;
+  const projRow = p => `<a href="#/p/${p.id}" class="proj ${S.route.view === 'project' && S.route.id === p.id ? 'on' : ''}" style="--c:${p.color}" title="${esc(p.name)} · ${pct(p.metrics.completion)} complete"><i class="sq"></i><span class="nm">${esc(p.name)}</span><span class="pinb ${p.pinned ? 'on' : ''}" role="button" tabindex="0" data-act="pinProject" data-id="${p.id}" title="${p.pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${p.pinned ? 'Unpin' : 'Pin to the top'} ${esc(p.name)}">${ic('pin', 12)}</span><span class="pc">${pct(p.metrics.completion)}</span><span class="pbar"><i style="width:${Math.round(p.metrics.completion * 100)}%"></i></span></a>`;
+  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, work: a.work, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role, bypass: isBypass(a) }));
   const seen = new Set(live.map(x => x.sid));
   const stopped = (st.runs || []).filter(r => !r.alive && r.sessionId && !seen.has(r.sessionId) && (seen.add(r.sessionId) || true))
     .map(r => ({ sid: r.sessionId, name: (st.labels || {})[r.sessionId] || r.name, state: 'stopped', at: r.endedAt || r.startedAt || 0, pc: r.projectId }));
@@ -373,12 +414,31 @@ function renderNav() {
   // pinned agents keep a fixed place at the top, in the order they were pinned; the rest sort by what needs you
   const pins = st.pins || {};
   const list = live.concat(stopped).sort((x, y) => (pins[x.sid] ? 0 : 1) - (pins[y.sid] ? 0 : 1) || (pins[x.sid] && pins[y.sid] ? pins[x.sid] - pins[y.sid] : rank(x) - rank(y) || y.at - x.at));
-  const nPinned = list.filter(x => pins[x.sid]).length;
-  const ah = list.map((x, i) => `${i === nPinned && nPinned ? '<div class="navsep" role="separator"></div>' : ''}<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
-      <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span><span class="pinb ${pins[x.sid] ? 'on' : ''}" role="button" tabindex="0" data-act="pinAgent" data-sid="${x.sid}" title="${pins[x.sid] ? 'Unpin' : 'Pin to the top'}" aria-label="${pins[x.sid] ? 'Unpin' : 'Pin to the top'} ${esc(x.name)}">${ic(pins[x.sid] ? 'pin' : 'pin', 12)}</span>${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
-    || '<div class="navempty">No agents</div>';
+  const agentRow = x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
+      <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span><span class="pinb ${pins[x.sid] ? 'on' : ''}" role="button" tabindex="0" data-act="pinAgent" data-sid="${x.sid}" title="${pins[x.sid] ? 'Unpin' : 'Pin to the top'}" aria-label="${pins[x.sid] ? 'Unpin' : 'Pin to the top'} ${esc(x.name)}">${ic('pin', 12)}</span>${x.bypass ? `<span class="navrisk" role="img" title="No permission checks: runs every action without asking" aria-label="No permission checks">${ic('shield-alert', 13)}</span>` : ''}${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`;
+  // pinned, then everything that is running, then two groups that start closed: asleep and stopped
+  const pname = x => projById(x.pc)?.name || '';
+  const agentList = (l, empty) => {
+    const pin = l.filter(x => pins[x.sid]), rest = l.filter(x => !pins[x.sid]); const quiet = x => !x.perm && (x.state === 'asleep' || x.state === 'stopped');
+    const grp = (k, label) => { const g = rest.filter(x => quiet(x) && x.state === k); return g.length ? grpBtn(k, label, g.length, false) + (q || navOpen(k, false) ? g.map(agentRow).join('') : '') : ''; };
+    const main = rest.filter(x => !quiet(x)).map(agentRow).join('') + grp('asleep', 'Asleep') + grp('stopped', 'Stopped');
+    return (pin.map(agentRow).join('') + (pin.length && main ? '<div class="navsep" role="separator"></div>' : '') + main) || `<div class="navempty">${empty}</div>`;
+  };
+  const shown = list.filter(x => hit(x.name) || hit(pname(x)));
+  const nested = x => nest && x.pc && projById(x.pc) && !pins[x.sid] && x.state !== 'stopped';
+  const kids = p => shown.filter(x => nested(x) && x.pc === p.id);
+  const projBlock = p => { const k = kids(p); return projRow(p) + (k.length ? grpBtn('p:' + p.id, 'Agents', k.length, true) + (q || navOpen('p:' + p.id, true) ? `<div class="navnest">${k.map(agentRow).join('')}</div>` : '') : ''); };
+  const ps = st.projects.filter(p => hit(p.name) || hit(p.group) || kids(p).length);
+  const pinnedP = ps.filter(p => p.pinned).sort((x, y) => x.pinned - y.pinned), restP = ps.filter(p => !p.pinned);
+  const groups = [...new Set(restP.map(p => p.group).filter(Boolean))].sort((x, y) => x.localeCompare(y)), loose = restP.filter(p => !p.group);
+  const html = (pinnedP.map(projBlock).join('') + (pinnedP.length && restP.length ? '<div class="navsep" role="separator"></div>' : '')
+    + groups.map(g => { const m = restP.filter(p => p.group === g); return grpBtn('g:' + g, g, m.length, true) + (q || navOpen('g:' + g, true) ? m.map(projBlock).join('') : ''); }).join('')
+    + (groups.length && loose.length ? '<div class="navsep" role="separator"></div>' : '') + loose.map(projBlock).join('')) || `<div class="navempty">${st.projects.length ? 'No projects match' : 'No projects yet'}</div>`;
+  if ($('#projNav').innerHTML !== html) $('#projNav').innerHTML = html;
+  const ah = agentList(shown.filter(x => !nested(x)), q ? 'No agents match' : nest && list.length ? 'All agents are under their projects' : 'No agents');
   if ($('#agentNav').innerHTML !== ah) $('#agentNav').innerHTML = ah;
-  renderPeek(ah, list);
+  const nb = $('#nestBtn'); nb.setAttribute('aria-pressed', nest); nb.title = nest ? 'List agents separately' : 'Show agents under their projects'; nb.setAttribute('aria-label', nb.title); const ni = ic(nest ? 'rows-3' : 'workflow', 14); if (nb.innerHTML !== ni) nb.innerHTML = ni;
+  renderPeek(nest || q ? list.map(agentRow).join('') || '<div class="navempty">No agents</div>' : ah, list);
   document.title = (busy ? `(${busy}) ` : '') + 'Dandori';
 }
 
@@ -434,7 +494,7 @@ function agentTile(a) {
   return `<div class="tile ${a.state}" style="--c:${color};--pc:${a.projectId ? pcolor(a.projectId) : 'transparent'}" data-href="#/chat/${a.sessionId}" title="${esc(a.name)}: ${label}. Click to open the conversation">
     <i class="pcol"></i><div class="tn"><span>${esc(a.name)}</span><span class="state" style="--c:${color}">${label}</span></div>
     <div class="td">${esc(nowText(a))}</div>
-    <div class="tb"><span title="Context in use (estimated against a 1M-token window)">Ctx</span><span class="tl2"><b style="width:${Math.round(ctx * 100)}%;background:${ctx > .5 ? 'var(--status-error)' : ctx > .25 ? 'var(--status-attention)' : 'var(--text-tertiary)'}"></b></span><span>${a.context ? K(a.context) : '—'}</span></div>
+    <div class="tb"><span title="Context in use (estimated against a 1M-token window)">Ctx</span><span class="tl2"><b style="width:${Math.round(ctx * 100)}%;background:${ctx > .5 ? 'var(--status-error)' : ctx > .25 ? 'var(--status-attention)' : 'var(--text-tertiary)'}"></b></span><span>${a.context ? K(a.context) : '—'}</span></div>${permFlag(a, true)}
   </div>`;
 }
 function attnItem(a) {
@@ -488,7 +548,8 @@ function viewMore() {
   <div class="mlist">
     ${row('#/settings', 'settings', 'Settings', 'Appearance, notifications, phone access, usage')}
     ${row('#/device', 'smartphone', 'Device info', 'Screen, layout and fold measurements')}
-    ${row('#/setup', 'plug', 'Setup', setupBad ? 'Needs attention' : 'Claude Code, hook and board tools', setupBad ? '<b class="pill warn">!</b>' : '')}
+    ${st.agents.some(isBypass) ? row('#/settings/security', 'shield-alert', 'Permissions', `${st.agents.filter(isBypass).length} without permission checks`, '<b class="pill warn">!</b>') : ''}
+    ${row('#/setup', 'plug', 'Integrations', setupBad ? 'Needs attention' : 'Claude Code, hook and board tools', setupBad ? '<b class="pill warn">!</b>' : '')}
   </div>`;
 }
 
@@ -560,6 +621,7 @@ function agentCard(a, n) {
   }
   const ctx = Math.min(1, (a.context || 0) / 1e6); const ctxCls = a.context > 500000 ? 'high' : a.context > 250000 ? 'med' : '';
   const chips = [];
+  if (isBypass(a)) chips.push(permFlag(a)); else if (a.readOnly) chips.push(`<span class="hchip" title="File-editing tools are off for this agent">${ic('eye', 12)}Read-only</span>`);
   if (a.role === 'lead') chips.push(`<span class="hchip info" title="Project lead: assigns work and manages other agents">${ic('user-cog', 12)}Lead</span>`);
   if (a.compactions) chips.push(`<span class="hchip ${a.compactions >= 3 ? 'med' : ''}" title="Times the conversation was compacted">compacted ${a.compactions}×</span>`);
   if (a.recentErrors >= 6) chips.push(`<span class="hchip med">${a.recentErrors}/20 tool errors</span>`);
@@ -803,16 +865,46 @@ function timeline(events) {
 }
 function pActivity(d) { return `<div class="panel">${timeline(d.board.events.slice().reverse().slice(0, 300))}</div>`; }
 
+// Edits are kept as a draft until saved or discarded, so a refresh or a look at another tab never loses them.
+S.projDraft = {}; S.projCheck = {};
+const projValues = m => ({ name: m.name || '', root: m.root || '', extraRoots: (m.extraRoots || []).join('\n'), baseBranch: m.baseBranch || '', color: m.color || '', group: m.group || '', testCommand: m.testCommand || '' });
+function projDirty(meta) { const d = S.projDraft[meta.id], v = projValues(meta); return !!d && Object.keys(v).some(k => d[k] !== undefined && d[k] !== v[k]); }
+function folderNote(id) {
+  const c = S.projCheck[id]; if (!c) return '<span class="fieldok">Checking the folder…</span>';
+  return ['ok', 'none', 'notgit'].includes(c.status) ? `<span class="fieldok">${ic(c.status === 'ok' ? 'check' : 'circle-alert', 13)}${esc(c.message)}</span>` : `<span class="fielderr" role="alert">${ic('circle-alert', 13)}${esc(c.message)}</span>`;
+}
+function checkFolder(id, v) {
+  const key = v.root + '|' + v.baseBranch; const cur = S.projCheck[id]; if (cur && cur.key === key || S.projChecking === id + key) return; S.projChecking = id + key;
+  api('POST', '/api/check-folder', { root: v.root, baseBranch: v.baseBranch }).then(r => ({ ...r, key }), e => ({ status: 'error', message: 'Could not check this folder: ' + e.message, key })).then(r => {
+    if (S.projChecking !== id + key) return; S.projChecking = null; S.projCheck[id] = r;
+    const n = $('#folderNote'); if (n && curProject() === id) { n.innerHTML = folderNote(id); projMarks(id); }
+  });
+}
+function projMarks(id) {
+  const f = $('form[data-form=projectSettings]'); const meta = projById(id); if (!f || !meta) return; const c = S.projCheck[id] || {};
+  f.root.setAttribute('aria-invalid', ['missing', 'denied', 'file', 'relative'].includes(c.status)); f.baseBranch.setAttribute('aria-invalid', c.status === 'nobranch'); f.name.setAttribute('aria-invalid', !f.name.value.trim());
+  const dirty = projDirty(meta); $('#unsaved').hidden = !dirty; $('#discardBtn').hidden = !dirty; f.querySelector('.btn.pri').disabled = !dirty;
+}
+document.addEventListener('input', e => { const f = e.target.closest && e.target.closest('form[data-form=projectSettings]'); if (!f) return; const id = curProject(); S.projDraft[id] = formData(f); projMarks(id); });
+document.addEventListener('change', e => { if (e.target.closest && e.target.closest('form[data-form=projectSettings]') && /^(root|baseBranch)$/.test(e.target.name)) { const id = curProject(); checkFolder(id, S.projDraft[id] || projValues(projById(id))); } });
+window.addEventListener('beforeunload', e => { if (S.state && S.state.projects.some(projDirty)) e.preventDefault(); });
 function pSettings(d, meta) {
-  return `<div class="panel" style="max-width:720px"><form class="form" data-form="projectSettings">
-    <label>Name<input name="name" value="${esc(meta.name)}"></label>
-    <label>Repository folder<input name="root" value="${esc(meta.root || '')}" placeholder="D:\\My Project"></label>
-    <label>Other folders that belong to this project <span class="hint">one per line — agents working there are grouped here (e.g. a game install the code targets)</span><textarea name="extraRoots" style="min-height:60px">${esc((meta.extraRoots || []).join('\n'))}</textarea></label>
-    <div class="two"><label>Base branch <span class="hint">blank = auto (main/master)</span><input name="baseBranch" value="${esc(meta.baseBranch || '')}"></label>
-    <label>Colour<input name="color" type="color" value="${esc(meta.color)}" style="height:38px;padding:3px"></label></div>
-    <label>Test command <span class="hint">run from the dashboard in any worktree, e.g. <span class="mono">cargo test</span> or <span class="mono">dotnet test</span></span><input name="testCommand" value="${esc(meta.testCommand || '')}"></label>
-    <div class="acts"><button type="button" class="btn danger left" data-act="deleteProject">Remove project</button><button type="button" class="btn" data-act="import">Import docs</button><button class="btn pri">Save</button></div>
-  </form></div>`;
+  const v = { ...projValues(meta), ...(S.projDraft[meta.id] || {}) }, dirty = projDirty(meta); checkFolder(meta.id, v);
+  const groups = [...new Set(S.state.projects.map(p => p.group).filter(Boolean))];
+  const running = S.state.agents.filter(a => a.projectId === meta.id).length;
+  return `<div style="max-width:720px"><p class="setdesc">These apply to ${esc(meta.name)} only. Settings for all of Dandori are under <a href="#/settings">Settings</a>.</p><div class="panel"><form class="form" data-form="projectSettings" novalidate>
+    <label>Name<input name="name" value="${esc(v.name)}" required></label>
+    <label>Repository folder <span class="hint">the main checkout; its worktrees are found automatically</span><input name="root" value="${esc(v.root)}" placeholder="D:\\My Project" spellcheck="false" aria-describedby="folderNote"></label>
+    <div id="folderNote" aria-live="polite">${folderNote(meta.id)}</div>
+    <label>Base branch <span class="hint">what worktrees are compared with; blank means Dandori detects it (main, master, trunk or develop, then the current branch)</span><input name="baseBranch" value="${esc(v.baseBranch)}" placeholder="${esc((S.projCheck[meta.id] || {}).auto || 'detected automatically')}" spellcheck="false" aria-describedby="folderNote"></label>
+    <label>Other folders that belong to this project <span class="hint">one per line; agents working there are grouped here (e.g. a game install the code targets)</span><textarea name="extraRoots" style="min-height:60px" spellcheck="false">${esc(v.extraRoots)}</textarea></label>
+    <div class="two"><label>Sidebar group <span class="hint">optional; projects with the same group are listed together</span><input name="group" list="projGroups" maxlength="40" value="${esc(v.group)}"><datalist id="projGroups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
+    <label>Colour <span class="hint">identifies the project everywhere</span><input name="color" type="color" value="${esc(v.color)}"></label></div>
+    <label>Test command <span class="hint">run from the dashboard in any worktree, e.g. <span class="mono">cargo test</span> or <span class="mono">dotnet test</span></span><input name="testCommand" value="${esc(v.testCommand)}" spellcheck="false"></label>
+    <div class="acts"><span class="unsaved" id="unsaved" role="status" ${dirty ? '' : 'hidden'}>${ic('circle-alert', 13)}Unsaved changes</span><button type="button" class="btn ghost" id="discardBtn" data-act="projDiscard" ${dirty ? '' : 'hidden'}>Discard</button><button class="btn pri" ${dirty ? '' : 'disabled'}>Save</button></div>
+  </form></div>
+  <h2>Documents</h2><div class="panel row"><div class="grow muted">Turn Markdown files from the repository into directives, systems and tasks.</div><button type="button" class="btn" data-act="import">Import docs</button></div>
+  <h2>Remove from Dandori</h2><div class="panel danger-zone row wrap"><div class="grow" style="flex:1 1 300px"><div class="muted">Takes ${esc(meta.name)} and its board out of Dandori. The board is kept as an archived file in the data folder, but there is no button to bring it back. Your repository, branches and worktrees are not touched.${running ? ` <b>${running} running agent${running === 1 ? ' keeps' : 's keep'} running</b>, no longer in a project.` : ''}</div></div><button type="button" class="btn danger" data-act="deleteProject">${ic('circle-alert', 14)}Remove project</button></div></div>`;
 }
 
 // ================= PIPELINE =================
@@ -1110,7 +1202,7 @@ function drawChatChrome() {
       ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
       ${a && a.health.suggestFresh ? `<button class="btn sm sec" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
       ${a ? `<button class="iconbtn danger sec" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger sec" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}${managed && run.alive ? `<button type="button" class="btn danger msec" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 14)}Stop the agent</button>` : ''}${moreBtn('Agent actions')}</div>`;
-  const PERM = { acceptEdits: 'Edit files', auto: 'Auto', plan: 'Plan only', bypassPermissions: 'Bypass all checks' };
+  const PERM = Object.fromEntries(Object.entries(PERM_MODE).map(([k, v]) => [k, v[0]]));
   const strip = managed ? `<div class="strip">
       ${!isAs ? `<span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
       ${run.permissionMode === 'bypassPermissions' ? `<span class="riskflag" title="This agent runs every action without asking">${ic('shield-alert', 12)}No permission checks</span>` : ''}
@@ -1167,7 +1259,7 @@ function drawChatChrome() {
   const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger cstop" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button type="button" class="iconbtn cmic" data-act="voiceToggle" title="Speak instead of typing" aria-label="Speak instead of typing">${ic('mic', 16)}</button><button class="btn sm pri csend" id="csend">${ic('send', 13)}Send</button>`;
   if ($('#cbtns').innerHTML !== btns) $('#cbtns').innerHTML = btns;
   syncSendBtn();
-  $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Setup so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
+  $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Integrations so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
 }
 
 // The agent's settings as a vertical form (phones open it in a sheet). Same control ids as the wide strip;
@@ -1212,7 +1304,7 @@ function chatQueues() {
   return !!d.agent && d.agent.state === 'working';
 }
 // ---------- voice input: speak into the composer ----------
-// Two engines, chosen per device (Settings > Voice input, or tap the engine name while recording):
+// Two engines, chosen per device (Settings > Agent behaviour > Voice input, or tap the engine name while recording):
 //   browser: the browser's own speech recognition (Safari on iPhone, Chrome, Edge); live words as you speak
 //   local:   recorded here, transcribed on the PC by whisper.cpp (lib/voice.js); works everywhere, incl. the desktop app
 // The waveform comes from the microphone stream in both cases. Text lands at the cursor, never sent automatically.
@@ -1301,7 +1393,7 @@ async function voiceDoneNow() {
   const wav = voiceWav(chunks, V.rate || 48000); let bin = ''; for (let i = 0; i < wav.length; i += 0x8000) bin += String.fromCharCode.apply(null, wav.subarray(i, i + 0x8000));
   toast('Transcribing on the PC…');
   try { const r = await api('POST', '/api/transcribe', { audio: btoa(bin) }); if (r.text) voiceInsert(r.text); else toast('Nothing was heard', true); }
-  catch (e) { fail(/not set up/.test(e.message) ? new Error('Transcription on the PC is not set up yet. Settings > Voice input > Set up.') : e); }
+  catch (e) { fail(/not set up/.test(e.message) ? new Error('Transcription on the PC is not set up yet. Settings > Agent behaviour > Voice input > Set up.') : e); }
 }
 
 async function chatSend(text, images = []) {
@@ -1799,7 +1891,7 @@ function phoneSetup() {
   // the phone's own steps can't be seen from here; a phone on this Tailscale network (or a paired one) proves them
   const phoneOn = known && (paired > 0 || (t.peers || []).some(p => /ios|android/i.test(p.os || '')));
   const tick = (ok, n, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : `<b class="stn">${n}</b>`}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
-  const settingsLink = '<a class="btn sm" href="#/settings">Open Settings</a>';
+  const settingsLink = '<a class="btn sm" href="#/settings/remote">Open Settings</a>';
   return `<h2>Use Dandori on your phone <span class="note2">about 10 minutes, once</span></h2>
   <div class="panel setup">
     <div class="muted small" style="margin-bottom:var(--s2)">Your phone becomes a remote control for this computer. It uses <b>Tailscale</b>, a free app that links your own devices together privately. Nobody else can see Dandori.</div>
@@ -1822,20 +1914,20 @@ function providerSetup() {
   const signedIn = p => accts(p).some(a => { const c = S.acctStatus[a.id]; if (!c) loadAcctStatus(a.id); return c && c.r && c.r.loggedIn; });
   const step = (ok, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : ic('circle-alert', 12)}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
   const acctLine = p => accts(p).length ? accts(p).map(a => `${esc(a.label)}: ${signInText(a)}`).join('<br>') : 'No account added yet.';
-  const add = `<a class="btn sm" href="#/settings" data-act="acctAdd">Add account</a>`;
+  const add = `<a class="btn sm" href="#/settings/providers" data-act="acctAdd">Add account</a>`;
   const remote = !!S.state.client?.remote;
   const cx = P('codex'), ag = P('antigravity');
   return `<h2>Other providers <span class="note2">optional: run agents on Codex, Antigravity or OpenRouter, or a second Claude account</span></h2><div class="panel setup">
     ${step(cx.installed !== false && signedIn('codex'), 'OpenAI Codex', `1. Install the Codex app from OpenAI (Dandori finds its command-line tool inside it), or put <span class="mono">codex</span> on your PATH. ${cx.installed === false ? '<b>Not found on this PC.</b>' : cx.installed ? 'Found.' : ''}<br>
-      2. Add an account: Settings > Accounts > Add account > OpenAI Codex, folder <span class="mono">C:\\Users\\you\\.codex</span> (your existing Codex sign-in lives there; a new folder means a separate sign-in).<br>
+      2. Add an account: Settings > Model providers > Add account > OpenAI Codex, folder <span class="mono">C:\\Users\\you\\.codex</span> (your existing Codex sign-in lives there; a new folder means a separate sign-in).<br>
       3. Press <b>Sign in</b> on the account: a PowerShell window runs <span class="mono">codex login</span> and a browser page opens to sign in with ChatGPT. Then press <b>Check</b>.<br>${acctLine('codex')}<div class="row" style="margin-top:6px">${add}</div>`)}
     ${step(ag.installed !== false && signedIn('antigravity'), 'Google Antigravity', `1. Install Google's command-line tool, <span class="mono">agy</span>: open PowerShell and run this command (it downloads and runs Google's installer):<pre class="cmdline">irm https://antigravity.google/cli/install.ps1 | iex${copyBtn()}</pre>${remote ? '' : '<button type="button" class="btn sm" data-act="agyInstall">Open PowerShell and run it</button> '}${ag.installed ? '<b>Found on this PC.</b>' : ag.installed === false ? '<b>Not found on this PC yet.</b>' : ''} Then open a new PowerShell window so <span class="mono">agy</span> is on the path.<br>
-      2. Add an account: Settings > Accounts > Add account > Antigravity (one per PC).<br>
+      2. Add an account: Settings > Model providers > Add account > Antigravity (one per PC).<br>
       3. Press <b>Sign in</b>: a PowerShell window runs <span class="mono">agy login</span> and a browser page opens to sign in with Google. Then press <b>Check</b>.<br>
       Antigravity can't ask for approvals while it works, so its agents start with fixed permissions (edits inside their folders and commands allowed by default).<br>${acctLine('antigravity')}<div class="row" style="margin-top:6px">${add}</div>`)}
     ${step(accts('openrouter').some(a => a.hasKey), 'OpenRouter', `1. Create a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> (pay per use; no plan limits).<br>
-      2. Settings > Accounts > Add account > OpenRouter, and paste the key (on the PC only; it is stored encrypted and never shown again). Agents on it run through Claude Code.<br>${acctLine('openrouter')}<div class="row" style="margin-top:6px">${add}</div>`)}
-    ${step(accts('claude').length > 1 && accts('claude').filter(a => !a.builtIn).every(a => { const c = S.acctStatus[a.id]; return c && c.r && c.r.loggedIn; }), 'Another Claude account', `For example a business account next to your own. Settings > Accounts > Add account > Claude, with its own folder (for example <span class="mono">C:\\Users\\you\\.claude-work</span>), then <b>Sign in</b> runs <span class="mono">claude auth login</span> for that folder.<br>${accts('claude').filter(a => !a.builtIn).map(a => `${esc(a.label)}: ${signInText(a)}`).join('<br>') || 'No second Claude account.'}<div class="row" style="margin-top:6px">${add}</div>`)}
+      2. Settings > Model providers > Add account > OpenRouter, and paste the key (on the PC only; it is stored encrypted and never shown again). Agents on it run through Claude Code.<br>${acctLine('openrouter')}<div class="row" style="margin-top:6px">${add}</div>`)}
+    ${step(accts('claude').length > 1 && accts('claude').filter(a => !a.builtIn).every(a => { const c = S.acctStatus[a.id]; return c && c.r && c.r.loggedIn; }), 'Another Claude account', `For example a business account next to your own. Settings > Model providers > Add account > Claude, with its own folder (for example <span class="mono">C:\\Users\\you\\.claude-work</span>), then <b>Sign in</b> runs <span class="mono">claude auth login</span> for that folder.<br>${accts('claude').filter(a => !a.builtIn).map(a => `${esc(a.label)}: ${signInText(a)}`).join('<br>') || 'No second Claude account.'}<div class="row" style="margin-top:6px">${add}</div>`)}
     <div class="muted small" style="margin-top:var(--s2)">Dandori does not support Grok or xAI models.</div></div>`;
 }
 
@@ -1843,7 +1935,7 @@ function viewSetup() {
   const su = S.state.setup; const bin = su.claude.bin; const q = s => `"${s}"`;
   const hookCfg = JSON.stringify({ hooks: Object.fromEntries(['PostToolUse', 'UserPromptSubmit', 'Stop'].map(e => [e, [{ hooks: [{ type: 'command', command: su.hookCommand || `"${su.node}" "${su.hookPath}"` }] }]])) }, null, 2);
   const step = (ok, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : ic('circle-alert', 12)}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
-  return `<div class="head"><div><h1>Setup</h1><div class="sub">Optional integrations. The dashboard works without them; each one unlocks more control.</div></div></div>
+  return `<div class="head"><div><h1>Integrations</h1><div class="sub">Claude Code, your phone and other model providers. Each one is optional and unlocks more control.</div></div></div>
   <div class="panel setup">
   ${step(!!bin && su.claude.auth.ok !== false, 'Launch agents from the dashboard', bin ? `Using the Claude Code CLI at <span class="mono">${esc(bin)}</span>.
      ${su.claude.auth.ok === false ? `<br><b style="color:var(--warn)">It isn't logged in yet.</b> Run it once in a terminal and use <span class="mono">/login</span>:<pre>& ${esc(q(bin))}</pre>` : su.claude.auth.ok ? ' Logged in and working.' : ' Login is checked the first time you launch an agent. If it says "Not logged in", run it once in a terminal and use /login.'}`
@@ -1960,7 +2052,7 @@ async function loadAcctUsage() {
   catch (e) { S.acct = { ...S.acct, err: e.message }; }
 }
 loadAcctUsage(); setInterval(loadAcctUsage, 60000);
-// accounts and providers (Settings > Accounts, the New agent account picker)
+// accounts and providers (Settings > Model providers, the New agent account picker)
 S.accounts = null;
 async function loadAccounts() { try { S.accounts = await api('GET', '/api/accounts'); } catch (e) { S.accounts = { error: e.message, accounts: [], providers: [] }; } return S.accounts; }
 loadAccounts();
@@ -2003,8 +2095,13 @@ const mainLimits = u => (u?.limits || []).filter(l => l.group === 'session' || l
 // compact rectangular gauge: label · bar · measured percent, reset time beneath
 const gauge = l => `<div class="gauge ${l.level}" title="${esc(l.label)}: ${Math.round(l.percent)}% used (measured by Anthropic)${l.resetsAt ? ' · resets ' + fmtDate(l.resetsAt) : ''}"><span>${esc(l.label)}</span><span class="gt"><i style="width:${Math.min(100, l.percent)}%"></i></span><span class="gv">${Math.round(l.percent)}%</span>${l.resetsAt ? `<span class="gr">${resetIn(l.resetsAt)}</span>` : ''}</div>`;
 function renderUsageNav() {
-  const el = $('#usage'); const st = S.state; const u = st.usage;
-  if (!st.app?.usage.show || !u) { el.hidden = true; return; }
+  const el = $('#usage'); const st = S.state; const u = st.usage; const hd = $('#usageHd'), closed = !!navClosed().usage;
+  hd.hidden = !st.app?.usage.show || !u; hd.setAttribute('aria-expanded', !closed);
+  if (hd.hidden) { el.hidden = true; return; }
+  // closed: the highest figure stays in view
+  const top = Math.max(...(S.acct.rows || []).flatMap(r => (r.limits || []).map(l => l.percent)).concat((u.limits || []).map(l => l.percent)).filter(p => p != null), -1);
+  const hh = `${ic('chevron-down', 12, 'chev')}<span>Usage</span>${closed ? `<span class="cnt" title="The highest limit in use">${top < 0 ? '—' : `highest ${Math.round(top)}%`}</span>` : ''}`; if (hd.innerHTML !== hh) hd.innerHTML = hh;
+  if (closed) { el.hidden = true; return; }
   if (S.acct.rows && S.acct.rows.length) { const h = usageMeter(); if (el.innerHTML !== h) el.innerHTML = h; el.hidden = false; return; }
   const ls = mainLimits(u);
   const html = ls.length ? ls.map(gauge).join('') + (u.stale ? `<div class="uerr" title="${esc(u.stale)}">Last refresh failed; showing earlier figures</div>` : '')
@@ -2030,7 +2127,7 @@ function launchModelSync() {
   const n = f.querySelector('[data-hostnote]'); if (n) n.innerHTML = hostNote(acct);
 }
 document.addEventListener('dandori:models', () => { launchModelSync(); refreshChatSettings(); });
-// ---------- Settings > Voice input ----------
+// ---------- Settings > Agent behaviour > Voice input ----------
 S.voice = null; let voiceTimer = null;
 function loadVoice() { return api('GET', '/api/voice').then(v => { S.voice = v; return v; }).catch(e => { S.voice = { error: e.message }; }); }
 function voicePoll() { clearInterval(voiceTimer); voiceTimer = setInterval(async () => { const v = await loadVoice(); render(true); if (!v || !v.installing || v.installing.done || v.installing.error) clearInterval(voiceTimer); }, 1500); }
@@ -2132,6 +2229,79 @@ function budgetPanel() {
 const isBudgetErr = e => /^Usage budget:/.test(e && e.message || '');
 async function overBudgetOk(e) { return confirmBox('Over the usage budget', esc(e.message) + '<br><br>Go ahead anyway, just this once?', 'Go ahead'); }
 
+// Settings categories: [id, label, what is in it]. The route is #/settings/<id>.
+const SET_CATS = [
+  ['general', 'General and appearance', 'How Dandori looks on this device, how the desktop app starts, and updates.'],
+  ['agents', 'Agent behaviour', 'What new agents start with, and how you talk to them.'],
+  ['providers', 'Model providers', 'The accounts agents can run on.'],
+  ['usage', 'Usage and budgets', 'Plan usage, and pausing agents that use it too fast.'],
+  ['hardware', 'Hardware and performance', 'How much of this PC agents may use.'],
+  ['security', 'Permissions and security', 'What agents may do without asking, and what can reach Dandori.'],
+  ['remote', 'Phone and remote access', 'Use Dandori from your phone, and manage paired devices.'],
+  ['connectors', 'Integrations and connectors', 'Other apps that can use Dandori.'],
+  ['notifications', 'Notifications', 'What Dandori tells you about, and when.'],
+  ['data', 'Data management', 'Where boards and preferences are kept.'],
+  ['diagnostics', 'Diagnostics', 'Versions and connections, for finding out what is wrong.'],
+];
+const settingsCat = () => SET_CATS.some(x => x[0] === S.route.cat) ? S.route.cat : 'general';
+// Search works on the rendered rows, so it covers whatever each panel shows; it runs again after every render.
+function filterSettings() {
+  const box = $('.settings'); if (!box) return; const q = (S.setQ || '').trim().toLowerCase(), cat = settingsCat(); let any = false;
+  for (const s of $$('.setsec', box)) {
+    const title = $('h2', s).textContent.toLowerCase().includes(q), rows = $$('.srow', s); let n = 0;
+    for (const r of rows) { const ok = !q || title || r.textContent.toLowerCase().includes(q); r.hidden = !ok; if (ok) n++; }
+    s.hidden = q ? !(title || n || (!rows.length && s.textContent.toLowerCase().includes(q))) : s.dataset.cat !== cat; if (!s.hidden) any = true;
+  }
+  for (const n of $$('.note[data-cat]', box)) n.hidden = !!q || n.dataset.cat !== cat;
+  $('.setdesc', box).hidden = !!q; $('#setNone').hidden = !q || any;
+}
+document.addEventListener('input', e => { if (e.target.id === 'setSearch') { S.setQ = e.target.value; filterSettings(); } });
+window.addEventListener('hashchange', () => { S.setQ = ''; });
+function permissionsPanel() {
+  const ag = S.state.agents; const order = ['bypassPermissions', 'auto', 'acceptEdits', 'default', 'plan'];
+  const rank = a => { const i = order.indexOf(a.permissionMode); return i < 0 ? 9 : i; };
+  return `<div class="panel"><div class="srow"><div class="lbl"><b>${ag.filter(isBypass).length ? `${ag.filter(isBypass).length} of ${ag.length} agents run without permission checks` : ag.length ? 'Every running agent has permission checks' : 'No agents running'}</b>
+      <div>Change an agent's permissions from its chat page. Changing them restarts the agent and keeps its conversation.</div></div></div>
+    ${ag.slice().sort((x, y) => rank(x) - rank(y)).map(a => `<div class="permrow"><a href="#/chat/${a.sessionId}">${esc(a.name)}</a>${isBypass(a) ? permFlag(a) : `<span class="tag" title="${esc((PERM_MODE[a.permissionMode] || [0, 'This session has not reported its permission mode'])[1])}">${esc(permLabel(a.permissionMode))}</span>`}${a.readOnly ? '<span class="tag">Read-only</span>' : ''}</div>`).join('')}</div>
+  <div class="panel" style="margin-top:var(--s3)">${order.map(k => srow(PERM_MODE[k][0], PERM_MODE[k][1] + '.', '')).join('')}${srow('Read-only', "An extra switch on any mode: the agent's file-editing tools are off. It can still run commands that its mode allows.", '')}</div>`;
+}
+function exposurePanel() {
+  if (S.state.client?.remote) return '<div class="panel"><div class="srow muted small">Shown on the PC only.</div></div>';
+  loadRemote(); loadConnector();
+  const st = (on, yes, no) => on == null ? '<span class="tag">Unknown</span>' : on ? `<span class="tag c" style="--c:var(--status-attention)">${yes}</span>` : `<span class="tag">${no}</span>`;
+  const n = rs && rs.devices ? rs.devices.length : null;
+  return `<div class="panel">
+    ${srow('This PC', 'Dandori itself only answers requests from this computer.', '<span class="tag">Always</span>')}
+    ${srow('Paired devices', `Your own phones and tablets over Tailscale. ${n == null ? 'Checking…' : `${n} paired.`} <a href="#/settings/remote">Manage devices</a>`, st(rs && !rs.error ? !!rs.enabled : null, 'On', 'Off'))}
+    ${srow('Claude connector', 'A secret internet address with a short list of tools. <a href="#/settings/connectors">Manage the connector</a>', st(cs && !cs.error ? !!cs.enabled : null, 'On', 'Off'))}</div>`;
+}
+function hostPanel() {
+  const h = S.state.setup.claude.host || {};
+  return `<div class="panel">${srow(h.up ? 'Running' : 'Not running', `Runs the agents you start here, separately from the dashboard, so restarting the dashboard doesn't interrupt them.${h.version && h.version < h.latest ? ' <b>An update is ready and takes effect when the host restarts.</b>' : ''}`, '<a class="btn sm" href="#/setup">Host controls</a>')}</div>`;
+}
+function dataPanel() {
+  return `<div class="panel">${srow('Data folder', `Boards, settings and logs. Everything stays on the PC. <span class="mono">${esc(S.state.setup.dataDir || '')}</span>`, '')}
+    ${srow('Repositories', 'Dandori reads your repositories where they are. It keeps no copy of them.', '')}
+    ${srow('Removed projects', "Removing a project keeps its board as an archived file in the data folder's <span class=\"mono\">projects</span> folder.", '')}</div>`;
+}
+function devicePanel() {
+  return `<div class="panel">${srow('Reset the layout of this device', 'Puts appearance, sidebar width, open groups and view choices back to their defaults here. Boards, agents, drafts and other devices are not affected.', `<button class="btn sm warnb" data-act="resetDevice">Reset layout</button>`)}</div>`;
+}
+// plain facts only: no addresses, tokens, paths or conversation text, so it is safe to paste into a bug report
+function diagText() {
+  const st = S.state, h = st.setup.claude.host || {}, u = st.update || {};
+  return [`Dandori ${st.version || 'unknown'} (${IS_APP ? 'desktop app' : 'browser'})`, `Agent host: ${h.up ? 'running' : 'not running'}, version ${h.version || 'unknown'} (latest ${h.latest || 'unknown'})`,
+    `Claude Code: ${st.setup.claude.bin ? 'found' : 'not found'}; board tools ${st.setup.mcpInstalled ? 'installed' : 'not installed'}; message hook ${st.setup.hookInstalled ? 'installed' : 'not installed'}`,
+    `Projects: ${st.projects.length}; agents: ${st.agents.length}; project folders with errors: ${st.projects.filter(p => p.git?.error && p.root).length}`,
+    `Update check: ${u.error ? 'failed' : u.checkedAt ? (u.available ? 'newer version available' : 'up to date') : 'not checked'}`,
+    `Screen: ${innerWidth}x${innerHeight}, scale ${appearance().scale}%, density ${appearance().density}, layout ${window.LAYOUT ? LAYOUT.current.profile : 'unknown'}`, `Page errors since it opened: ${(window.__errs || []).length}`].join('\n');
+}
+function diagPanel() {
+  return `<div class="panel">${diagText().split('\n').map(l => `<div class="srow"><div class="lbl">${esc(l)}</div></div>`).join('')}
+    ${srow('Copy these details', 'For a bug report. They contain no addresses, paths, names or conversation text.', `<button class="btn sm" data-act="copyDiag">${ic('copy', 13)}Copy</button>`)}
+    ${srow('Device info', 'Screen, layout and fold measurements for this device.', '<a class="btn sm" href="#/device">Open device info</a>')}</div>`;
+}
+
 function viewSettings() {
   const a = S.state.app; const n = a.notify; const u = S.state.usage;
   const appOnly = IS_APP ? '' : 'off';
@@ -2141,17 +2311,51 @@ function viewSettings() {
     : perm === 'denied' ? 'System notifications are blocked in this browser\'s settings; banners still appear while Dandori is open.'
     : perm === 'unsupported' ? 'This browser can\'t show system notifications, so banners appear while Dandori is open. On iPhone, add Dandori to the Home Screen first.'
     : 'Turning this on asks the browser for permission. Banners appear while Dandori is open either way.';
-  return `<div class="head"><div><h1>Settings</h1><div class="sub">How Dandori runs, what it tells you about, and your Claude plan usage.</div></div></div>
-  <div class="settings">
-  ${IS_APP ? '' : `<div class="note">You're viewing Dandori in a browser. Tray, startup and desktop notification options take effect in the Dandori desktop app (<span class="mono">Start Dandori App.cmd</span>); you can still change them here.</div>`}
-  <h2>Desktop app</h2><div class="panel">
+  // [category, title, html, note]. An empty html leaves the section out.
+  const secs = [
+    ['general', 'Appearance', `<div class="panel">
+    ${srow('Interface scale', 'Scales the whole interface. Your system display scaling still applies.', `<select data-appear="scale">${[85, 90, 100, 110, 125, 150].map(v => `<option value="${v}" ${appearance().scale === v ? 'selected' : ''}>${v}%</option>`).join('')}</select>`)}
+    ${srow('Density', 'Compact fits more on screen; Comfortable has larger text, controls and spacing. Nothing is hidden in any of them.', `<select data-appear="density"><option value="normal" ${appearance().density === 'normal' ? 'selected' : ''}>Standard</option><option value="compact" ${appearance().density === 'compact' ? 'selected' : ''}>Compact</option><option value="comfortable" ${appearance().density === 'comfortable' ? 'selected' : ''}>Comfortable</option></select>`)}
+    ${srow('Theme', 'Iron is the standard warm dark palette; Graphite is a cooler neutral variant.', `<select data-appear="theme"><option value="iron" ${appearance().theme !== 'graphite' ? 'selected' : ''}>Iron</option><option value="graphite" ${appearance().theme === 'graphite' ? 'selected' : ''}>Graphite</option></select>`)}
+    ${srow('Accent intensity', 'How strong the vermilion accent is.', `<select data-appear="accent"><option value="normal" ${appearance().accent !== 'low' ? 'selected' : ''}>Standard</option><option value="low" ${appearance().accent === 'low' ? 'selected' : ''}>Subdued</option></select>`)}
+    ${srow('Motion', 'Follow the system setting, or turn interface animation off.', `<select data-appear="motion"><option value="system" ${appearance().motion !== 'reduce' ? 'selected' : ''}>Follow system</option><option value="reduce" ${appearance().motion === 'reduce' ? 'selected' : ''}>Reduced</option></select>`)}
+    ${srow('Agent grid density', 'Panel size on the Agents page.', `<select data-appear="grid">${[['dense', 'Dense'], ['normal', 'Normal'], ['wide', 'Wide']].map(([k, l]) => `<option value="${k}" ${appearance().grid === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${srow('Board cards', 'Expanded cards show system, actions and flags; compact cards show title, agent and estimate.', `<select data-appear="board"><option value="expanded" ${appearance().board !== 'compact' ? 'selected' : ''}>Expanded</option><option value="compact" ${appearance().board === 'compact' ? 'selected' : ''}>Compact</option></select>`)}
+    ${srow('Sidebar', 'Collapse the sidebar to icons. Also available from the button beside the logo.', `<select data-appear="collapsed"><option value="0" ${!appearance().collapsed ? 'selected' : ''}>Expanded</option><option value="1" ${appearance().collapsed ? 'selected' : ''}>Icons only</option></select>`)}
+  </div>`, 'this device'],
+    ['general', 'Desktop app', `<div class="panel">
     ${srow('Keep running in the tray when closed', 'Closing the window hides Dandori to the system tray, so notifications keep arriving. Quit from the tray icon. When off, closing the window quits. Agents keep running either way.', sw('closeToTray', a.closeToTray), appOnly)}
     ${srow('Launch when Windows starts', 'Opens Dandori when you sign in to Windows.', sw('launchAtStartup', a.launchAtStartup), appOnly)}
     ${srow('Start in the tray', 'When launched at startup, start in the tray without opening a window.', sw('startHidden', a.startHidden), 'sub ' + (IS_APP && a.launchAtStartup ? '' : 'off'))}
-  </div>
-  <h2>Phone &amp; remote access</h2>${remotePanel()}
-  <h2>Claude connector</h2>${connectorPanel()}
-  <h2>Notifications</h2><div class="panel">
+  </div>`],
+    ['general', 'Updates', `<div class="panel">
+    ${srow('Check for updates', 'Looks for a newer Dandori release on GitHub at start-up and every 6 hours, and shows a banner at the top when one exists. Updates are never installed unless you press Update.', sw('updateCheck', a.updateCheck !== false))}
+    ${(() => { const u = S.state.update || {}; return srow(`Version ${esc(S.state.version || '')}`, u.error ? esc(u.error) : u.available ? `v${esc(u.latest.version)} is available.` : u.checkedAt ? `Up to date. Checked ${ago(u.checkedAt)} ago.` : 'Not checked yet.', `<button class="btn sm" data-act="updateCheckNow">Check now</button>${u.available && u.latest ? ` <a class="btn sm" href="${esc(u.latest.url)}" target="_blank" rel="noopener">What's new</a>` : ''}`); })()}
+  </div>`],
+    ['general', 'About', `<div class="panel"><div class="about">${BRAND.mark(28)}<div style="flex:1"><div style="font-weight:500;font-size:15px">Dandori <span class="num faint" style="font-size:12px">v${esc(S.state.version || '')}</span></div><div class="muted small">A control room for supervising a team of Claude Code agents.</div><div class="faint small" style="margin-top:4px">Free software under the GNU Affero General Public License v3.0 · <a href="https://github.com/Felstitch/Dandori" target="_blank" rel="noopener">source</a></div></div>${BRAND.kanji(26, 'var(--text-secondary)')}</div></div>`],
+    ['agents', 'New agents', `<div class="panel">
+    ${srow('Default effort', 'Reasoning effort that new agents and Assistant chats start with. Higher effort is more thorough and uses more of your plan. You can change it per agent from its chat page.', `<select data-set="agentDefaults.effort">${effortOpts(a.agentDefaults.effort)}</select>`)}
+    ${srow('Ultracode by default', esc(ULTRA_HINT), sw('agentDefaults.ultracode', a.agentDefaults.ultracode))}
+  </div>`],
+    ['agents', 'Chat', `<div class="panel">
+    ${srow('Reply suggestions', 'Clickable answers when an agent asks you something, and a Tab-to-fill prediction in the message box. Made by a quick Haiku call each time an agent finishes a turn (about $0.001 each).', sw('suggestions', S.state.settings?.suggestions !== false))}
+  </div>`],
+    ['agents', 'Workspace', `<div class="panel">
+    ${srow('IDE mode', 'Adds a Workspace: code editor (Monaco), file explorer with git status and agent presence, terminals, search and quick open, and sending code to an agent. Off by default; turning it off hides it again and changes nothing else.', sw('ideMode', !!a.ideMode))}
+  </div>`],
+    ['agents', 'Voice input', `${voicePanel()}`],
+    ['providers', 'Accounts', `${accountsPanel()}`],
+    ['providers', 'Provider set-up', `<div class="panel">${srow('Integrations page', 'Step-by-step set-up for Claude Code, Codex, Antigravity and OpenRouter.', '<a class="btn sm" href="#/setup">Open Integrations</a>')}</div>`],
+    ['usage', 'Usage budget', `${budgetPanel()}`],
+    ['usage', 'Claude usage', `<div class="panel">
+    ${srow('Show usage in the sidebar', 'Your 5-hour and weekly plan usage, read from the Claude account Claude Code is logged in with.', sw('usage.show', a.usage.show))}
+    ${srow('Refresh every', '', `<select data-set="usage.refreshMin" data-num="1" ${a.usage.show ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30].map(m => `<option value="${m}" ${a.usage.refreshMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select>`, 'sub ' + (a.usage.show ? '' : 'off'))}
+    ${a.usage.show ? `<div class="ubig">${u && u.limits.length ? u.limits.map(l => `<div class="gauge ${l.level}"><div class="top"><span>${esc(l.label)}</span><span class="gv">${Math.round(l.percent)}%</span></div><span class="gt"><i style="width:${Math.min(100, l.percent)}%"></i></span><span class="gr">${l.resetsAt ? resetIn(l.resetsAt) + ' · ' + fmtDate(l.resetsAt) : ''}</span></div>`).join('') : `<div class="muted small">${esc(u?.error || 'Loading…')}</div>`}</div>
+      <div class="srow"><div class="lbl faint small">${u ? `Updated ${ago(u.at)} ago${u.plan ? ' · ' + esc(u.plan) + ' plan' : ''}${u.stale ? ' · last refresh failed: ' + esc(u.stale) : ''}` : ''}</div><button class="btn sm" data-act="refreshUsage">Refresh now</button></div>` : ''}
+  </div>`],
+    ['remote', 'Phone &amp; remote access', `${remotePanel()}`],
+    ['connectors', 'Claude connector', `${connectorPanel()}`],
+    ['notifications', 'Notifications', `<div class="panel">
     ${IS_APP ? '' : srow('Notifications on this device', webDesc, `<label class="switch"><input type="checkbox" id="webnotify" ${webNotifyOn() ? 'checked' : ''}><i></i></label>`)}
     ${srow('Desktop notifications', 'Windows notifications from Dandori. Clicking one opens the agent or item it is about.', sw('notify.enabled', n.enabled), appOnly)}
     ${srow('An agent needs you', 'Permission prompts, questions, and agents waiting on your answer.', sw('notify.needsYou', n.needsYou), 'sub ' + nOff)}
@@ -2160,43 +2364,25 @@ function viewSettings() {
     ${srow('Usage warnings', `When the 5-hour or weekly usage passes ${u?.meter?.warning ?? 75}% and ${u?.meter?.critical ?? 90}%.`, sw('notify.usage', n.usage), 'sub ' + nOff)}
     ${srow('Only when Dandori is in the background', "Skip notifications while you're looking at the Dandori window. The taskbar button still flashes.", sw('notify.onlyWhenAway', n.onlyWhenAway), 'sub ' + nOff)}
     ${srow('Play a sound', '', sw('notify.sound', n.sound), 'sub ' + nOff)}
-  </div>
-  <h2>Voice input</h2>${voicePanel()}
-  <h2>Accounts</h2>${accountsPanel()}
-  <h2>Usage budget</h2>${budgetPanel()}
-  ${cpuPanel()}
-  <h2>Claude usage</h2><div class="panel">
-    ${srow('Show usage in the sidebar', 'Your 5-hour and weekly plan usage, read from the Claude account Claude Code is logged in with.', sw('usage.show', a.usage.show))}
-    ${srow('Refresh every', '', `<select data-set="usage.refreshMin" data-num="1" ${a.usage.show ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30].map(m => `<option value="${m}" ${a.usage.refreshMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select>`, 'sub ' + (a.usage.show ? '' : 'off'))}
-    ${a.usage.show ? `<div class="ubig">${u && u.limits.length ? u.limits.map(l => `<div class="gauge ${l.level}"><div class="top"><span>${esc(l.label)}</span><span class="gv">${Math.round(l.percent)}%</span></div><span class="gt"><i style="width:${Math.min(100, l.percent)}%"></i></span><span class="gr">${l.resetsAt ? resetIn(l.resetsAt) + ' · ' + fmtDate(l.resetsAt) : ''}</span></div>`).join('') : `<div class="muted small">${esc(u?.error || 'Loading…')}</div>`}</div>
-      <div class="srow"><div class="lbl faint small">${u ? `Updated ${ago(u.at)} ago${u.plan ? ' · ' + esc(u.plan) + ' plan' : ''}${u.stale ? ' · last refresh failed: ' + esc(u.stale) : ''}` : ''}</div><button class="btn sm" data-act="refreshUsage">Refresh now</button></div>` : ''}
-  </div>
-  <h2>New agents</h2><div class="panel">
-    ${srow('Default effort', 'Reasoning effort that new agents and Assistant chats start with. Higher effort is more thorough and uses more of your plan. You can change it per agent from its chat page.', `<select data-set="agentDefaults.effort">${effortOpts(a.agentDefaults.effort)}</select>`)}
-    ${srow('Ultracode by default', esc(ULTRA_HINT), sw('agentDefaults.ultracode', a.agentDefaults.ultracode))}
-  </div>
-  <h2>Workspace</h2><div class="panel">
-    ${srow('IDE mode', 'Adds a Workspace: code editor (Monaco), file explorer with git status and agent presence, terminals, search and quick open, and sending code to an agent. Off by default; turning it off hides it again and changes nothing else.', sw('ideMode', !!a.ideMode))}
-  </div>
-  <h2>Appearance <span class="note2">this device</span></h2><div class="panel">
-    ${srow('Interface scale', 'Scales the whole interface. Your system display scaling still applies.', `<select data-appear="scale">${[85, 90, 100, 110, 125, 150].map(v => `<option value="${v}" ${appearance().scale === v ? 'selected' : ''}>${v}%</option>`).join('')}</select>`)}
-    ${srow('Density', 'Compact uses slightly smaller controls and text to fit more on screen.', `<select data-appear="density"><option value="normal" ${appearance().density === 'normal' ? 'selected' : ''}>Normal</option><option value="compact" ${appearance().density === 'compact' ? 'selected' : ''}>Compact</option></select>`)}
-    ${srow('Theme', 'Iron is the standard warm dark palette; Graphite is a cooler neutral variant.', `<select data-appear="theme"><option value="iron" ${appearance().theme !== 'graphite' ? 'selected' : ''}>Iron</option><option value="graphite" ${appearance().theme === 'graphite' ? 'selected' : ''}>Graphite</option></select>`)}
-    ${srow('Accent intensity', 'How strong the vermilion accent is.', `<select data-appear="accent"><option value="normal" ${appearance().accent !== 'low' ? 'selected' : ''}>Standard</option><option value="low" ${appearance().accent === 'low' ? 'selected' : ''}>Subdued</option></select>`)}
-    ${srow('Motion', 'Follow the system setting, or turn interface animation off.', `<select data-appear="motion"><option value="system" ${appearance().motion !== 'reduce' ? 'selected' : ''}>Follow system</option><option value="reduce" ${appearance().motion === 'reduce' ? 'selected' : ''}>Reduced</option></select>`)}
-    ${srow('Agent grid density', 'Panel size on the Agents page.', `<select data-appear="grid">${[['dense', 'Dense'], ['normal', 'Normal'], ['wide', 'Wide']].map(([k, l]) => `<option value="${k}" ${appearance().grid === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${srow('Board cards', 'Expanded cards show system, actions and flags; compact cards show title, agent and estimate.', `<select data-appear="board"><option value="expanded" ${appearance().board !== 'compact' ? 'selected' : ''}>Expanded</option><option value="compact" ${appearance().board === 'compact' ? 'selected' : ''}>Compact</option></select>`)}
-    ${srow('Sidebar', 'Collapse the sidebar to icons. Also available from the button beside the logo.', `<select data-appear="collapsed"><option value="0" ${!appearance().collapsed ? 'selected' : ''}>Expanded</option><option value="1" ${appearance().collapsed ? 'selected' : ''}>Icons only</option></select>`)}
-  </div>
-  <h2>Chat</h2><div class="panel">
-    ${srow('Reply suggestions', 'Clickable answers when an agent asks you something, and a Tab-to-fill prediction in the message box. Made by a quick Haiku call each time an agent finishes a turn (about $0.001 each).', sw('suggestions', S.state.settings?.suggestions !== false))}
-  </div>
-  <h2>Updates</h2><div class="panel">
-    ${srow('Check for updates', 'Looks for a newer Dandori release on GitHub at start-up and every 6 hours, and shows a banner at the top when one exists. Updates are never installed unless you press Update.', sw('updateCheck', a.updateCheck !== false))}
-    ${(() => { const u = S.state.update || {}; return srow(`Version ${esc(S.state.version || '')}`, u.error ? esc(u.error) : u.available ? `v${esc(u.latest.version)} is available.` : u.checkedAt ? `Up to date. Checked ${ago(u.checkedAt)} ago.` : 'Not checked yet.', `<button class="btn sm" data-act="updateCheckNow">Check now</button>${u.available && u.latest ? ` <a class="btn sm" href="${esc(u.latest.url)}" target="_blank" rel="noopener">What's new</a>` : ''}`); })()}
-  </div>
-  <h2>About</h2><div class="panel"><div class="about">${BRAND.mark(28)}<div style="flex:1"><div style="font-weight:500;font-size:15px">Dandori <span class="num faint" style="font-size:12px">v${esc(S.state.version || '')}</span></div><div class="muted small">A control room for supervising a team of Claude Code agents.</div><div class="faint small" style="margin-top:4px">Free software under the GNU Affero General Public License v3.0 · <a href="https://github.com/Felstitch/Dandori" target="_blank" rel="noopener">source</a></div></div>${BRAND.kanji(26, 'var(--text-secondary)')}</div></div>
-  </div>`;
+  </div>`],
+    ['hardware', 'Agent CPU limit', cpuPanel()],
+    ['hardware', 'Agent host', hostPanel()],
+    ['security', 'Agents and their permissions', permissionsPanel()],
+    ['security', 'What can reach Dandori', exposurePanel()],
+    ['connectors', 'Other integrations', `<div class="panel">${srow('Board tools and message delivery', 'How Claude app sessions get the board tools and receive messages from Dandori.', '<a class="btn sm" href="#/setup">Open Integrations</a>')}</div>`],
+    ['data', 'Where your data is', dataPanel()],
+    ['data', 'This device', devicePanel()],
+    ['diagnostics', 'Diagnostics', diagPanel()],
+  ].filter(x => x[2]);
+  const cat = settingsCat(); const c = SET_CATS.find(x => x[0] === cat);
+  return `<div class="head"><div><h1>Settings</h1><div class="sub">For all of Dandori. A project's own settings are on its Settings tab.</div></div></div>
+  <div class="setwrap"><nav class="setnav" aria-label="Settings categories"><input id="setSearch" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" value="${esc(S.setQ || '')}">
+    ${isMobile() ? `<select id="setCat" aria-label="Settings category">${SET_CATS.map(x => `<option value="${x[0]}" ${x[0] === cat ? 'selected' : ''}>${x[1]}</option>`).join('')}</select>` : SET_CATS.map(x => `<a href="#/settings/${x[0]}" class="${x[0] === cat ? 'on' : ''}" ${x[0] === cat ? 'aria-current="page"' : ''}>${x[1]}</a>`).join('')}</nav>
+  <div class="settings"><p class="setdesc">${c[2]}</p>
+  ${IS_APP ? '' : `<div class="note" data-cat="general">You're viewing Dandori in a browser. Tray, startup and desktop notification options take effect in the Dandori desktop app (<span class="mono">Start Dandori App.cmd</span>); you can still change them here.</div>`}
+  ${secs.map(([k, t, html, note]) => `<section class="setsec" data-cat="${k}" ${k === cat ? '' : 'hidden'}><h2>${t}${note ? ` <span class="note2">${note}</span>` : ''}</h2>${html}</section>`).join('')}
+  <div class="empty" id="setNone" hidden><b>No settings match</b>Try another word, or clear the search.</div>
+  </div></div>`;
 }
 // ---------- phone & remote access (managed only from the PC) ----------
 let rs = null, rsAt = 0, rsBusy = false;
@@ -2223,7 +2409,7 @@ function remotePanel() {
     ${rs.serveNote ? `<div class="note">${rs.serveNote}</div>` : ''}
     ${t.loggedIn && rs.enabled && !t.serving ? `<div class="note">Tailscale isn't publishing Dandori yet. <button class="btn sm" data-act="remoteServe">Try again</button></div>` : ''}
     ${rs.enabled && t.serving ? srow('Pair a phone', 'Shows a QR code. Scan it with the phone (with Tailscale on), tap Pair, then use Share → Add to Home Screen to get the app icon. The code works once and expires in 10 minutes.', '<button class="btn pri" data-act="remotePair">Pair a phone</button>') : ''}
-    ${rs.devices.length ? `<div class="srow"><div class="lbl"><b>Paired devices</b>${rs.devices.map(d => `<div class="devrow"><span>${esc(d.name)}</span><span class="faint small">paired ${fmtDay(d.createdAt)} · last used ${ago(d.lastSeen)} ago</span><button class="btn sm ghost danger" data-act="remoteRevoke" data-id="${d.id}">Revoke</button></div>`).join('')}</div></div>` : ''}
+    ${rs.devices.length ? `<div class="srow"><div class="lbl"><b>Paired devices</b>${rs.devices.map(d => `<div class="devrow"><span>${esc(d.name)}</span><span class="faint small">paired ${fmtDate(d.createdAt)} · ${d.lastSeen ? `last used ${ago(d.lastSeen)} ago` : 'not used yet'} · id ${esc(String(d.id).slice(0, 6))}</span><button class="btn sm ghost danger" data-act="remoteRevoke" data-id="${d.id}">Revoke</button></div>`).join('')}</div></div>` : ''}
   </div>`;
 }
 // ---------- agent CPU limit (lib/cpulimit.js; Windows only, hidden elsewhere) ----------
@@ -2232,7 +2418,7 @@ function cpuPanel() {
   const now = c.inactive ? 'Not active in this copy of Dandori: only the main one (port 4317) limits agents.' : !c.on ? 'Off: agents and their tests can use the whole PC.'
     : c.cpu != null ? `Agents are using ${Math.round(c.cpu)}% of the PC now, across ${c.processes} process${c.processes === 1 ? '' : 'es'}.`
     : c.running ? 'Measuring…' : 'No agents running.';
-  return `<h2>Agent CPU limit</h2><div class="panel">
+  return `<div class="panel">
     ${srow('Limit agents\' CPU use', 'All agents together, with everything they start (tests, builds, game runs), get at most this share of the PC, and run at lower priority than your own programs. Windows enforces it, so a runaway test slows down instead of freezing the PC.', `<label class="switch"><input type="checkbox" data-act-change="cpuToggle" ${c.on ? 'checked' : ''} aria-label="Limit agents' CPU use"><i></i></label>`)}
     ${c.on ? srow(`Limit: <span class="num">${c.limit}%</span> of the PC`, esc(now) + (c.groups > 1 ? ' The limit is split between agents started by different programs, so the total stays under it.' : '') + (c.failed ? ` ${c.failed} process${c.failed === 1 ? '' : 'es'} could not be limited.` : ''),
       `<input type="range" min="10" max="90" step="5" value="${c.limit}" data-act-change="cpuLimit" aria-label="CPU limit in percent" style="width:180px">`) : srow('Now', esc(now), '')}
@@ -2240,7 +2426,10 @@ function cpuPanel() {
   </div>`;
 }
 // ---------- Claude connector: Claude chats and voice calls use Dandori (lib/connector.js; PC only) ----------
-let cs = null, csAt = 0, csBusy = false;
+// The status never contains the secret address. csUrl holds it only between Reveal and Hide (a minute at most).
+let cs = null, csAt = 0, csBusy = false, csUrl = null, csHide = null;
+function connectorHide() { clearTimeout(csHide); csHide = null; if (csUrl) { csUrl = null; if (S.route.view === 'settings') render(true); } }
+window.addEventListener('hashchange', connectorHide); document.addEventListener('visibilitychange', () => { if (document.hidden) connectorHide(); });
 function loadConnector(force) {
   if (S.state.client?.remote || csBusy || (!force && Date.now() - csAt < 8000)) return;
   csBusy = true; csAt = Date.now();
@@ -2259,9 +2448,10 @@ function connectorPanel() {
     ${!cs.tailscaleRunning ? '<div class="note">Tailscale isn\'t running on this PC. Set it up under Phone &amp; remote access first.</div>' : ''}
     ${cs.note ? `<div class="note">Tailscale said: <span class="mono small">${esc(cs.note)}</span>${cs.enableUrl ? `<br>Funnel has to be allowed for this PC once: <a href="${esc(cs.enableUrl)}" target="_blank" rel="noopener">allow it in Tailscale</a>, then turn this off and on again.` : ''}</div>` : ''}
     ${cs.enabled && !live && !cs.note ? '<div class="note">Not reachable yet: Tailscale Funnel is off for this address. Turn the switch off and on again.</div>' : ''}
-    ${cs.enabled && cs.url ? `<div class="srow"><div class="lbl"><b>Connector address</b><div class="muted small">Keep it private: anyone with it can use these tools. In Claude, open Settings → Connectors → Add custom connector, name it Dandori and paste this address. It then shows on your phone and in voice calls.</div>
-        <div class="mono small" style="margin-top:6px;overflow-wrap:anywhere;color:var(--text-primary)">${esc(cs.url)}</div></div>
-        <div style="display:flex;gap:var(--s2);flex:none"><button class="btn sm" data-act="connectorCopy">${ic('copy', 13)}Copy</button><button class="btn sm ghost" data-act="connectorRotate" title="Make a new address; the old one stops working">${ic('refresh-cw', 13)}New address</button></div></div>` : ''}
+    ${cs.enabled && cs.maskedUrl ? `<div class="srow"><div class="lbl"><b>Connector address</b><div>This is a secret, like a password: anyone who has the full address can use the tools below. In Claude, open Settings → Connectors → Add custom connector, name it Dandori and paste it.</div>
+        <div class="secret"><span class="small muted">Public host (not secret on its own): <span class="mono">${esc(cs.host)}</span></span><code ${csUrl ? '' : 'aria-label="Connector address, secret part hidden"'}>${esc(csUrl || cs.maskedUrl)}</code>${csUrl ? '<span class="small" style="color:var(--status-attention)">Visible on screen now, including in screenshots and screen sharing. It hides again after a minute.</span>' : ''}</div>
+        <div class="row wrap" style="margin-top:var(--s2)"><button class="btn sm" data-act="connectorCopy" title="Copy the full address without showing it">${ic('copy', 13)}Copy address</button><button class="btn sm ghost" data-act="connectorReveal" aria-pressed="${!!csUrl}">${ic('eye', 13)}${csUrl ? 'Hide' : 'Reveal'}</button></div></div></div>
+      ${srow('Replace the address', `Do this if the address was ever shown to someone, or appeared in a screenshot or a log. The current one stops working at once, and you paste the new one into Claude.${cs.rotatedAt ? ` Last replaced ${fmtDate(cs.rotatedAt)}.` : ''}`, `<button class="btn sm warnb" data-act="connectorRotate">${ic('refresh-cw', 13)}New address</button>`)}` : ''}
     ${cs.enabled ? srow('What Claude can do', esc(cs.tools.map(t => CONNECTOR_TOOL[t] || t).join(' · ')), '') : ''}
     ${cs.enabled || (cs.log || []).length ? `<div class="srow"><div class="lbl"><b>Recent calls</b>${(cs.log || []).length ? cs.log.map(l => `<div class="devrow"><span>${esc(CONNECTOR_TOOL[l.tool] || l.tool)}${l.project ? ' · ' + esc(l.project) : ''}${l.text ? ` <span class="faint">${esc(l.text.slice(0, 90))}</span>` : ''}</span>${l.ok ? '' : `<span class="state" style="--c:var(--status-error)" title="${esc(l.error || '')}">Failed</span>`}<span class="faint small">${ago(l.at)} ago</span></div>`).join('') : '<div class="muted small">None yet.</div>'}</div></div>` : ''}
   </div>`;
@@ -2280,9 +2470,10 @@ function modal(html, wide) { const m = $('#modal'); m.innerHTML = `<div class="b
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; S.openItem = null; }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#modal').hidden) closeModal(); else if (!$('#drawer').hidden) closeDrawer(); } });
+const permChangeText = b => `This restarts the agent with <b>${esc(permLabel(b.permissionMode))}${b.readOnly ? ', read-only' : ''}</b>. Its conversation is kept; anything it is doing right now stops.${b.permissionMode === 'bypassPermissions' ? '<br><br><b>It will run every command and edit without asking you.</b>' : ''}`;
 function confirmBox(title, text, okLabel = 'Confirm', danger) {
   return new Promise(res => {
-    modal(`<h3>${esc(title)}</h3><p class="muted">${text}</p><div class="form"><div class="acts"><button class="btn" id="cNo">Cancel</button><button class="btn ${danger ? 'danger' : 'pri'}" id="cYes">${esc(okLabel)}</button></div></div>`);
+    modal(`<h3>${esc(title)}</h3><p class="muted">${text}</p><div class="form"><div class="acts"><button class="btn" id="cNo">Cancel</button><button class="btn ${danger ? 'destroy' : 'pri'}" id="cYes">${esc(okLabel)}</button></div></div>`);
     $('#cNo').onclick = () => { closeModal(); res(false); }; $('#cYes').onclick = () => { closeModal(); res(true); };
   });
 }
@@ -2500,6 +2691,11 @@ function headMore(el) {
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
+  copyDiag() { navigator.clipboard.writeText(diagText()).then(() => toast('Details copied'), fail); },
+  async resetDevice() { if (!await confirmBox('Reset the layout of this device?', 'Appearance, sidebar and view choices go back to their defaults on this device. Nothing else changes.', 'Reset layout')) return; for (const k of ['db_navsec', 'db_navopen', 'db_navnest', 'db_groupAgents', 'db_af', 'db_compact', 'db_layout_prefs']) delete localStorage[k]; delete localStorage.db_appearance; setAppearance({}); location.reload(); },
+  projDiscard() { delete S.projDraft[curProject()]; render(true); },
+  navGroup(el) { const o = JSON.parse(localStorage.db_navopen || '{}'); o[el.dataset.key] = el.dataset.open !== '1'; localStorage.db_navopen = JSON.stringify(o); renderNav(); },
+  async pinProject(el, e) { if (e) { e.preventDefault(); e.stopPropagation(); } const p = projById(el.dataset.id); if (!p) return; try { const r = await api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinned }); p.pinned = r.pinned; renderNav(); } catch (err) { fail(err); } },
   // pin an agent to a fixed place at the top of the sidebar list (stored on the PC, so every device sees it)
   async pinAgent(el, e) { if (e) { e.preventDefault(); e.stopPropagation(); } const sid = el.dataset.sid; const on = !(S.state.pins || {})[sid];
     try { await api('POST', `/api/sessions/${sid}/meta`, { pinned: on ? Date.now() : null }); await poll(); toast(on ? 'Pinned to the top of the agents list' : 'Unpinned'); if (isChatView()) drawChatChrome(); } catch (err) { fail(err); } },
@@ -2570,8 +2766,9 @@ const ACT = {
   reloadItem() { const o = S.openItem; if (o && o.pending) itemModal(o.kind, o.pending); },
   async asNew() { S.state.assistantCurrent = null; await api('POST', '/api/assistant/current', { sessionId: null }).catch(() => {}); closeChat(); location.hash = '#/assistant/new'; },
   remoteRefresh() { loadRemote(true); },
-  connectorCopy() { if (cs && cs.url) navigator.clipboard.writeText(cs.url).then(() => toast('Address copied'), fail); },
-  async connectorRotate() { if (!await confirmBox('Make a new connector address?', 'The current address stops working at once. You will need to paste the new one into Claude\'s connector settings.', 'New address', true)) return; try { cs = { ...(await api('POST', '/api/remote/connector/rotate')), note: null }; toast('New address made'); render(true); } catch (e) { fail(e); } },
+  async connectorCopy() { try { await navigator.clipboard.writeText((await api('POST', '/api/remote/connector/reveal')).url); toast('Address copied. Paste it only into Claude.'); } catch (e) { fail(e); } },
+  async connectorReveal() { if (csUrl) return connectorHide(); try { csUrl = (await api('POST', '/api/remote/connector/reveal')).url; clearTimeout(csHide); csHide = setTimeout(connectorHide, 60000); render(true); } catch (e) { fail(e); } },
+  async connectorRotate() { if (!await confirmBox('Make a new connector address?', 'The current address stops working at once. You will need to paste the new one into Claude\'s connector settings.', 'New address', true)) return; try { const r = await api('POST', '/api/remote/connector/rotate'); if (!r.rotated) throw new Error('This Dandori version did not confirm the change.'); connectorHide(); cs = { ...r, note: null }; toast('New address made. The old one no longer works.'); render(true); } catch (e) { fail(new Error('The address was not replaced: ' + e.message)); } },
   async remoteServe() { try { const r = await api('POST', '/api/remote/enable', { on: true }); rs = { ...rs, enabled: r.enabled, tailscale: r.tailscale, serveNote: serveNote(r.serve) }; render(true); } catch (e) { fail(e); } },
   async remotePair() {
     try {
@@ -2655,7 +2852,12 @@ const ACT = {
   async runTests(el) { try { await api('POST', `/api/projects/${el.dataset.project || activePid()}/tests`, { cwd: el.dataset.path }); toast('Tests started'); setTimeout(refreshProject, 1000); } catch (e) { fail(e); } },
   testOut(el) { const tr = S.proj[curProject()].tests[el.dataset.path]; modal(`<h3>Test output</h3><pre class="brief" style="max-height:60vh">${esc(tr.output || '(no output)')}</pre><div class="form"><div class="acts"><button class="btn" data-act="closeModal">Close</button></div></div>`, true); },
   async releaseClaim(el) { await api('POST', `/api/projects/${curProject()}/claims/clear`, { file: el.dataset.file }).catch(fail); await refreshProject(); },
-  async deleteProject() { const pid = curProject(); if (!await confirmBox('Remove this project?', 'Its board is archived in the data folder; your repo is not touched.', 'Remove', true)) return; await api('DELETE', `/api/projects/${pid}`); location.hash = '#/'; poll(); },
+  async deleteProject() {
+    const pid = curProject(), p = projById(pid); if (!p) return;
+    const ask = confirmBox(`Remove ${p.name}?`, `Its ${p.counts.tasks} task${p.counts.tasks === 1 ? '' : 's'}, directives, systems and bugs leave Dandori. The board is archived in the data folder; the repository is not touched.<br><br><label>Type <b>${esc(p.name)}</b> to confirm<br><input id="rmName" autocomplete="off" style="width:100%;margin-top:4px"></label>`, 'Remove project', true);
+    const yes = $('#cYes'), inp = $('#rmName'); yes.disabled = true; inp.addEventListener('input', () => { yes.disabled = inp.value.trim() !== p.name; }); inp.focus();
+    if (!await ask) return; try { await api('DELETE', `/api/projects/${pid}`); delete S.projDraft[pid]; toast(`${p.name} removed`); location.hash = '#/'; poll(); } catch (e) { fail(e); }
+  },
   async clearInbox(el) { await api('DELETE', `/api/sessions/${el.dataset.sid}/inbox`); closeModal(); poll(); },
   interrupt() { api('POST', `/api/runs/${drawerRun}/interrupt`).catch(fail); },
   async stopRun() { if (await confirmBox('Stop this agent?', 'Ends its process. You can resume it by sending another message.', 'Stop', true)) api('POST', `/api/runs/${drawerRun}/stop`).catch(fail); },
@@ -2670,6 +2872,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.id === 'setCat') { location.hash = '#/settings/' + el.value; return; }
   if (el.dataset.set) return saveSetting(el.dataset.set, el.type === 'checkbox' ? el.checked : el.dataset.num ? Number(el.value) : el.value);
   if (el.dataset.act === 'taskSystem') { S.taskSystem = el.value; render(true); }
   if (el.dataset.act === 'taskAgent') { S.taskAgent = el.value; render(true); }
@@ -2684,7 +2887,7 @@ document.addEventListener('change', e => {
   }
   if (el.dataset.actChange === 'connectorToggle') {
     el.disabled = true;
-    api('POST', '/api/remote/connector/enable', { on: el.checked }).then(r => { cs = r; toast(r.enabled ? 'Claude connector on' : 'Claude connector off'); render(true); }).catch(e => { fail(e); loadConnector(true); });
+    api('POST', '/api/remote/connector/enable', { on: el.checked }).then(r => { cs = r; toast(r.enabled ? 'Claude connector on' : 'Claude connector off'); connectorHide(); render(true); }).catch(e => { fail(e); loadConnector(true); });
     return;
   }
   if (el.dataset.actChange === 'remoteToggle') {
@@ -2717,14 +2920,14 @@ document.addEventListener('change', e => {
     const run = C.data?.run; if (!run) return;
     const box = el.closest('.strip, .csform') || document;
     const body = { permissionMode: box.querySelector('#cperm').value, readOnly: box.querySelector('#cro').checked };
-    confirmBox('Change permissions?', `This restarts the agent with <b>${esc(body.permissionMode)}${body.readOnly ? ', read-only' : ''}</b>. Its conversation is kept; anything it is doing right now stops.`, 'Restart with these').then(ok => {
+    confirmBox('Change permissions?', permChangeText(body), body.permissionMode === 'bypassPermissions' ? 'Restart without checks' : 'Restart with these', body.permissionMode === 'bypassPermissions').then(ok => {
       if (!ok) { drawChatChrome(); refreshChatSettings(true); return; }
       api('POST', `/api/runs/${run.id}/reconfigure`, body).then(() => { toast('Permissions changed — send a message to continue'); chatFetch(false); }).catch(fail);
     });
   }
   if (el.id === 'dperm' || el.id === 'dro') {
     const body = { permissionMode: $('#dperm').value, readOnly: $('#dro').checked };
-    confirmBox('Change permissions?', `This restarts the agent with <b>${esc(body.permissionMode)}${body.readOnly ? ', read-only' : ''}</b>. Its conversation is kept; anything it is doing right now stops.`, 'Restart with these').then(ok => {
+    confirmBox('Change permissions?', permChangeText(body), body.permissionMode === 'bypassPermissions' ? 'Restart without checks' : 'Restart with these', body.permissionMode === 'bypassPermissions').then(ok => {
       if (!ok) return refreshDrawer();
       api('POST', `/api/runs/${drawerRun}/reconfigure`, body).then(() => { toast('Permissions changed — send a message to continue'); refreshDrawer(); }).catch(fail);
     });
@@ -2761,7 +2964,7 @@ document.addEventListener('submit', async e => {
         break;
       }
       case 'addProject': { const p = await api('POST', '/api/projects', v); closeModal(); discoverCache = null; await poll(); location.hash = `#/p/${p.id}`; toast('Project added'); break; }
-      case 'projectSettings': await api('PATCH', `/api/projects/${pid}`, { ...v, extraRoots: v.extraRoots.split(/\r?\n/).map(s => s.trim()).filter(Boolean) }); toast('Saved'); await loadProject(pid, true); await poll(); render(true); break;
+      case 'projectSettings': await api('PATCH', `/api/projects/${pid}`, { ...v, extraRoots: v.extraRoots.split(/\r?\n/).map(s => s.trim()).filter(Boolean) }); delete S.projDraft[pid]; delete S.projCheck[pid]; toast('Saved'); await loadProject(pid, true); await poll(); render(true); break;
       case 'item': {
         const kind = f.dataset.kind; const id = f.dataset.id;
         if (kind === 'system') v.dependsOn = [...f.querySelector('[name=dependsOn]').selectedOptions].map(o => o.value);
@@ -2817,7 +3020,7 @@ document.addEventListener('drop', async e => {
 
 $('#addProj').onclick = () => projectModal();
 $('#launchBtn').onclick = () => launchModal({ projectId: curProject() }).catch(fail);
-function afterRender() { if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); const tabs = $('#view .tabs'), onTab = tabs && tabs.querySelector('a.on'); if (onTab) { const r = onTab.getBoundingClientRect(), tr = tabs.getBoundingClientRect(); if (r.right > tr.right || r.left < tr.left) tabs.scrollLeft += r.left - tr.left - 12; } if (isChatView()) openChat(chatSid()); }
+function afterRender() { if (S.route.view === 'settings') filterSettings(); if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); const tabs = $('#view .tabs'), onTab = tabs && tabs.querySelector('a.on'); if (onTab) { const r = onTab.getBoundingClientRect(), tr = tabs.getBoundingClientRect(); if (r.right > tr.right || r.left < tr.left) tabs.scrollLeft += r.left - tr.left - 12; } if (isChatView()) openChat(chatSid()); }
 // The view is rebuilt as timers tick, which would restart every looping animation from zero.
 // Pinning each infinite animation to the shared document clock makes rebuilt elements continue
 // exactly where the old ones were, so loops stay smooth.

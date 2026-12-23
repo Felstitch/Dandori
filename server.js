@@ -336,6 +336,12 @@ function stateRuns() {
 route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
+const FOLDER_OK = ['ok', 'none', 'notgit'];
+route('POST', '/api/check-folder', (q, b) => gitlib.checkFolder(b.root, b.baseBranch));
+// find items by id or title across every board (command palette)
+route('GET', '/api/search', (q, b, url) => {
+  return { items: store.searchItems(url.searchParams.get('q')) };
+});
 route('POST', '/api/projects', async (q, b) => {
   if (!b.name) throw new Error('Name required');
   if (b.root && !fs.existsSync(b.root)) throw new Error('Folder not found: ' + b.root);
@@ -352,7 +358,18 @@ route('GET', '/api/projects/:id', async ({ id }, b, url) => {
   const tests = Object.fromEntries(Object.entries(testRuns).filter(([k]) => k.startsWith(id + '|')).map(([k, v]) => [k.split('|')[1], { ...v, output: v.output.slice(-6000) }]));
   return { meta, board: p, metrics: store.metrics(p), git: snap, commitsByTask: byTask, agents: liveAgents().filter(a => a.projectId === id), fileClaims: G().fileClaims[id] || {}, tests };
 });
-route('PATCH', '/api/projects/:id', ({ id }, b) => store.updateProjectMeta(id, b));
+route('PATCH', '/api/projects/:id', async ({ id }, b) => {
+  const cur = projMeta(id); if (!cur) throw new Error('No such project');
+  if (b.name !== undefined && !String(b.name).trim()) throw new Error('The project needs a name.');
+  // checked only when they change, so a disconnected drive never blocks saving something else
+  const root = b.root !== undefined ? String(b.root || '').trim() : cur.root || '', base = b.baseBranch !== undefined ? String(b.baseBranch || '').trim() : cur.baseBranch || '';
+  const moved = root !== (cur.root || '') || base !== (cur.baseBranch || '');
+  if (moved) { const c = await gitlib.checkFolder(root, base); if (!FOLDER_OK.includes(c.status)) throw new Error(c.message); }
+  const patch = { ...b }; if (b.name !== undefined) patch.name = String(b.name).trim(); if (b.root !== undefined) patch.root = root || null; if (b.baseBranch !== undefined) patch.baseBranch = base;
+  if (b.group !== undefined) patch.group = String(b.group || '').trim().slice(0, 40); if (b.pinned !== undefined) patch.pinned = b.pinned ? Date.now() : 0;
+  const meta = store.updateProjectMeta(id, patch); if (moved) { delete gitCache[id]; refreshGit(id, true).catch(() => {}); }
+  return meta;
+});
 route('DELETE', '/api/projects/:id', ({ id }) => { store.removeProject(id); return { ok: true }; });
 route('POST', '/api/projects/:id/items', ({ id }, b) => store.createItem(id, b.itemType || (b.kind === 'bug' || b.kind === 'debt' ? 'issue' : b.kind), b, 'you'));
 route('PATCH', '/api/projects/:id/items/:item', ({ id, item }, b) => store.updateItem(id, item, b, 'you'));
@@ -912,7 +929,7 @@ button{width:100%;padding:14px;border:0;border-radius:12px;background:#d97757;co
 }
 async function pairPage(req, res) {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const form = (code = '', err = '') => `<p>Enter the code shown on your PC under <b>Settings → Remote access</b>.</p>${err ? `<p class="err">${esc(err)}</p>` : ''}
+  const form = (code = '', err = '') => `<p>Enter the code shown on your PC under <b>Settings → Phone and remote access</b>.</p>${err ? `<p class="err">${esc(err)}</p>` : ''}
     <form method="post" action="/pair"><input name="code" value="${esc(code)}" autocomplete="one-time-code" autocapitalize="characters" maxlength="12" required autofocus><button>Pair this device</button></form>`;
   if (req.method === 'POST') {
     let raw = ''; for await (const c of req) { raw += c; if (raw.length > 2000) break; }

@@ -19,7 +19,7 @@ Everything runs on your own machine. Nothing is sent anywhere except to Anthropi
 
 1. Download **`Dandori-Setup-x.y.z.exe`** from the [latest release](../../releases/latest) and run it.
 2. Windows may show "Windows protected your PC", because the installer isn't code-signed. Click **More info → Run anyway**.
-3. Open Dandori. The **Setup** page walks you through connecting it to your Claude sessions (two optional, one-time steps).
+3. Open Dandori. The **Integrations** page walks you through connecting it to your Claude sessions (two optional, one-time steps).
 
 ## Run from source
 
@@ -60,7 +60,7 @@ The lead reads the board, picks well-scoped work, starts agents (each in its own
 
 ### IDE mode
 
-**Settings → Workspace → IDE mode** (off by default) adds a **Workspace** page: a file explorer with git status, agent presence and file claims; the Monaco editor with tabs, split view, minimap and diff against HEAD; terminals in the project folder; Ctrl+P to open files and Ctrl+Shift+F to search; an agents panel; and **Send selection to agent** (Ctrl+Alt+A) to hand code to an agent with instructions. Unsaved edits are protected when files change on disk. Terminals are refused to phone (remote) clients.
+**Settings → Agent behaviour → IDE mode** (off by default) adds a **Workspace** page: a file explorer with git status, agent presence and file claims; the Monaco editor with tabs, split view, minimap and diff against HEAD; terminals in the project folder; Ctrl+P to open files and Ctrl+Shift+F to search; an agents panel; and **Send selection to agent** (Ctrl+Alt+A) to hand code to an agent with instructions. Unsaved edits are protected when files change on disk. Terminals are refused to phone (remote) clients.
 
 ### Command palette
 
@@ -68,7 +68,7 @@ Press **Ctrl+Shift+P** (or **Ctrl+K**, or click the search bar at the top) to re
 
 ### Appearance
 
-**Settings → Appearance** (per device): interface scale, density, theme (Iron or Graphite), accent intensity, reduced motion, agent-grid density, board card density, and an icons-only sidebar (also the button beside the logo). Sidebar groups (Projects, Agents) collapse by clicking their heading.
+**Settings → General and appearance** (per device): interface scale, density (Compact, Standard or Comfortable), theme (Iron or Graphite), accent intensity, reduced motion, agent-grid density, board card density, and an icons-only sidebar (also the button beside the logo). Sidebar groups (Projects, Agents) collapse by clicking their heading. Drag the sidebar's right edge to resize it, filter its lists, pin projects, put projects in a named group (project settings), and show agents under their projects.
 
 ### Assistant
 
@@ -87,7 +87,7 @@ Dandori can't type into a session the Claude app is running, so messages to an i
 Dandori can be used from your phone, also away from home, through **Tailscale**: a free private network between your own devices. Dandori is never put on the open internet.
 
 1. Install Tailscale on the PC and on the phone (tailscale.com/download) and sign in to the same account on both.
-2. On the PC: **Settings → Phone & remote access → Allow access from my phone**. Dandori asks Tailscale to publish it at `https://<your-pc>.<tailnet>.ts.net/`, visible only to your Tailscale devices. The first time, Tailscale may ask you to turn on HTTPS for your network (one click on a link Dandori shows).
+2. On the PC: **Settings → Phone and remote access → Allow access from my phone**. Dandori asks Tailscale to publish it at `https://<your-pc>.<tailnet>.ts.net/`, visible only to your Tailscale devices. The first time, Tailscale may ask you to turn on HTTPS for your network (one click on a link Dandori shows).
 3. Press **Pair a phone** and scan the QR code with the phone. Tap **Pair this device**. The code works once and expires after 10 minutes.
 4. Add it to the home screen (Safari: Share → Add to Home Screen; Chrome: ⋮ → Add to Home screen / Install app). It opens full screen like an app.
 
@@ -95,19 +95,19 @@ Every request that comes through Tailscale must carry a paired device's key; eve
 
 ### Agent CPU limit (Windows)
 
-**Settings → Agent CPU limit** (on by default, 50%). All agents together, with everything they start (test runners, compilers, game builds), get at most that share of the PC's CPU, and run below normal priority, so a runaway test slows down instead of freezing the PC. Windows enforces it with a job object; agents already running are included, and the limit changes immediately. Overview shows current use against the limit. Only the main Dandori (port 4317) applies it, so a sandbox never moves your agents.
+**Settings → Hardware and performance → Agent CPU limit** (on by default, 50%). All agents together, with everything they start (test runners, compilers, game builds), get at most that share of the PC's CPU, and run below normal priority, so a runaway test slows down instead of freezing the PC. Windows enforces it with a job object; agents already running are included, and the limit changes immediately. Overview shows current use against the limit. Only the main Dandori (port 4317) applies it, so a sandbox never moves your agents.
 
 ### Talking to Dandori through Claude (voice calls too)
 
-**Settings → Claude connector → Let Claude use Dandori** (off by default) lets Claude chats, including voice calls on the phone, use Dandori: read what agents are doing, read their conversations and boards, add tasks, directives and bugs, and pass an instruction to a project's lead, which acts on it at once.
+**Settings → Integrations and connectors → Let Claude use Dandori** (off by default) lets Claude chats, including voice calls on the phone, use Dandori: read what agents are doing, read their conversations and boards, add tasks, directives and bugs, and pass an instruction to a project's lead, which acts on it at once.
 
 Claude reaches it over the internet, so this is the one feature that publishes something publicly, and it is kept narrow:
 
 - It publishes a **separate listener** that answers only one secret address (`https://<your-pc>.<tailnet>.ts.net:10000/mcp/<secret>`) through Tailscale Funnel. Dandori's own pages and API are not published by it; phone access stays private to your Tailscale devices.
 - Its tools cannot stop or start agents, change permissions or models, or read files. Messages to leads are marked as coming from you through the connector.
-- Every call is listed under **Recent calls**; requests are rate limited. **New address** replaces the secret at once.
+- Every call is listed under **Recent calls**; requests are rate limited. The address is masked in Settings until you press **Reveal**, and hides again after a minute. **New address** replaces the secret at once; use it if the address was ever visible to someone else.
 
-To add it: turn it on, press **Copy**, then in Claude open **Settings → Connectors → Add custom connector**, name it Dandori and paste the address. The first time, Tailscale may ask you to allow Funnel for this PC (Dandori shows the link). The PC has to be on with Dandori running.
+To add it: turn it on, press **Copy address**, then in Claude open **Settings → Connectors → Add custom connector**, name it Dandori and paste the address. The first time, Tailscale may ask you to allow Funnel for this PC (Dandori shows the link). The PC has to be on with Dandori running.
 
 ### Updates
 
@@ -212,7 +212,7 @@ Development history across **all** projects, built from every Claude transcript 
 - a **table of all sessions**: title, first prompt, project, when, prompts, compactions, cost
 - a project filter, including "Not in a project"
 
-### Setup
+### Integrations
 Status of the three optional integrations, each with a ✓ or ! and the exact command or settings snippet:
 1. the Claude CLI that launches agents (and whether it is logged in)
 2. the board tools for Claude sessions (MCP server)
