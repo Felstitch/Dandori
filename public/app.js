@@ -554,33 +554,6 @@ function viewMore() {
 }
 
 // ================= AGENTS: monitoring =================
-function viewAgents() {
-  const ag = S.state.agents; const f = S.agentFilter; const ap = appearance();
-  const match = a => f === 'all' || (f === 'attention' ? agentRank(a) === 0 : f === 'working' ? a.state === 'working' || a.state === 'background' : a.state === f);
-  const list = ag.filter(match).sort((x, y) => agentRank(x) - agentRank(y) || (y.lastActivity || 0) - (x.lastActivity || 0));
-  const active = ag.filter(a => a.state === 'working' || a.state === 'waiting').length;
-  const byProject = localStorage.db_groupAgents !== '0';
-  const idx = new Map(ag.slice().sort((x, y) => (x.startedAt || 0) - (y.startedAt || 0)).map((a, i) => [a.sessionId, i + 1]));
-  const panels = arr => `<div class="mongrid ${S.compact ? 'compact' : ''}">${arr.map(a => agentCard(a, idx.get(a.sessionId))).join('')}</div>`;
-  let body;
-  if (!list.length) body = `<div class="empty"><b>${ag.length ? 'Nothing here' : 'No agents running'}</b>${ag.length ? 'No agents match this filter.' : 'Start one with New agent, or open a session in the Claude app.'}</div>`;
-  else if (byProject) {
-    const groups = new Map(); for (const a of list) { const k = a.projectId || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
-    const order = [...S.state.projects.map(p => p.id).filter(id => groups.has(id)), ...(groups.has('') ? [''] : [])];
-    body = order.map(k => { const p = projById(k); return `<div class="group"><div class="gh"><i class="sq" style="--c:${p ? p.color : 'var(--text-tertiary)'}"></i>${p ? `<a href="#/p/${p.id}">${esc(p.name)}</a>` : 'Not in a project'}<span class="cnt">${groups.get(k).length}</span></div>${panels(groups.get(k))}</div>`; }).join('');
-  } else body = panels(list);
-  const filters = [['all', 'All'], ['attention', 'Need you'], ['working', 'Working'], ['idle', 'Idle'], ['asleep', 'Asleep']];
-  return `<div class="head"><div><h1>Agents</h1><div class="sub caps">${active} active / ${ag.length} total</div></div></div>
-  <div class="monhead">
-    <div class="seg" role="group" aria-label="Filter by status">${filters.map(([k, l]) => `<button class="btn sm ${f === k ? 'on' : ''}" data-act="agentFilter" data-f="${k}">${l}${k !== 'all' ? ` <span class="num faint">${ag.filter(a => k === 'attention' ? agentRank(a) === 0 : a.state === k).length}</span>` : ''}</button>`).join('')}</div>
-    <div class="grow"></div>
-    <label class="chk"><input type="checkbox" data-act-change="groupAgents" ${byProject ? 'checked' : ''}> Group by project</label>
-    <div class="seg" role="group" aria-label="Panel density" title="Panel density">${[['dense', 'rows-3', 'Dense'], ['normal', 'layout-grid', 'Normal'], ['wide', 'columns-2', 'Wide']].map(([k, i, l]) => `<button class="btn sm ${ap.grid === k ? 'on' : ''}" data-act="gridDensity" data-g="${k}" title="${l} panels">${ic(i, 14)}</button>`).join('')}</div>
-    <button class="btn sm ghost" data-act="compact" title="Show or hide messages, plans and details">${S.compact ? 'Show details' : 'Hide details'}</button>
-  </div>
-  ${body}${stoppedRuns()}`;
-}
-
 // Auto-prod control: checkbox + interval (minutes). Only dashboard-launched agents can be woken.
 function prodControl(sid, managed) {
   const pr = (S.state.prods || {})[sid] || { enabled: false, minutes: 30 };
@@ -589,13 +562,6 @@ function prodControl(sid, managed) {
     : 'When this agent has been idle this long, nudge it to check the board for work it can do.';
   return `<label class="prod ${pr.enabled ? 'on' : ''} ${pr.pausedAt ? 'paused' : ''}" title="${esc(tip)}"><input type="checkbox" data-prod="${sid}" ${pr.enabled ? 'checked' : ''} ${managed ? '' : 'disabled'}>
     Auto-prod <input type="number" min="1" max="1440" value="${pr.minutes || 30}" data-prodmin="${sid}" ${managed ? '' : 'disabled'}>m${pr.pausedAt ? ' · paused' : pr.enabled && pr.count ? ` · ${pr.count}×` : ''}</label>`;
-}
-function stoppedRuns() {
-  const runs = (S.state.runs || []).filter(r => !r.alive && r.sessionId).sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0)).slice(0, 12);
-  if (!runs.length) return '';
-  return `<h2>Stopped Dandori agents <span class="note2">message one to resume its conversation</span></h2>
-    <div class="attn">${runs.map(r => `<div class="it" style="cursor:pointer" data-href="#/chat/${r.sessionId}"><span class="lv" style="color:var(--text-tertiary)">Stopped</span><div class="tx"><b style="font-weight:500">${esc((S.state.labels || {})[r.sessionId] || r.name)}</b>
-      <span class="faint mono" style="margin-left:8px">${r.projectId ? esc(projById(r.projectId)?.name || r.projectId) + ' · ' : ''}${ago(r.endedAt)} ago${r.cost != null ? ' · $' + r.cost.toFixed(2) : ''}</span></div><div class="acts"><span class="btn sm">Open chat</span><button class="btn sm ghost danger" data-act="forgetRun" data-run="${r.id}" data-name="${esc(r.name)}" title="Remove from Dandori (the conversation stays on disk)">${ic('x', 14)}</button></div></div>`).join('')}</div>`;
 }
 // Control-room panel for one agent: identity, state, objective, current action, measurements, flags, actions.
 function agentCard(a, n) {
@@ -623,6 +589,8 @@ function agentCard(a, n) {
   const chips = [];
   if (isBypass(a)) chips.push(permFlag(a)); else if (a.readOnly) chips.push(`<span class="hchip" title="File-editing tools are off for this agent">${ic('eye', 12)}Read-only</span>`);
   if (a.role === 'lead') chips.push(`<span class="hchip info" title="Project lead: assigns work and manages other agents">${ic('user-cog', 12)}Lead</span>`);
+  if (a.permissionMode === 'bypassPermissions') chips.push(`<span class="riskflag" title="This agent runs every action without asking">${ic('shield-alert', 12)}No permission checks</span>`);
+  { const r = runOf(a.sessionId); if (r && (S.state.budget?.paused || []).includes(r.accountId || 'claude')) chips.push(`<span class="hchip med" title="Its account is over the usage budget">${ic('pause', 12)}Budget pause</span>`); }
   if (a.compactions) chips.push(`<span class="hchip ${a.compactions >= 3 ? 'med' : ''}" title="Times the conversation was compacted">compacted ${a.compactions}×</span>`);
   if (a.recentErrors >= 6) chips.push(`<span class="hchip med">${a.recentErrors}/20 tool errors</span>`);
   if (a.subagents) chips.push(`<span class="hchip">${a.subagents} subagent${a.subagents > 1 ? 's' : ''}</span>`);
@@ -649,7 +617,7 @@ function agentCard(a, n) {
     ${chips.length ? `<div class="health">${chips.join('')}</div>` : ''}
     ${perm}${fresh}
     </div></div>
-    <div class="afoot">${a.cost != null ? `<span>$${a.cost.toFixed(2)}</span>` : ''}${a.linesAdded || a.linesRemoved ? `<span><span class="add">+${a.linesAdded}</span> <span class="rem">-${a.linesRemoved}</span></span>` : ''}
+    <div class="afoot">${a.cost != null ? `<span title="Estimated at API prices, as recorded by its client. Not billed on a subscription">est. $${a.cost.toFixed(2)}</span>` : ''}${a.linesAdded || a.linesRemoved ? `<span><span class="add">+${a.linesAdded}</span> <span class="rem">-${a.linesRemoved}</span></span>` : ''}
       <span>${a.turns} prompt${a.turns === 1 ? '' : 's'}</span>${a.managed ? '<span title="Run by Dandori">managed</span>' : '<span title="Running in the Claude app">app</span>'}
       ${prodControl(a.sessionId, a.managed)}
       <span class="acts"><button class="iconbtn" data-act="message" data-sid="${a.sessionId}" title="Send a message">${ic('mail', 15)}</button>
@@ -712,68 +680,7 @@ function sysRow(s, m) {
     ${stageBar(x.counts)}<span class="pv">${pct(x.completion)}</span></div>`;
 }
 
-function pDirectives(d, meta) {
-  const b = d.board; const masters = b.directives.filter(x => !x.parentId);
-  const orphans = b.directives.filter(x => x.parentId && !b.directives.some(y => y.id === x.parentId));
-  return `<div class="row" style="margin-bottom:14px"><span class="muted">Master directives set the goals; subdirectives break them down. Systems link to the directive they serve.</span><div class="grow" style="flex:1"></div>
-    <button class="btn" data-act="import">Import from docs</button><button class="btn pri" data-act="newItem" data-kind="directive">${ic('plus', 14)}Master directive</button></div>
-  ${masters.length ? `<div class="dtree">${masters.concat(orphans).map(x => {
-    const subs = b.directives.filter(y => y.parentId === x.id);
-    const sys = b.systems.filter(s => s.directiveId === x.id || subs.some(y => y.id === s.directiveId));
-    const comp = sys.length ? sys.reduce((a, s) => a + d.metrics.systems[s.id].completion, 0) / sys.length : null;
-    return `<div class="dir"><div class="dh" data-act="toggleDir" data-id="${x.id}"><span class="id">${x.id}</span><span class="t">${esc(x.title)}</span>
-      ${comp != null ? `<span class="small muted">${pct(comp)} · ${sys.length} system${sys.length > 1 ? 's' : ''}</span>` : ''}<span class="tag">${esc(x.status)}</span>
-      <button class="btn sm ghost" data-act="newItem" data-kind="directive" data-parent="${x.id}" title="Add a subdirective">${ic('plus', 13)}Sub</button><button class="btn sm ghost" data-act="editItem" data-id="${x.id}">Edit</button></div>
-      ${openDirs.has(x.id) && x.body ? `<div class="body">${esc(x.body)}</div>` : ''}
-      ${subs.length ? `<div class="subs">${subs.map(y => `<div class="sub" data-act="editItem" data-id="${y.id}"><span class="id">${y.id}</span><span class="t">${esc(y.title)}</span>
-        <span class="small faint">${b.systems.filter(s => s.directiveId === y.id).length || ''}</span><span class="tag">${esc(y.status)}</span></div>`).join('')}</div>` : ''}</div>`;
-  }).join('')}</div>` : emptyBoard(meta)}`;
-}
-const openDirs = new Set();
-
-function pSystems(d, meta) {
-  const b = d.board; const m = d.metrics;
-  if (!b.systems.length) return emptyBoard(meta);
-  return `<div class="row" style="margin-bottom:12px"><span class="muted">Arrows point from a system to what it depends on. Copper = blocked by an unfinished dependency.</span><div style="flex:1"></div><button class="btn pri" data-act="newItem" data-kind="system">${ic('plus', 14)}System</button></div>
-  <div class="graph">${depGraph(b, m)}</div>
-  <h2>All systems</h2>
-  <div class="panel" style="padding:4px 8px"><table class="t"><tr><th>System</th><th>Directive</th><th style="width:170px">Progress</th><th>Left</th><th>Depends on</th><th>Bugs / debt</th><th>Agents</th></tr>
-  ${b.systems.map(s => { const x = m.systems[s.id]; const dir = b.directives.find(y => y.id === s.directiveId);
-    const ags = d.agents.filter(a => b.tasks.some(t => t.systemId === s.id && t.assignee === a.sessionId));
-    return `<tr class="click" data-act="editItem" data-id="${s.id}"><td><span class="id">${s.id}</span> <b>${esc(s.name)}</b>${x.blockedBy.length ? ' <span class="tag c" style="--c:var(--status-blocked)">blocked</span>' : ''}<div class="faint small">${esc(s.description || '').slice(0, 120)}</div></td>
-    <td class="small muted">${dir ? esc(dir.title) : '—'}</td><td>${stageBar(x.counts)}<div class="small faint" style="margin-top:4px">${pct(x.completion)} · ${x.taskCount} tasks</div></td><td class="small">${hrs(x.remaining)}</td>
-    <td class="small">${(s.dependsOn || []).map(dd => `<span class="tag" style="${x.blockedBy.includes(dd) ? 'color:var(--status-blocked)' : ''}">${esc(b.systems.find(y => y.id === dd)?.name || dd)}</span>`).join(' ') || '—'}</td>
-    <td class="small">${x.openBugs ? `<span style="color:var(--err)">${x.openBugs}</span>` : 0} / ${x.openDebt}</td><td class="small">${ags.map(a => esc(a.name)).join(', ') || '—'}</td></tr>`; }).join('')}</table></div>`;
-}
-function depGraph(b, m) {
-  const sys = b.systems; const byId = Object.fromEntries(sys.map(s => [s.id, s]));
-  const layer = {}; const visiting = new Set();
-  const L = id => { if (layer[id] != null) return layer[id]; if (visiting.has(id)) return 0; visiting.add(id);
-    const deps = (byId[id].dependsOn || []).filter(x => byId[x]); layer[id] = deps.length ? Math.max(...deps.map(L)) + 1 : 0; visiting.delete(id); return layer[id]; };
-  sys.forEach(s => L(s.id));
-  const cols = []; sys.forEach(s => (cols[layer[s.id]] ||= []).push(s));
-  const W = 200, H = 58, GX = 80, GY = 18, P = 20; const pos = {};
-  cols.forEach((c, i) => c.forEach((s, j) => pos[s.id] = { x: P + i * (W + GX), y: P + j * (H + GY) }));
-  const width = P * 2 + cols.length * (W + GX) - GX, height = P * 2 + Math.max(...cols.map(c => c.length)) * (H + GY) - GY;
-  let edges = '', nodes = '';
-  for (const s of sys) for (const dd of s.dependsOn || []) {
-    if (!pos[dd]) continue; const a = pos[s.id], z = pos[dd]; const blocked = m.systems[s.id].blockedBy.includes(dd);
-    const x1 = a.x, y1 = a.y + H / 2, x2 = z.x + W, y2 = z.y + H / 2, mx = (x1 + x2) / 2;
-    edges += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" style="stroke:${blocked ? 'var(--status-blocked)' : 'var(--border-strong)'}" stroke-width="1.25" marker-end="url(#arr${blocked ? 'b' : ''})"/>`;
-  }
-  for (const s of sys) {
-    const p = pos[s.id]; const x = m.systems[s.id]; const blocked = x.blockedBy.length; const c = x.completion;
-    const col = c >= .999 ? 'var(--s-validated)' : c >= .6 ? 'var(--s-implemented)' : c > 0 ? 'var(--s-in_progress)' : 'var(--border-strong)';
-    nodes += `<g class="gnode" data-act="editItem" data-id="${s.id}" transform="translate(${p.x},${p.y})"><rect class="bg" width="${W}" height="${H}" rx="2" style="fill:var(--bg-secondary);stroke:${blocked ? 'var(--status-blocked)' : 'var(--border-default)'}" stroke-width="1"/>
-      <text x="12" y="22" style="fill:var(--text-primary)" font-size="13" font-weight="500">${esc(s.name.length > 24 ? s.name.slice(0, 23) + '…' : s.name)}</text>
-      <text x="${W - 12}" y="22" style="fill:var(--text-secondary);font-family:var(--font-mono)" font-size="11" text-anchor="end">${pct(c)}</text>
-      <rect x="12" y="34" width="${W - 24}" height="3" style="fill:var(--border-subtle)"/><rect x="12" y="34" width="${(W - 24) * c}" height="3" style="fill:${col}"/>
-      <text x="12" y="52" style="fill:var(--text-tertiary);font-family:var(--font-mono)" font-size="10">${s.id} · ${x.taskCount} tasks${x.openBugs ? ` · ${x.openBugs} bugs` : ''}</text></g>`;
-  }
-  return `<svg width="${width}" height="${height}"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--border-strong)"/></marker>
-    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--status-blocked)"/></marker></defs>${edges}${nodes}</svg>`;
-}
-
+// The Directives, Systems, Commits and Activity tabs are in public/records.js, the Agents page in public/crew.js.
 function pTasks(d, meta) {
   const b = d.board; const sysName = id => b.systems.find(s => s.id === id)?.name;
   const agentName = sid => S.state.agents.find(a => a.sessionId === sid)?.name;
@@ -847,23 +754,10 @@ function pGit(d, meta) {
   ${claims.length ? `<div class="panel" style="padding:4px 8px"><table class="t"><tr><th>File</th><th>Claimed by</th><th>Note</th><th></th></tr>${claims.map(([f, c]) => `<tr><td class="mono">${esc(f)}</td><td>${esc(c.name)} <span class="faint small">${ago(c.at)} ago</span></td><td class="small muted">${esc(c.note)}</td><td><button class="btn sm ghost" data-act="releaseClaim" data-file="${esc(f)}">Release</button></td></tr>`).join('')}</table></div>` : `<div class="faint small">No files claimed.</div>`}`;
 }
 
-function pCommits(d, meta) {
-  const g = d.git; if (!g || g.error) return `<div class="empty">${esc(g?.error || 'No git data')}</div>`;
-  const b = d.board; const tt = id => b.tasks.find(t => t.id === id);
-  const linked = Object.entries(d.commitsByTask).filter(([id]) => tt(id));
-  return `<div class="split"><div><h2>Recent commits <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">all branches</span></h2>
-    <div class="panel" style="padding:4px 8px"><table class="t">${g.commits.slice(0, 150).map(c => `<tr><td class="mono faint" style="width:70px;white-space:nowrap">${esc(c.short)}</td><td>${esc(c.subject)}${c.refs ? ` <span class="tag">${esc(c.refs.replace('HEAD -> ', '').split(',')[0])}</span>` : ''}
-      ${c.tasks.filter(tt).map(t => `<span class="tag c" style="--c:var(--info);cursor:pointer" data-act="editItem" data-id="${t}">${t}</span>`).join(' ')}</td><td class="small faint" style="white-space:nowrap">${esc(c.author)}<br>${ago(c.at)} ago</td></tr>`).join('')}</table></div></div>
-  <div><h2>Commits by task</h2>${linked.length ? `<div class="col">${linked.map(([id, cs]) => { const t = tt(id); return `<div class="panel"><div class="row" style="cursor:pointer" data-act="editItem" data-id="${id}"><span class="id">${id}</span><b style="flex:1">${esc(t.title)}</b>${stageTag(t.stage)}</div>
-    <div class="mono small muted" style="margin-top:6px">${cs.slice(0, 8).map(c => `${esc(c.short)} ${esc(c.subject.slice(0, 70))}`).join('<br>')}</div></div>`; }).join('')}</div>`
-    : `<div class="empty small">No commits linked yet. Commits whose message mentions a task id (like <span class="mono">T4: …</span>) link automatically; agents can also link hashes with the update_task tool.</div>`}</div></div>`;
-}
-
 function timeline(events) {
   const color = k => /bug|issue|fail/i.test(k) ? 'var(--err)' : /stage|tests/.test(k) ? 'var(--s-implemented)' : /agent/.test(k) ? 'var(--busy)' : 'var(--faint)';
   return events.length ? `<div class="tl">${events.map(e => `<div class="e"><span class="w">${fmtDate(e.at)}</span><span class="k"><i style="background:${color(e.kind)}"></i></span><span style="flex:1">${esc(e.text)}</span><span class="faint small">${esc(e.by)}</span></div>`).join('')}</div>` : `<div class="faint small">Nothing yet.</div>`;
 }
-function pActivity(d) { return `<div class="panel">${timeline(d.board.events.slice().reverse().slice(0, 300))}</div>`; }
 
 // Edits are kept as a draft until saved or discarded, so a refresh or a look at another tab never loses them.
 S.projDraft = {}; S.projCheck = {};
@@ -1054,6 +948,10 @@ function md(src) {
   return out.join('').replace(/\u0000(\d+)\u0000/g, (_, k) => blocks[k]);
 }
 
+// Who a message in the conversation is from: the project lead's and Dandori's own messages carry a prefix.
+function senderOf(text) {
+  const m = /^\s*\[(Lead|Dandori(?: auto-prod)?)\]\s*/.exec(text || ''); return !m ? ['YOU', ''] : m[1] === 'Lead' ? ['LEAD', 'from-lead'] : ['DANDORI', 'from-sys'];
+}
 function viewChat() {
   // static shell: the conversation is filled in by the chat poller so ticking timers don't rebuild it
   return `<div class="chat"><div class="chead" id="chead"></div>
@@ -1062,7 +960,7 @@ function viewChat() {
     <div class="cfoot"><div id="cperms"></div><div id="cplan"></div><div class="cstatus" id="cstatus"></div><div class="csug" id="csug"></div>
       <form class="cin" data-form="chat"><div class="catt" id="catt"></div><textarea name="text" rows="1" placeholder="Enter instruction…" aria-label="Instruction"></textarea>
       <input type="file" id="cfile" accept="image/*" multiple hidden>
-      <div class="cbtns" id="cbtns"></div></form><div class="cnote" id="cnote"></div></div></div>`;
+      <div class="cbtns" id="cbtns"></div></form><div class="cnote" id="cnote"></div></div></div>${S.route.view === 'chat' ? '<aside class="insp" id="insp" aria-label="Session details" hidden></aside>' : ''}`;
 }
 
 // Unsent text survives leaving the page, switching conversations and restarting (per conversation, this device).
@@ -1090,7 +988,7 @@ async function chatFetch(initial) {
     let changed = initial;
     for (const it of d.items) { if (it.kind === 'result') C.results[it.id] = it; else C.items.push(it); changed = true; }
     // a pending message is done once it shows up in the transcript (or the inbox empties)
-    C.pending = C.pending.filter(p => !(p.how !== 'inbox' && d.items.some(it => it.kind === 'user' && (p.text ? it.text.trim().startsWith(p.text.trim()) : (it.images || []).length))) && !(p.how === 'inbox' && !d.inbox && (p.delivered = true) && Date.now() - p.at > 8000));
+    C.pending = C.pending.filter(p => p.failed || !(p.how !== 'inbox' && d.items.some(it => it.kind === 'user' && (p.text ? it.text.trim().startsWith(p.text.trim()) : (it.images || []).length))) && !(p.how === 'inbox' && !d.inbox && (p.delivered = true) && Date.now() - p.at > 8000));
     if (changed) drawChatLog(initial);
     drawChatChrome();
   } catch (e) {
@@ -1150,12 +1048,15 @@ function drawChatLog(scrollToEnd) {
     if (it.kind === 'tool') { group.push(it); continue; }
     if (it.kind === 'plan') continue;
     flush();
-    if (it.kind === 'user') html.push(`<div class="je user"><div class="jm"><span class="jw">YOU</span><span class="jt">${hms(it.at)}</span></div><div>${it.text ? `<div class="jb">${esc(it.text)}</div>` : ''}${imgs(it.images)}</div></div>`);
+    if (it.kind === 'user') { const [w, cl] = senderOf(it.text); html.push(`<div class="je user ${cl}"><div class="jm"><span class="jw">${w}</span><span class="jt">${hms(it.at)}</span></div><div>${it.text ? `<div class="jb">${esc(it.text)}</div>` : ''}${imgs(it.images)}</div></div>`); }
     else if (it.kind === 'assistant') html.push(`<div class="je"><div class="jm"><span class="jw">${who}</span><span class="jt">${hms(it.at)}</span></div><div class="ma">${md(it.text)}${imgs(it.images)}</div></div>`);
-    else if (it.kind === 'divider') html.push(`<div class="cdiv"><span>${esc(it.text)}</span></div>`);
+    else if (it.kind === 'divider') html.push(`<div class="cdiv"><span>${ic('info', 12)}${esc(it.text)}${it.at ? ` <time>${hms(it.at)}</time>` : ''}</span></div>`);
   }
   flush();
-  for (const p of C.pending) html.push(`<div class="je user pending"><div class="jm"><span class="jw">YOU</span><span class="jt">${p.how === 'inbox' ? (p.delivered ? 'delivered' : 'queued') : p.queued ? 'queued' : 'sending'}</span></div><div>${p.text ? `<div class="jb">${esc(p.text)}</div>` : ''}${imgs(p.images)}${p.how === 'inbox' && !p.delivered ? '<div class="faint small" style="margin-top:4px">Queued: delivered at its next step</div>' : ''}</div></div>`);
+  for (const p of C.pending) {
+    const [cl, lbl, note] = p.failed ? ['failed', 'not sent', esc(p.failed)] : p.how === 'inbox' ? (p.delivered ? ['', 'delivered', ''] : ['queued', 'queued', 'Queued: delivered at its next step']) : p.queued ? ['queued', 'queued', 'Queued: delivered when the current step finishes'] : ['', p.sent ? 'delivering' : 'sending', ''];
+    html.push(`<div class="je user pending ${cl}"><div class="jm"><span class="jw">YOU</span><span class="jt">${lbl}</span></div><div>${p.text ? `<div class="jb">${esc(p.text)}</div>` : ''}${imgs(p.images)}${note ? `<div class="pnote">${ic(p.failed ? 'circle-alert' : 'clock', 12)}<span>${note}</span>${p.failed ? `<button type="button" class="btn sm ghost" data-act="dropFailed" data-id="${p.id}">Dismiss</button>` : ''}</div>` : ''}</div></div>`);
+  }
   if (!C.items.length && !C.pending.length) html.push(`<div class="empty small"><b>No entries yet</b>Send an instruction to begin.</div>`);
   const before = log.childElementCount;
   log.innerHTML = html.join('');
@@ -1198,19 +1099,19 @@ function drawChatChrome() {
   const row = isAs ? `<div class="crow"><span class="aicon">${ic('message-square-text', 15)}</span><div class="ct"><b>Assistant</b><span>${meta}</span></div><span class="state" style="--c:${col}">${lbl}</span>
       <select id="ashist" title="Earlier conversations"><option value="">History…</option>${(asList || []).map(c => `<option value="${c.sessionId}" ${c.sessionId === C.sid ? 'disabled' : ''}>${esc(c.title)} · ${ago(c.lastActivity)}</option>`).join('')}</select>
       <button type="button" class="btn sm pri" data-act="asNew">${ic('plus', 13)}New chat</button></div>`
-    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>${refillBtn(C.sid)}${(() => { const p = !!(S.state.pins || {})[C.sid]; return `<button type="button" class="iconbtn sec ${p ? 'on' : ''}" data-act="pinAgent" data-sid="${C.sid}" aria-pressed="${p}" data-label="${p ? 'Unpin from the agents list' : 'Pin to the agents list'}" title="${p ? 'Unpin from the top of the agents list' : 'Pin to the top of the agents list'}">${ic(p ? 'pin-off' : 'pin', 14)}</button>`; })()}
+    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button><button type="button" class="iconbtn sec ${inspDocked() && inspOn() ? 'on' : ''}" data-act="inspect" data-label="Session details" title="${inspDocked() && inspOn() ? 'Hide' : 'Show'} session details">${ic('panel-right', 14)}</button>${refillBtn(C.sid)}${(() => { const p = !!(S.state.pins || {})[C.sid]; return `<button type="button" class="iconbtn sec ${p ? 'on' : ''}" data-act="pinAgent" data-sid="${C.sid}" aria-pressed="${p}" data-label="${p ? 'Unpin from the agents list' : 'Pin to the agents list'}" title="${p ? 'Unpin from the top of the agents list' : 'Pin to the top of the agents list'}">${ic(p ? 'pin-off' : 'pin', 14)}</button>`; })()}
       ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
       ${a && a.health.suggestFresh ? `<button class="btn sm sec" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
       ${a ? `<button class="iconbtn danger sec" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger sec" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}${managed && run.alive ? `<button type="button" class="btn danger msec" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 14)}Stop the agent</button>` : ''}${moreBtn('Agent actions')}</div>`;
   const PERM = Object.fromEntries(Object.entries(PERM_MODE).map(([k, v]) => [k, v[0]]));
   const strip = managed ? `<div class="strip">
-      ${!isAs ? `<span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
+      ${!isAs ? `<span class="sg"><span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
       ${run.permissionMode === 'bypassPermissions' ? `<span class="riskflag" title="This agent runs every action without asking">${ic('shield-alert', 12)}No permission checks</span>` : ''}
-      <label class="chk" title="Can read and use board tools, but file-editing tools are disabled"><input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}>Read-only</label><span class="sep"></span>` : ''}
-      <span class="sl">Model</span><select id="cmodel" title="${esc(provLabel(run.provider))} model; applies from the next message">${modelOpts(modelsCached(run.accountId), run.model || '')}</select>
+      <label class="chk" title="Can read and use board tools, but file-editing tools are disabled"><input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}>Read-only</label></span>` : ''}
+      <span class="sg"><span class="sl">Model</span><select id="cmodel" title="${esc(provLabel(run.provider))} model; applies from the next message">${modelOpts(modelsCached(run.accountId), run.model || '')}</select>
       <span class="sl">Effort</span><select id="ceffort" title="Reasoning effort for this model">${effortOptsFor(modelsCached(run.accountId), run.model, run.effort)}</select>
-      <label class="chk" ${run.provider && run.provider !== 'claude' && run.provider !== 'openrouter' ? 'hidden' : ''} title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>Ultracode</label>
-      ${!isAs ? `<span class="sep"></span>${prodControl(C.sid, managed)}<button class="btn sm ghost" data-act="addFolder" title="${esc((run.addDirs || []).length ? 'Extra folders: ' + run.addDirs.join(', ') : 'Give this agent access to another folder')}">${ic('folder-plus', 13)}Folder${(run.addDirs || []).length ? ` (${run.addDirs.length})` : ''}</button>` : ''}
+      <label class="chk" ${run.provider && run.provider !== 'claude' && run.provider !== 'openrouter' ? 'hidden' : ''} title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>Ultracode</label></span>
+      ${!isAs ? `<span class="sg"><span class="sl">Automation</span>${prodControl(C.sid, managed)}<button class="btn sm ghost" data-act="addFolder" title="${esc((run.addDirs || []).length ? 'Extra folders: ' + run.addDirs.join(', ') : 'Give this agent access to another folder')}">${ic('folder-plus', 13)}Folder${(run.addDirs || []).length ? ` (${run.addDirs.length})` : ''}</button></span>` : ''}
     </div>` : (!isAs && a ? `<div class="strip"><span class="sl">Claude app session</span><span class="faint small">Settings are controlled in the Claude app.</span><span class="sep"></span>${prodControl(C.sid, false)}</div>` : '');
   // phones: a one-line summary of the settings opens them in a sheet (the strip is for wide screens)
   const sumBits = managed ? [run.provider && run.provider !== 'claude' ? provLabel(run.provider) : '', a?.model || run.model ? modelName(a?.model || run.model) : '', !isAs ? PERM[run.permissionMode] || run.permissionMode : '', run.effort ? (EFFORT_LABEL[run.effort] || run.effort) + ' effort' : 'Default effort', run.readOnly && !isAs ? 'Read-only' : '', run.ultracode ? 'Ultracode' : ''].filter(Boolean) : ['Settings in the Claude app'];
@@ -1259,6 +1160,7 @@ function drawChatChrome() {
   const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger cstop" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button type="button" class="iconbtn cmic" data-act="voiceToggle" title="Speak instead of typing" aria-label="Speak instead of typing">${ic('mic', 16)}</button><button class="btn sm pri csend" id="csend">${ic('send', 13)}Send</button>`;
   if ($('#cbtns').innerHTML !== btns) $('#cbtns').innerHTML = btns;
   syncSendBtn();
+  if (!isAs) drawInspector();
   $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Integrations so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
 }
 
@@ -1400,7 +1302,8 @@ async function chatSend(text, images = []) {
   const d = C.data; const managed = !!d?.run;
   if (C.sending) return; C.sending = true; syncSendBtn();
   const clientId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  C.pending.push({ text, images: images.map(i => i.url), at: Date.now(), how: managed || !d?.agent ? 'run' : 'inbox', queued: chatQueues() }); drawChatLog(true);
+  C.pending = C.pending.filter(p => !p.failed);
+  C.pending.push({ id: clientId, text, images: images.map(i => i.url), at: Date.now(), how: managed || !d?.agent ? 'run' : 'inbox', queued: chatQueues() }); drawChatLog(true);
   // one retry on a dropped connection; the client id lets the server ignore the copy if the first got through
   const body = { text, clientId, images: images.map(({ name, type, data }) => ({ name, type, data })) };
   try {
@@ -1409,10 +1312,11 @@ async function chatSend(text, images = []) {
       catch (e) { if (!isBudgetErr(e)) throw e; if (!await overBudgetOk(e)) throw new Error('Not sent: the account is over its usage budget. Your text is back in the box.'); body.overBudget = true; await api('POST', `/api/sessions/${C.sid}/message`, body); }
     }
     catch (e) { if (!/fetch|network|Failed/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500)); await api('POST', `/api/sessions/${C.sid}/message`, body); }
+    const pm = C.pending.find(p => p.id === clientId); if (pm) { pm.sent = true; drawChatLog(); }
     setTimeout(() => chatFetch(false), 600);
   }
   catch (e) {
-    C.pending = C.pending.filter(p => p.text !== text); drawChatLog(); fail(e);
+    const pm = C.pending.find(p => p.id === clientId); if (pm) pm.failed = (e.message || 'Unknown error').replace(/^Not sent: /, ''); drawChatLog(); fail(e);
     // give the text back so nothing is lost
     const ta = $('form[data-form=chat] textarea'); if (ta && !ta.value && text) { ta.value = text; draftSet(C.sid, text); }
   }
@@ -1526,8 +1430,10 @@ function viewRun() {
 }
 
 // ================= HISTORY =================
-// One filter row (range, project) scopes everything on the page. Spend is only what Claude Code
-// recorded for a session (its cost record); a session without one shows "—" and is never estimated.
+// One filter row (range, project) scopes everything on the page. Cost is only what Claude Code recorded for a
+// session (API-equivalent, not money paid); a session without a record shows "—" and Dandori adds no guess.
+// Days are calendar days on the computer Dandori runs on. Inside this page a day is the UTC midnight of its date,
+// so day arithmetic never meets a clock change; hDay turns a moment into that day.
 // Interactions here use their own data-h* attributes and listeners, so they stay out of ACT.
 let histCache = null, histAt = 0, histErr = null;
 const DAY = 86400000;
@@ -1535,9 +1441,12 @@ const HS = { range: ['7', '30', '90', 'all'].includes(localStorage.db_histRange)
   sort: ['spend', 'activity', 'commits', 'sessions'].includes(localStorage.db_histSort) ? localStorage.db_histSort : 'activity',
   measure: 'turns', ssort: 'recent', q: '', group: localStorage.db_histGroup !== '0', table: false, open: new Set(), sel: null, day: null, limit: 40 };
 const H_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All time']];
-const H_SORTS = [['activity', 'Activity'], ['spend', 'Spend'], ['commits', 'Commits'], ['sessions', 'Sessions']];
+const H_SORTS = [['activity', 'Activity'], ['spend', 'Est. cost'], ['commits', 'Commits'], ['sessions', 'Sessions']];
 const H_MEASURES = { turns: ['Prompts', 'prompt', 'prompts'], tools: ['Tool calls', 'tool call', 'tool calls'], commits: ['Commits', 'commit', 'commits'] };
-const hDay = t => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
+const hFmt = {};
+const hDay = t => { const tz = histCache?.tz || ''; let f = hFmt[tz]; if (!f) { const o = { year: 'numeric', month: '2-digit', day: '2-digit' }; try { f = new Intl.DateTimeFormat('en-CA', { ...o, ...(tz ? { timeZone: tz } : {}) }); } catch { f = new Intl.DateTimeFormat('en-CA', o); } hFmt[tz] = f; }
+  const p = Object.fromEntries(f.formatToParts(new Date(t)).map(x => [x.type, Number(x.value)])); return Date.UTC(p.year, p.month - 1, p.day); };
+const hAt = k => Date.parse(k + 'T00:00:00Z');
 const hKey = t => new Date(t).toISOString().slice(0, 10);
 const hDate = (t, y) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...(y ? { year: 'numeric' } : {}) });
 const hNum = n => n == null ? '—' : Math.round(n).toLocaleString();
@@ -1558,15 +1467,15 @@ function histCheckWidth() { if (S.route.view === 'history' && histCache && Math.
 // Everything the page shows, for the current range and project, computed once per render.
 function histModel(h) {
   const pf = S.histProject; const inP = pid => !pf || (pf === '-' ? !pid : pid === pf);
-  const today = hDay(Date.now()); const end = today + DAY;
+  const today = h.today ? hAt(h.today) : hDay(Date.now()); const end = today + DAY; const cDay = c => c.day ? hAt(c.day) : hDay(c.at);
   let start;
   if (HS.range === 'all') { let first = today; for (const s of h.sessions) if (inP(s.projectId) && s.firstAt) first = Math.min(first, hDay(s.firstAt));
-    for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) first = Math.min(first, hDay(c.at)); start = first; }
+    for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) first = Math.min(first, cDay(c)); start = first; }
   else start = today - (Number(HS.range) - 1) * DAY;
   const sk = hKey(start);
   const sessions = [];
   for (const s of h.sessions) {
-    if (!inP(s.projectId) || !s.lastAt || s.lastAt < start) continue;
+    if (!inP(s.projectId) || !s.lastAt || hDay(s.lastAt) < start) continue;
     let turns = 0, tools = 0; const days = {};
     for (const [k, v] of Object.entries(s.days || {})) if (k >= sk) { turns += v.turns; tools += v.tools; days[k] = v; }
     sessions.push({ ...s, pid: s.projectId || '-', rTurns: turns, rTools: tools, rDays: days });
@@ -1574,7 +1483,7 @@ function histModel(h) {
   // commits: git reads a limited window, so a project without a snapshot is unknown, not zero
   const gitKnown = pid => pid !== '-' && !!(h.commits && h.commits[pid]);
   const commits = [];
-  for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) if (c.at >= start && c.at < end) commits.push({ ...c, pid });
+  for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const t = cDay(c); if (t >= start && t < end) commits.push({ ...c, day: hKey(t), pid }); }
   const commitsKnown = pf ? gitKnown(pf) : Object.keys(h.commits || {}).length > 0;
   const commitWindow = h.commitDays || 120;
   const commitsPartial = commitsKnown && (end - start) / DAY > commitWindow;
@@ -1582,7 +1491,7 @@ function histModel(h) {
   const daily = {};
   const dayOf = k => daily[k] ||= { turns: {}, tools: {}, commits: {}, sessions: new Set() };
   for (const s of sessions) for (const [k, v] of Object.entries(s.rDays)) { const d = dayOf(k); d.turns[s.pid] = (d.turns[s.pid] || 0) + v.turns; d.tools[s.pid] = (d.tools[s.pid] || 0) + v.tools; d.sessions.add(s.sessionId); }
-  for (const c of commits) { const d = dayOf(hKey(c.at)); d.commits[c.pid] = (d.commits[c.pid] || 0) + 1; }
+  for (const c of commits) { const d = dayOf(c.day); d.commits[c.pid] = (d.commits[c.pid] || 0) + 1; }
   // per project
   const proj = {};
   const P = pid => proj[pid] ||= { pid, sessions: 0, turns: 0, tools: 0, cost: 0, costN: 0, commits: gitKnown(pid) ? 0 : null, lastAt: 0, names: {} };
@@ -1619,6 +1528,41 @@ const hSum = o => Object.values(o).reduce((a, v) => a + v, 0);
 const hNice = v => { if (v <= 10) return Math.max(2, Math.ceil(v / 2) * 2); const p = 10 ** Math.floor(Math.log10(v)); const f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 4 ? 4 : f <= 5 ? 5 : f <= 6 ? 6 : f <= 8 ? 8 : 10) * p; };
 const hAxis = n => n >= 10000 ? Math.round(n / 1000) + 'K' : n.toLocaleString();
 
+// What the figures below leave out, said once and above them.
+function histCoverage(h, m) {
+  const out = [];
+  if (h.redating) out.push(`${hNum(h.redating)} older ${h.redating === 1 ? 'session is' : 'sessions are'} still being re-read to place activity on local days; until then ${h.redating === 1 ? 'its' : 'their'} days follow UTC.`);
+  if (m.commitsPartial) out.push(`Commits are read for the last ${m.commitWindow} days only, so earlier days show none.`);
+  const miss = m.pf ? 0 : h.projects.filter(p => !(h.commits || {})[p.id]).length;
+  if (miss) out.push(`No git data for ${miss} of ${h.projects.length} projects, so their commits are missing here.`);
+  if (m.sessions.length && m.costN < m.sessions.length) out.push(`${m.sessions.length - m.costN} of ${m.sessions.length} sessions have no cost record.`);
+  return out.length ? `<div class="note covw" role="note">${ic('info', 15)}<div><b>Partial data.</b> ${out.join(' ')}</div></div>` : '';
+}
+
+// ---- output against effort (GET /api/efficiency): every value says how it was obtained ----
+const HE = { key: '', at: 0, data: null, err: null };
+function histEff(m) {
+  const title = `<h2 id="histeff">Output and effort <span class="note2">from the board, git and session records${HS.range === 'all' && HE.data ? `, since ${fmtDay(HE.data.from)}` : ''}</span></h2>`;
+  if (m.pf === '-') return title + '<div class="empty small"><b>Not available outside projects</b>Validated tasks belong to a project. Choose a project or all projects.</div>';
+  const key = [hKey(m.start), hKey(m.today), m.pf || '', HS.range].join('|');
+  if (HE.key !== key || Date.now() - HE.at > 5 * 60000) {
+    if (HE.key !== key) { HE.data = null; HE.err = null; } HE.key = key; HE.at = Date.now();
+    api('GET', `/api/efficiency?from=${hKey(m.start)}&to=${hKey(m.today)}&project=${encodeURIComponent(m.pf || '')}${HS.range === 'all' ? '&all=1' : ''}`).then(d => { if (HE.key !== key) return; HE.data = d; HE.err = null; render(true); }).catch(e => { if (HE.key !== key) return; HE.err = e.message || String(e); if (!HE.data) render(true); });
+  }
+  if (HE.err && !HE.data) return title + `<div class="empty small"><b>Couldn't work this out</b>${esc(HE.err)}</div>`;
+  if (!HE.data) return title + '<div class="empty small"><b>Working it out</b></div>';
+  const num = (v, d = 1) => v >= 100 ? hNum(v) : (Math.round(v * 10 ** d) / 10 ** d).toLocaleString();
+  const span = ms => ms >= 2 * DAY ? num(ms / DAY) + ' days' : ms >= 3600000 ? num(ms / 3600000) + ' h' : Math.max(1, Math.round(ms / 60000)) + ' min';
+  const val = x => x.unit === 'usd' ? hMoney(x.value) : x.unit === 'ms' ? span(x.value) : x.unit === 'tasks' ? num(x.value, 2) : x.id === 'leadOverhead' ? num(x.value, 2) : num(x.value * 100) + '%';
+  const BASIS = { measured: 'Measured', estimate: 'Estimate', unknown: 'Not known' };
+  const cards = HE.data.metrics.map(x => `<div class="effc"><div class="el">${esc(x.label)}</div><div class="evn ${x.value == null ? 'none' : ''}">${x.value == null ? '—' : val(x)}</div>
+    <p><span class="tag">${BASIS[x.value == null && x.basis !== 'unknown' ? 'unknown' : x.basis]}</span> ${esc(x.detail)}${x.coverage && x.value != null ? ` Cost recorded for ${x.coverage[0]} of ${x.coverage[1]} sessions.` : ''}${x.pending && x.pending.n ? ` ${x.pending.n} waiting now, median ${span(x.pending.median)}.` : ''}</p></div>`).join('');
+  const t = HE.data.trend, max = Math.max(0, ...t.map(w => w.per1k || 0)); const day = ms => fmtDay(ms);
+  const trend = `<h3 class="rech">By week <span class="faint small">eight weeks ending ${esc(hDate(m.today))}</span></h3><div class="panel hpad0"><table class="t"><tr><th>Week</th><th class="n">Validated tasks</th><th class="n">Tool calls</th><th class="n">Validated per 1,000 tool calls</th></tr>
+    ${t.slice().reverse().map(w => `<tr><td>${esc(day(w.from))} – ${esc(day(w.to - 1))}</td><td class="n num">${hNum(w.validated)}</td><td class="n num">${hNum(w.tools)}</td><td class="n num">${w.per1k == null ? '—' : num(w.per1k, 2)}${w.per1k != null && max ? `<span class="effb" aria-hidden="true"><i style="width:${w.per1k / max * 100}%"></i></span>` : ''}</td></tr>`).join('')}</table></div>`;
+  return title + `<div class="effg">${cards}</div>${trend}`;
+}
+
 function viewHistory() {
   // refresh once a minute; after a failure wait 15 s, so an error screen never turns into a request loop
   if ((!histCache && !histErr) || Date.now() - histAt > (histErr ? 15000 : 60000)) {
@@ -1638,22 +1582,24 @@ function viewHistory() {
     <div class="kpi"><div class="l">Sessions</div><div class="v">${hNum(m.sessions.length)}</div><div class="s">${m.activeDays} active ${m.activeDays === 1 ? 'day' : 'days'}</div></div>
     <div class="kpi"><div class="l">Prompts</div><div class="v">${hNum(m.turns)}</div><div class="s">${hNum(m.tools)} tool calls</div></div>
     <div class="kpi"><div class="l">Commits</div><div class="v">${m.commitsKnown ? hNum(m.commits.length) : '—'}</div><div class="s">${!m.commitsKnown ? (pf === '-' ? 'not tracked outside projects' : 'no git data') : m.commitsPartial ? `last ${m.commitWindow} days only` : 'all branches'}</div></div>
-    <div class="kpi"><div class="l">Recorded spend</div><div class="v">${hMoney(m.cost)}</div><div class="s">${m.sessions.length ? `recorded for ${m.costN} of ${m.sessions.length}` : 'no sessions'}</div></div></div>`;
+    <div class="kpi"><div class="l">Estimated cost</div><div class="v">${hMoney(m.cost)}</div><div class="s">${m.sessions.length ? `at API prices, for ${m.costN} of ${m.sessions.length} sessions` : 'no sessions'}</div></div></div>`;
+  const cover = histCoverage(h, m);
   const rangeTxt = `${hDate(m.start, true)} – ${hDate(m.today, true)}`;
   if (!m.sessions.length && !m.commits.length) return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
     <div class="empty" style="margin-top:var(--s6)"><b>No activity in this range</b>${HS.range === 'all' ? 'No sessions have been recorded for this filter.' : 'Try a longer range or another project.'}</div>`;
   const sessHtml = histSessions(m);
-  return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
+  return `${head(`${rangeTxt} · ${esc(pfName)} · days in ${esc(h.tz || 'local time')}`)}${filters}${cover}${kpis}
     ${histChart(m)}
+    ${histEff(m)}
     ${histUsage(m)}
     ${histHeat(h, m)}
     ${histProjects(m)}
     <h2>Sessions <span class="cnt" id="hscnt">${histSessions.cnt}</span></h2>
     <div class="hsbar"><input type="search" data-hq value="${esc(HS.q)}" placeholder="Filter by name, prompt or folder" aria-label="Filter sessions">
-      <select data-hss aria-label="Sort sessions">${[['recent', 'Most recent'], ['spend', 'Recorded spend'], ['turns', 'Most prompts']].map(([k, l]) => `<option value="${k}" ${HS.ssort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select data-hss aria-label="Sort sessions">${[['recent', 'Most recent'], ['spend', 'Estimated cost'], ['turns', 'Most prompts']].map(([k, l]) => `<option value="${k}" ${HS.ssort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label class="chk"><input type="checkbox" data-hgroup ${HS.group ? 'checked' : ''}> Group repeated names</label></div>
     <div class="panel hsess" id="hsess">${sessHtml}</div>
-    <div class="note hnote">Spend is the cost Claude Code recorded in each session's transcript, counted in full for every session active in the range. Sessions without a cost record show — and are not estimated. Commits come from git (all branches, last ${m.commitWindow} days).</div>`;
+    <div class="note hnote"><b>Estimated cost</b> is what the work would cost at API prices, as Claude Code recorded it in each transcript, counted in full for every session active in the range. It is not money paid: work on a subscription uses its allowance instead (see Plan usage), and Dandori does not know your invoices. What a pay-per-use key was charged is shown with that account, as its provider reports it. Sessions without a cost record show —. Commits come from git (all branches, last ${m.commitWindow} days).</div>`;
 }
 
 // ---- plan usage per account: share of the weekly limit used each day, and each week's peak (T61) ----
@@ -1671,7 +1617,9 @@ function histUsage(m) {
   const d = HU.data, share = d.settings ? d.settings.daily : 100 / 7;
   const rows = (d.rows || []).filter(r => r.weeks.length);
   if (!rows.length) return title + `<div class="empty small"><b>No usage recorded yet</b>Dandori records each account's limits every 5 minutes from now on; charts fill in as it does.</div>`;
-  const dayList = []; for (let t = m.start; t <= m.today; t += 86400000) { const dt = new Date(t); dayList.push(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`); }
+  const dayList = []; for (let t = m.start; t <= m.today; t += DAY) { dayList.push(hKey(t)); }
+  // days before the first sample hold no data: leave them out instead of drawing empty bars (at least two weeks stay)
+  const firstKey = d.since ? hKey(hDay(d.since)) : null; const cut = firstKey ? dayList.filter(k => k < firstKey).length : 0; if (cut) dayList.splice(0, Math.max(0, Math.min(cut, dayList.length - 14)));
   const shown = dayList.slice(-Math.min(dayList.length, 90));
   const body = rows.map(r => {
     const by = Object.fromEntries(r.days.map(x => [x.day, x.used]));
@@ -1679,11 +1627,11 @@ function histUsage(m) {
     const bars = shown.map(k => { const v = by[k]; const id = r.row + '|' + k; const on = HU.sel === id;
       return `<button type="button" class="hub ${v > share ? 'over' : ''} ${on ? 'on' : ''}" data-husel="${esc(id)}" aria-label="${esc(r.label)}, ${k}: ${v == null ? 'nothing recorded' : v + '% of the week'}" style="--h:${v ? Math.max(2, v / top * 100) : 0}%"></button>`; }).join('');
     const sel = HU.sel && HU.sel.startsWith(r.row + '|') ? HU.sel.split('|')[1] : null;
-    const read = sel ? `<b>${esc(sel)}</b>: ${by[sel] == null ? 'nothing recorded' : by[sel] + '% of the weekly limit'} (pace ${Math.round(share * 10) / 10}% a day)` : `Recorded since ${d.since ? fmtDate(d.since) : '—'}. Tap a day for its value.`;
+    const read = sel ? `<b>${esc(sel)}</b>: ${by[sel] == null ? 'nothing recorded' : by[sel] + '% of the weekly limit'} (pace ${Math.round(share * 10) / 10}% a day)` : `First recorded ${d.since ? fmtDate(d.since) : '—'}${cut ? ', later than the chosen range starts' : ''}. Days are when use was recorded. Select a day for its value.`;
     const weeks = r.weeks.slice(-6).map(w => `<span class="huw" title="Week ending ${w.end ? fmtDate(w.end) : 'unknown'}: peak ${w.peak}%"><span class="hut"><i style="width:${Math.min(100, w.peak)}%"></i></span><b>${w.peak}%</b><em>${w.end ? fmtDay(w.end - 1) : '—'}</em></span>`).join('');
     return `<div class="hurow"><div class="hun">${esc(r.label)}</div>
       <div class="hubars" style="--pace:${share / top * 100}%">${bars}<i class="hupace" title="Daily pace: ${Math.round(share * 10) / 10}% of the week"></i></div>
-      <div class="hured" aria-live="polite">${read}</div><div class="huweeks"><span class="huwl">Weekly peak</span>${weeks}</div></div>`;
+      <div class="hured" aria-live="polite">${read}</div><div class="huweeks"><span class="huwl">Highest point of each limit week, by last day before reset</span>${weeks}</div></div>`;
   }).join('');
   return title + `<div class="panel hus">${body}</div>`;
 }
@@ -1745,7 +1693,7 @@ function histHeat(h, m) {
   const pf = m.pf; const inP = pid => !pf || (pf === '-' ? !pid : pid === pf);
   // the heat map covers its own span (not the range), so it reads the raw data
   const val = {};
-  if (me === 'commits') { for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const k = hKey(c.at); val[k] = (val[k] || 0) + 1; } }
+  if (me === 'commits') { for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const k = c.day || hKey(hDay(c.at)); val[k] = (val[k] || 0) + 1; } }
   else for (const s of h.sessions) if (inP(s.projectId)) for (const [k, v] of Object.entries(s.days || {})) val[k] = (val[k] || 0) + v[me];
   const wd = (new Date(m.today).getUTCDay() + 6) % 7; // Monday = 0
   const first = m.today - (wd + 7 * (weeks - 1)) * DAY;
@@ -1787,11 +1735,11 @@ function histProjects(m) {
     const meta = projById(p.pid);
     return `<div class="hprow ${open ? 'open' : ''}"><button type="button" class="hph" data-hopen="p:${esc(p.pid)}" aria-expanded="${open}">
       <span class="sq" style="--c:${hPcolor(p.pid)}"></span><span class="hpn">${esc(hPname(p.pid))}</span>
-      ${cell('activity', 'Prompts', hNum(p.turns))}${cell('sessions', 'Sessions', hNum(p.sessions))}${cell('commits', 'Commits', hNum(p.commits))}${cell('spend', 'Spend', p.costN ? hMoney(p.cost) : '—')}
+      ${cell('activity', 'Prompts', hNum(p.turns))}${cell('sessions', 'Sessions', hNum(p.sessions))}${cell('commits', 'Commits', hNum(p.commits))}${cell('spend', 'Est. cost', p.costN ? hMoney(p.cost) : '—')}
       ${ic('chevron-down', 16)}</button>
       ${open ? `<div class="hpd"><dl class="hdl">
         <div><dt>Sessions</dt><dd>${hNum(p.sessions)}</dd></div><div><dt>Prompts</dt><dd>${hNum(p.turns)}</dd></div><div><dt>Tool calls</dt><dd>${hNum(p.tools)}</dd></div>
-        <div><dt>Commits</dt><dd>${hNum(p.commits)}</dd></div><div><dt>Recorded spend</dt><dd>${p.costN ? hMoney(p.cost) : '—'}</dd></div><div><dt>Cost records</dt><dd>${p.costN} of ${p.sessions}</dd></div>
+        <div><dt>Commits</dt><dd>${hNum(p.commits)}</dd></div><div><dt>Estimated cost</dt><dd>${p.costN ? hMoney(p.cost) : '—'}</dd></div><div><dt>Cost records</dt><dd>${p.costN} of ${p.sessions}</dd></div>
         <div><dt>Last active</dt><dd>${p.lastAt ? fmtDate(p.lastAt) : '—'}</dd></div></dl>
         ${names.length ? `<div class="hpnames"><span class="faint">Most used session names</span> ${names.map(([n, c]) => `<span class="tag">${esc(n)}${c > 1 ? ` <span class="num">×${c}</span>` : ''}</span>`).join(' ')}</div>` : ''}
         <div class="hpacts">${meta ? `<a class="btn sm" href="#/p/${esc(p.pid)}">${ic('folder-open', 14)}Open project</a>` : ''}<button type="button" class="btn sm ghost" data-hfocus="${esc(p.pid)}">${ic('filter', 14)}Show only this</button></div></div>` : ''}</div>`;
@@ -1818,7 +1766,7 @@ function histSessions(m) {
   const sub = s => `${s.cwd ? `<span class="mono">${esc(s.cwd.split(/[\\/]/).filter(Boolean).pop())}</span> · ` : ''}${fmtDate(s.firstAt)} – ${fmtDate(s.lastAt)}`;
   const one = (s, inner) => `<a class="hsr ${inner ? 'in' : ''}" href="#/chat/${esc(s.sessionId)}">
       <span class="hst">${inner ? '' : `<span class="sq" style="--c:${hPcolor(s.pid)}"></span>`}<b>${esc(s.title || clipTxt(s.firstPrompt, 70) || s.sessionId.slice(0, 8))}</b></span>
-      <span class="hsv"><span>${hUnit('turns', s.rTurns)}</span><span class="hcost" ${s.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(s.cost)}</span></span>
+      <span class="hsv"><span>${hUnit('turns', s.rTurns)}</span><span class="hcost" ${s.cost == null ? 'title="No cost record"' : ''}><span class="hcl">est. </span>${hMoney(s.cost)}</span></span>
       <span class="hss">${inner ? '' : `${esc(hPname(s.pid))} · `}${sub(s)}</span>
       ${s.title && s.firstPrompt && !inner ? `<span class="hsp">${esc(clipTxt(s.firstPrompt, 160))}</span>` : ''}</a>`;
   return shown.map(r => {
@@ -1830,7 +1778,7 @@ function histSessions(m) {
     const s0 = r.items[0]; const open = HS.open.has('s:' + r.key);
     return `${day}<div class="hsg ${open ? 'open' : ''}"><button type="button" class="hsr" data-hopen="s:${esc(r.key)}" aria-expanded="${open}">
       <span class="hst"><span class="sq" style="--c:${hPcolor(s0.pid)}"></span><b>${esc(s0.title)}</b><span class="tag">${r.items.length} sessions</span></span>
-      <span class="hsv"><span>${hUnit('turns', r.turns)}</span><span class="hcost" ${r.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(r.cost)}</span>${ic('chevron-down', 16)}</span>
+      <span class="hsv"><span>${hUnit('turns', r.turns)}</span><span class="hcost" ${r.cost == null ? 'title="No cost record"' : ''}><span class="hcl">est. </span>${hMoney(r.cost)}</span>${ic('chevron-down', 16)}</span>
       <span class="hss">${esc(hPname(s0.pid))} · ${fmtDate(r.firstAt)} – ${fmtDate(r.lastAt)}${r.cost != null && r.costN < r.items.length ? ` · cost recorded for ${r.costN} of ${r.items.length}` : ''}</span></button>
       ${open ? `<div class="hsgi">${r.items.map(s => one(s, true)).join('')}</div>` : ''}</div>`;
   }).join('') + (rows.length > shown.length ? `<div class="hsmore"><button type="button" class="btn" data-hmore>Show ${Math.min(40, rows.length - shown.length)} more <span class="faint">of ${rows.length - shown.length}</span></button></div>` : '');
@@ -2498,7 +2446,8 @@ function itemModal(kind, item, extra = {}) {
   if (kind === 'directive') f = `<label>Title<input name="title" value="${esc(item.title)}" required></label>
     <label>Parent <span class="hint">blank = master directive</span><select name="parentId">${opts(b.directives.filter(x => !x.parentId && x.id !== item.id), item.parentId, x => x.title)}</select></label>
     <label>Text<textarea name="body" style="min-height:160px">${esc(item.body)}</textarea></label>
-    <label>Status<select name="status">${['active', 'paused', 'done'].map(s => `<option ${item.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>`;
+    <label>Status<select name="status">${[['active', 'Active'], ['paused', 'Paused'], ['done', 'Done'], ['superseded', 'Superseded']].map(([s, l]) => `<option value="${s}" ${item.status === s ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    ${isNew ? '' : `<label>Superseded by <span class="hint">the directive that replaces this one, if any</span><select name="supersededBy">${opts(b.directives.filter(x => x.id !== item.id), item.supersededBy, x => x.title)}</select></label>`}`;
   if (kind === 'system') {
     const m = d.metrics.systems[item.id];
     f = `<label>Name<input name="name" value="${esc(item.name)}" required></label>
@@ -2827,6 +2776,8 @@ const ACT = {
   boardDensity(el) { setAppearance({ board: el.dataset.d }); render(true); },
   async enableIde() { await saveSetting('ideMode', true); wsMounted = null; render(true); },
   chatJump() { const log = $('#clog'); if (!log) return; C.unseen = 0; const pin = n => { log.scrollTop = log.scrollHeight; if (n) requestAnimationFrame(() => pin(n - 1)); else syncJump(); }; pin(6); },
+  inspect() { inspToggle(); },
+  dropFailed(el) { C.pending = C.pending.filter(p => p.id !== el.dataset.id); drawChatLog(); },
   chatExpand() { const f = $('.cin'); if (f) { f.classList.toggle('expanded'); f.querySelector('textarea').focus(); } },
   copyPre(el, e) { e.stopPropagation(); const pre = el.closest('pre'); const txt = [...pre.childNodes].filter(n => n !== el).map(n => n.textContent).join(''); navigator.clipboard.writeText(txt).then(() => toast('Copied'), fail); },
   compact() { S.compact = !S.compact; localStorage.db_compact = S.compact ? '1' : '0'; render(true); },
@@ -2835,7 +2786,6 @@ const ACT = {
     const d = S.proj[curProject()]; if (!d) return; const id = el.dataset.id;
     for (const [kind, coll] of [['directive', 'directives'], ['system', 'systems'], ['task', 'tasks'], ['issue', 'issues']]) { const it = d.board[coll].find(x => x.id === id); if (it) return itemModal(kind, it); }
   },
-  toggleDir(el, e) { if (e.target.closest('button')) return; const id = el.dataset.id; openDirs.has(id) ? openDirs.delete(id) : openDirs.add(id); render(true); },
   async deleteItem(el) { if (!await confirmBox('Delete ' + el.dataset.id + '?', 'This removes it from the board.', 'Delete', true)) return; await api('DELETE', `/api/projects/${curProject()}/items/${el.dataset.id}`).catch(fail); await refreshProject(); },
   async dispatch(el) { closeModal(); const t = el.dataset.task; const pid = curProject(); const { brief } = await api('GET', `/api/projects/${pid}/brief/${t}`);
     const task = S.proj[pid].board.tasks.find(x => x.id === t); launchModal({ projectId: pid, taskId: t, brief, name: `${t} ${task.title}`.slice(0, 40) }).catch(fail); },
@@ -2972,7 +2922,7 @@ document.addEventListener('submit', async e => {
         const kind = f.dataset.kind; const id = f.dataset.id;
         if (kind === 'system') v.dependsOn = [...f.querySelector('[name=dependsOn]').selectedOptions].map(o => o.value);
         if (kind === 'task') { v.commits = v.commits.split(/[\s,]+/).filter(Boolean); v.estimate = Number(v.estimate); }
-        for (const k of ['parentId', 'systemId', 'directiveId', 'assignee']) if (k in v && v[k] === '') v[k] = null;
+        for (const k of ['parentId', 'systemId', 'directiveId', 'assignee', 'supersededBy']) if (k in v && v[k] === '') v[k] = null;
         if (id) await api('PATCH', `/api/projects/${pid}/items/${id}`, v); else { const it = await api('POST', `/api/projects/${pid}/items`, kind === 'issue' ? { ...v, itemType: 'issue', kind: v.kind || 'bug' } : { ...v, kind }); S.flash = it.id; }
         closeModal(); await refreshProject(); break;
       }
@@ -3023,7 +2973,7 @@ document.addEventListener('drop', async e => {
 
 $('#addProj').onclick = () => projectModal();
 $('#launchBtn').onclick = () => launchModal({ projectId: curProject() }).catch(fail);
-function afterRender() { if (S.route.view === 'settings') filterSettings(); if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); const tabs = $('#view .tabs'), onTab = tabs && tabs.querySelector('a.on'); if (onTab) { const r = onTab.getBoundingClientRect(), tr = tabs.getBoundingClientRect(); if (r.right > tr.right || r.left < tr.left) tabs.scrollLeft += r.left - tr.left - 12; } if (isChatView()) openChat(chatSid()); }
+function afterRender() { if (S.route.view === 'settings') filterSettings(); if (typeof recAfter === 'function') recAfter(); if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); const tabs = $('#view .tabs'), onTab = tabs && tabs.querySelector('a.on'); if (onTab) { const r = onTab.getBoundingClientRect(), tr = tabs.getBoundingClientRect(); if (r.right > tr.right || r.left < tr.left) tabs.scrollLeft += r.left - tr.left - 12; } if (isChatView()) openChat(chatSid()); }
 // The view is rebuilt as timers tick, which would restart every looping animation from zero.
 // Pinning each infinite animation to the shared document clock makes rebuilt elements continue
 // exactly where the old ones were, so loops stay smooth.
