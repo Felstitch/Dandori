@@ -280,7 +280,7 @@
       tree: { children: new Map(), expanded: new Set(lsGet(LS.exp(pid), [])), sel: null, mode: 'files', pending: null, renaming: null, error: null },
       git: { files: {}, branch: null, on: false }, presence: { touched: {}, claims: {} }, files: null, filesAt: 0,
       term: { ws: null, list: [], active: null, seq: 0, queue: [] }, search: { q: '', case: false, word: false, regex: false, results: null, busy: false, collapsed: new Set() },
-      dismissed: new Set(), agentSig: '', mode: modeNow(), pane: PANES.includes(lsGet(LS.pane, '')) ? lsGet(LS.pane, '') : 'files', prevPane: null, layer: null, tabAgt: false };
+      dismissed: new Set(), allowed: new Set(), agentSig: '', mode: modeNow(), pane: PANES.includes(lsGet(LS.pane, '')) ? lsGet(LS.pane, '') : 'files', prevPane: null, layer: null, tabAgt: false };
     view.classList.add('ws-full');
     view.innerHTML = shell();
     W.root = view.querySelector('.ws');
@@ -477,6 +477,7 @@
     const agtOpen = W.mode === 'tab' ? W.tabAgt : L.agentsOpen;
     // compact widths: Go to file, search (outside the editor) or undo / redo / save (in the editor), and More
     el.innerHTML = `<button class="ws-proj" data-w="projMenu" title="Switch project">${p ? `<i class="sq" style="--c:${esc(p.color || 'var(--status-idle)')}"></i>` : ''}<b>${esc(p ? p.name : W.pid)}</b>${ic('chevron-down', 13)}</button>
+      <button class="ws-scope" data-w="scope" title="${esc(W.info ? `You are editing the main folder, ${W.info.root}. Show worktrees` : 'Show worktrees')}">${ic('folder', 13)}<span>Main folder</span>${W.git.branch ? `<span class="mono">${esc(W.git.branch)}</span>` : ''}${ic('chevron-down', 12)}</button>
       <span class="ws-root mono ws-nocmp" title="${esc(W.info ? W.info.root : '')}">${esc(W.info ? W.info.root : '')}</span>
       <button class="ws-goto ws-nocmp" data-w="quickOpen" title="Go to a file by name (Ctrl+P)">${ic('search', 13)}<span>Go to file</span>${kbd('Ctrl+P')}</button>
       <span class="grow"></span>
@@ -573,6 +574,7 @@
       const r = b.getBoundingClientRect(); const ps = (S.state && S.state.projects || []).filter(p => p.root);
       ctxMenu(r.left, r.bottom + 2, ps.map(p => ({ label: p.name + (p.id === W.pid ? '  (current)' : ''), icon: 'folder', disabled: p.id === W.pid, run: () => switchProject(p.id) })), 'Switch project');
     },
+    scope() { worktreesModal(); }, allowWt(b) { W.allowed.add(b.dataset.wt); renderGroups(); },
     quickOpen() { quickOpen(); }, search() { openSearch(); }, split() { W.groups.length > 1 ? joinGroups() : splitEditor(); },
     toggleExplorer() { toggle('explorer'); }, toggleBottom() { toggle('bottom'); }, toggleAgents() { toggle('agents'); },
     wsMenu(b) { const r = b.getBoundingClientRect(); ctxMenu(r.right - 240, r.bottom + 2, wsMenuItems(), 'Workspace'); },
@@ -1179,13 +1181,43 @@
       const acts = [['Go to file', 'search', 'openPick'], ['Browse files', 'folder', 'paneFiles'], ['Search in files', 'text-search', 'startSearch'], ['Open the terminal', 'terminal', 'startTerm']];
       wm.innerHTML = `<div class="ws-wm"><span class="faint">No file open</span><div class="ws-wmk">${acts.map(([l, i, w]) => `<button class="ws-wmr" data-w="${w}"><span>${ic(i, 16)} ${l}</span></button>`).join('')}</div></div>`; return;
     }
-    const rows = [['Go to file', 'Ctrl+P', 'openPick'], ['Search in files', 'Ctrl+Shift+F', 'startSearch'], ['Toggle terminal', 'Ctrl+`', 'startTerm'], ['Send selection to an agent', 'Ctrl+Alt+A', ''], ['Split editor', 'Ctrl+\\', 'split'], ['Toggle explorer / panel / agents', 'Ctrl+B · Ctrl+J · Ctrl+Alt+B', '']];
-    wm.innerHTML = `<div class="ws-wm"><div class="ws-wmk">${rows.map(([l, k, w]) => `<${w ? `button class="ws-wmr" data-w="${w}"` : 'div class="ws-wmr"'}><span>${l}</span><span>${k.split(' · ').map(kbd).join('<i>·</i>')}</span></${w ? 'button' : 'div'}>`).join('')}</div></div>`;
+    const rows = [['Go to file', 'Ctrl+P', 'openPick'], ['Search in files', 'Ctrl+Shift+F', 'startSearch'], ['Open the terminal', 'Ctrl+`', 'startTerm'], ['See worktrees and their agents', '', 'scope']];
+    wm.innerHTML = `<div class="ws-wm"><div class="ws-wmk">${rows.map(([l, k, w]) => `<${w ? `button class="ws-wmr" data-w="${w}"` : 'div class="ws-wmr"'}><span>${l}</span><span>${k ? k.split(' · ').map(kbd).join('<i>·</i>') : ''}</span></${w ? 'button' : 'div'}>`).join('')}</div></div>`;
+  }
+  // ---------------- worktrees: which copy is being edited, and whose it is ----------------
+  const slash = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const agentsAt = dir => { const d = slash(dir); return liveAgents().filter(a => { const c = slash(a.cwd); return c === d || c.startsWith(d + '/'); }); };
+  // a file inside a worktree where an agent is running opens read only until the user allows editing it
+  function wtGuard(p) {
+    const m = /^(\.claude\/worktrees\/([^/]+))\//.exec(p || ''); if (!m || !W.info) return null;
+    const who = agentsAt(W.info.root + '/' + m[1]); return who.length ? { wt: m[2], agent: who[0], open: W.allowed.has(m[2]) } : null;
+  }
+  async function worktreesModal() {
+    if (typeof modal !== 'function') return; const mine = W, root = slash(W.info && W.info.root);
+    modal(`<h3>Worktrees</h3><p class="muted">The workspace edits the main folder${W.info ? `, <span class="mono">${esc(W.info.root)}</span>` : ''}. Agents usually work in their own copies, listed here.</p><input type="search" class="ws-wtq" placeholder="Filter by branch, folder or agent" aria-label="Filter worktrees"><div class="ws-wts"><div class="faint">Reading worktrees</div></div><div class="form"><div class="acts"><button class="btn" data-wtclose>Close</button></div></div>`, true);
+    const box = document.querySelector('#modal .ws-wts'), q = document.querySelector('#modal .ws-wtq'); let list = null, err = '';
+    const draw = () => {
+      if (!box.isConnected) return; if (err) { box.innerHTML = `<div class="ws-hint">${esc(err)}</div>`; return; } if (!list) return;
+      const f = q.value.trim().toLowerCase(); const rows = list.map(w => ({ ...w, who: agentsAt(w.path), main: slash(w.path) === root })).map(w => w.main ? { ...w, who: liveAgents().filter(a => slash(a.cwd) === root) } : w)
+        .filter(w => !f || [w.branch, w.path, ...w.who.map(a => a.name)].some(x => String(x || '').toLowerCase().includes(f)));
+      const row = w => { const inside = !w.main && slash(w.path).startsWith(root + '/.claude/worktrees/'); return `<div class="ws-wt"><div class="ws-wtm"><b class="mono">${esc(w.branch || (w.detached ? 'detached' : 'unknown branch'))}</b>${w.main ? '<span class="tag">Open here</span>' : ''}${w.prunable ? '<span class="tag">Folder missing</span>' : ''}<div class="faint mono">${esc(w.path)}</div>
+        ${w.who.map(a => `<a href="#/chat/${esc(a.sessionId)}"><span class="state" style="--c:${stateOf(a.state)[1]}">${esc(stateOf(a.state)[0])}</span> ${esc(a.name)}</a>`).join('')}</div>${inside && !w.prunable ? `<button class="btn sm" data-wtgo="${esc(w.path.replace(/\\/g, '/').slice(root.length + 1))}">${ic('folder-open', 13)} Browse files</button>` : ''}</div>`; };
+      const sec = (t, l) => l.length ? `<h3 class="ws-wth">${t} <span class="faint">${l.length}</span></h3>${l.map(row).join('')}` : '';
+      box.innerHTML = sec('Main folder', rows.filter(w => w.main)) + sec('With a running agent', rows.filter(w => !w.main && w.who.length)) + sec('No running agent', rows.filter(w => !w.main && !w.who.length)) || `<div class="ws-hint">${f ? 'Nothing matches.' : 'No worktrees.'}</div>`;
+    };
+    q.addEventListener('input', draw); document.querySelector('#modal [data-wtclose]').onclick = () => closeModal();
+    box.addEventListener('click', e => { if (e.target.closest('a')) { closeModal(); return; } const b = e.target.closest('[data-wtgo]'); if (!b || W !== mine) return; closeModal(); reveal(b.dataset.wtgo + '/x').catch(fail); if (W.mode === 'cmp') setPane('files'); });
+    try { const d = await api('GET', `/api/projects/${mine.pid}`); if (d.git && !d.git.error) list = d.git.worktrees; else err = d.git && d.git.error ? 'Git could not be read: ' + d.git.error : 'Git is still being read. Try again in a moment.'; } catch (e) { err = e.message; }
+    draw();
   }
   function renderBanner(g) {
     const el = g.el.querySelector('.ws-banners'); const t = g.tabs.find(x => x.key === g.active);
     if (!t) { el.innerHTML = ''; return; }
     const p = t.label || t.path; const d = W.docs.get(t.path); let h = '';
+    const gd = wtGuard(t.path), ro = !!(gd && !gd.open);
+    if (g.editor && t.kind === 'file') g.editor.updateOptions({ readOnly: ro, readOnlyMessage: { value: 'An agent is working in this worktree. Choose Allow editing above the editor first.' } }); else if (g.diff && t.kind === 'diff') g.diff.getModifiedEditor().updateOptions({ readOnly: ro || !!(d && d.deleted) });
+    if (gd) h += `<div class="ws-banner agent"><i class="led" style="--c:${stateOf(gd.agent.state)[1]}"></i><span class="ws-bmsg"><b>${esc(gd.agent.name)}</b> is running in this worktree, <span class="mono">${esc(gd.wt)}</span>. ${ro ? 'Files here are read only until you allow editing.' : 'You allowed editing: your changes land in its copy.'}</span><span class="acts">
+      <button class="btn sm ghost" data-w="bannerChat" data-sid="${esc(gd.agent.sessionId)}">${ic('message-square-text', 13)} Open chat</button>${ro ? `<button class="btn sm" data-w="allowWt" data-wt="${esc(gd.wt)}">Allow editing</button>` : ''}</span></div>`;
     if (d && d.diskChanged && isDirty(d)) h += `<div class="ws-banner warn">${ic('triangle-alert', 14)}<span class="ws-bmsg"><b>${esc(base(p))}</b> changed on disk while you had unsaved edits.</span><span class="acts">
       <button class="btn sm ghost" data-w="diffDisk" data-path="${esc(p)}" title="Compare your version with HEAD">Compare</button><button class="btn sm" data-w="keepMine" data-path="${esc(p)}">Keep mine</button><button class="btn sm pri" data-w="reloadDisk" data-path="${esc(p)}">Reload from disk</button></span></div>`;
     if (d && d.unreadable) h += `<div class="ws-banner warn">${ic('triangle-alert', 14)}<span class="ws-bmsg"><b>${esc(base(p))}</b> changed on disk and is now ${esc(d.unreadable.why)}. This tab still shows the last text version.</span></div>`;
