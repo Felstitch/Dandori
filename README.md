@@ -101,7 +101,7 @@ Every request that comes through Tailscale must carry a paired device's key; eve
 - **Stopping an agent kills everything it started**, not only the processes still under it.
 - **Clean up after agents** (on by default): when an agent ends any other way (crash, host restart, closed in the Claude app), whatever it left running is killed 10 seconds later.
 - **Stop everything** (top bar, phone bar and the command palette): stops every agent and kills every process they started, repeating for 10 seconds so respawning loops die too. Dandori then holds: no auto-prod, no resume after a usage limit, no host-restart resume, no reply suggestions, and leads and the Claude connector cannot start or message agents. You can still launch and message agents yourself. **Resume** (in the red strip) ends the hold and, if you choose, tells each stopped agent what happened so it checks where it was cut off and carries on.
-- **CPU limit** (on by default, 50%): each agent tree gets at most that share of the PC's CPU and runs below normal priority, so a runaway test slows down instead of freezing the PC. Windows enforces it with job objects. Overview shows current use against the limit.
+- **CPU limit** (on by default, 50%): agents get at most that share of the PC's CPU (agents Windows can group into one job share the cap; an agent tree it can't group gets its own cap of the same size) and runs below normal priority, so a runaway test slows down instead of freezing the PC. Windows enforces it with job objects. Overview shows current use against the limit.
 
 Only the main Dandori (port 4317) touches agent processes; a sandbox never moves or kills your agents.
 
@@ -412,7 +412,7 @@ Each issue has a kind (bug or debt), severity (low, medium, high or critical), t
 
 ## Git integration
 
-Dandori only *reads* your repos. The one exception is creating a new worktree when you launch an agent into one. Project data is refreshed in the background every 20 seconds; **↻ Re-check** forces an immediate refresh.
+Dandori only *reads* your repos. The one exception is creating a new worktree when you launch an agent into one. Project data is refreshed in the background every 20 seconds. On Windows and macOS Dandori watches the repository folders and only runs git for what changed (nothing changed: no git process); everything is rechecked every 5 minutes. Its reads never take git's index lock, so they can't get in the way of an agent's own git commands; **↻ Re-check** forces an immediate refresh.
 
 - **Worktrees:**
   - every worktree with its branch
@@ -427,7 +427,7 @@ Dandori only *reads* your repos. The one exception is creating a new worktree wh
 - **Commits ↔ tasks:** a commit whose message contains a task id (e.g. `T12: add pathfinding`) is linked to that task automatically. Agents can also link commit hashes explicitly. The Commits tab shows recent commits on all branches (with task chips) and commits grouped by task.
 - **Tests:** set a test command per project (e.g. `cargo test`, `dotnet test`), then run it in any worktree from the dashboard. Results show pass/fail with the output, are logged to the activity feed, and feed the delivery pipeline.
 - **File claims:** agents reserve files before editing them. Claims are listed per project with a Release button, and claims held by agents that are no longer running are ignored.
-- **New worktrees** for launched agents are created at `<repo>/.claude/worktrees/<name>` on a branch named `dandori/<name>`.
+- **New worktrees** for launched agents are created at `<repo>/.claude/worktrees/<name>` on a branch named `dandori/<name>`. When that path would be longer than 100 characters (Windows tools break on long paths), they go to `<data folder>/worktrees/<repo>-<id>/<name>` instead (`DANDORI_WORKTREES` moves it). Existing worktrees are never moved.
 
 ---
 
