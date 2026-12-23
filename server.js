@@ -26,6 +26,7 @@ const connector = require('./lib/connector');
 const cpulimit = require('./lib/cpulimit');
 const halt = require('./lib/halt');
 const updater = require('./lib/update');
+const prods = require('./lib/prods');
 const APP_VERSION = require('./package.json').version;
 const plugins = {}; // feature modules, loaded near the end of this file
 
@@ -77,6 +78,9 @@ function body(req) {
   });
 }
 const liveRuns = () => runner.list();
+const byNewest = (x, y) => (y.startedAt || 0) - (x.startedAt || 0);
+// a session's newest run (a resumed agent has several), or null
+const latestRun = sid => liveRuns().filter(r => r.sessionId === sid).sort(byNewest)[0] || null;
 let agentCache = { at: 0, data: [] };
 // "Working on": the task the board says this agent holds now (active stages first, most recently updated),
 // else the task last recorded for it. Agents move between tasks, so this is derived, never stored in the name.
@@ -511,7 +515,7 @@ route('GET', '/api/efficiency', (q, b, url) => {
 route('POST', '/api/sessions/:sid/project', async ({ sid }, b) => {
   if (b.projectId && !G().projects.some(p => p.id === b.projectId)) throw new Error('No such project');
   // An agent Dandori runs carries its project in its run (board tools, board prompt): move the run too.
-  const run = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
+  const run = latestRun(sid);
   if (run && (run.projectId || null) !== (b.projectId || null)) {
     if (run.alive && run.busy) throw new Error('This agent is working. Wait for it to finish its step, or interrupt it, then move it.');
     const lead = Object.entries(G().leads || {}).find(([, L]) => L && (L.sessionId === sid || (L.team || []).some(m => m.sessionId === sid)));
@@ -550,7 +554,7 @@ async function deliverMessage(sid, b) {
   if (!b.text && !images.length) throw new Error('Empty message');
   // Dashboard-launched agent: send directly, or resume it if its process has ended.
   const runsFor = liveRuns().filter(r => r.sessionId === sid);
-  const run = runsFor.find(r => r.alive) || runsFor.sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
+  const run = runsFor.find(r => r.alive) || runsFor.sort(byNewest)[0];
   if (run) { const r = await runner.send(run.id, b.text || '', images, { bypass: !!b.overBudget }); agentCache.at = 0; return { delivered: run.alive ? 'now' : 'resumed', runId: r.id }; }
   // A conversation that isn't running anywhere (e.g. a Claude app session after the app closed):
   // continue it here, in the agent host, from where it left off.
@@ -623,52 +627,44 @@ route('POST', '/api/sessions/:sid/shutdown', ({ sid }) => {
 route('GET', '/api/sessions/:sid/chat', ({ sid }, b, url) => {
   const q = url.searchParams;
   const feed = agents.chatItems(sid, { after: q.get('after'), before: q.get('before') });
-  const runsFor = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0));
+  const runsFor = liveRuns().filter(r => r.sessionId === sid).sort(byNewest);
   return { ...feed, file: undefined, agent: liveAgents().find(a => a.sessionId === sid) || null, run: runsFor.find(r => r.alive) || runsFor[0] || null,
     inbox: (G().inbox[sid] || []).length, hookInstalled: setupStatus().hookInstalled };
 });
 // ---------- auto-prod: nudge idle agents to look for work on the board ----------
-const PROD_TEXT = mins => `[Dandori auto-prod] You've been idle for about ${mins} minutes. Check the project board with the dandori tools: your own in-progress tasks first, then tasks in "todo" (list_tasks), and open bugs. If there is work in this project you can do now, claim it and do it, keeping the board updated as you go. If there is nothing suitable for you, reply with one line that starts with NO_WORK: and the reason, then stop.`;
-function prodState(sid) { return (G().prods ||= {})[sid] || null; }
-function boardVersion(pid) { const p = pid && store.getProject(pid); return p ? p.events.length + ':' + (p.events.slice(-1)[0]?.at || 0) : '0'; }
+// The decisions are in lib/prods.js; this sends the note, logs it and saves the state.
+const prodSending = new Set(); // session ids with a prod being delivered (a tick never sends twice)
+const boardVersionOf = pid => prods.boardVersion(pid && store.getProject(pid));
 function prodTick() {
   if (halt.held(G)) return; // the kill switch is on: nothing wakes agents until the user resumes
-  const prods = G().prods || {}; let dirty = false;
-  for (const [sid, pr] of Object.entries(prods)) {
-    if (!pr.enabled) continue;
-    const run = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
-    if (!run) continue; // only dashboard-launched agents can be woken
-    if (plugins.lead && plugins.lead.prodAllowed && plugins.lead.prodAllowed(sid) === false) continue; // a stopped, paused or retired lead
-    const a = liveAgents().find(x => x.sessionId === sid);
-    if (run.alive && run.busy) continue;
-    if (a && a.state === 'waiting') continue; // it asked you something; don't talk over it
-    if (a && a.state === 'background') continue; // its own background task is still running; its notification wakes it
-    // paused after "NO_WORK" until the board changes
-    if (pr.pausedAt && pr.pausedAt === boardVersion(run.projectId)) continue;
-    if (pr.pausedAt) { pr.pausedAt = null; dirty = true; }
-    const idleSince = Math.max(run.statusSince || 0, a?.lastActivity || 0, pr.lastAt || 0);
-    const mins = Math.max(1, Number(pr.minutes) || 30);
-    if (Date.now() - idleSince < mins * 60000) continue;
-    try { runner.send(run.id, (plugins.lead && plugins.lead.prodText && plugins.lead.prodText(sid, mins)) || PROD_TEXT(mins)).catch(() => {}); pr.lastAt = Date.now(); pr.count = (pr.count || 0) + 1; dirty = true;
-      if (run.projectId) { const p = store.getProject(run.projectId); store.logEvent(p, 'agent.prod', `Auto-prodded ${run.name}`, 'dandori'); store.saveProject(p); }
-    } catch {}
-  }
-  // after a prod, look for the agent's NO_WORK reply and pause until the board changes
-  for (const [sid, pr] of Object.entries(prods)) {
-    if (!pr.enabled || !pr.lastAt || pr.pausedAt) continue;
-    const a = liveAgents().find(x => x.sessionId === sid);
-    const run = liveRuns().find(r => r.sessionId === sid);
-    if (a && a.state !== 'working' && a.lastText && /NO_WORK:/i.test(a.lastText) && (a.lastActivity || 0) >= pr.lastAt) {
-      pr.pausedAt = boardVersion(run?.projectId); pr.pausedReason = a.lastText.replace(/^.*NO_WORK:\s*/is, '').slice(0, 200); dirty = true;
+  const all = G().prods || {}; let dirty = false;
+  const agentOf = sid => liveAgents().find(x => x.sessionId === sid) || null;
+  for (const [sid, pr] of Object.entries(all)) {
+    const run = latestRun(sid); const a = agentOf(sid); const version = run ? boardVersionOf(run.projectId) : '0';
+    const leadAllows = !(plugins.lead && plugins.lead.prodAllowed && plugins.lead.prodAllowed(sid) === false); // a stopped, paused or retired lead
+    const d = prods.due(pr, { run, agent: a, version, leadAllows, inFlight: prodSending.has(sid) });
+    if (d.unpause) { pr.pausedAt = null; dirty = true; } // paused after NO_WORK, and the board has changed since
+    if (d.send) {
+      const mins = prods.minutesOf(pr); prodSending.add(sid);
+      pr.lastAt = Date.now(); dirty = true; // counts from now even before delivery, so a slow host cannot cause a second prod
+      Promise.resolve().then(() => runner.send(run.id, (plugins.lead && plugins.lead.prodText && plugins.lead.prodText(sid, mins)) || prods.PROD_TEXT(mins)))
+        .then(() => { prods.sent(pr); if (run.projectId) { const p = store.getProject(run.projectId); store.logEvent(p, 'agent.prod', `Auto-prodded ${run.name}`, 'dandori'); store.saveProject(p); } },
+          e => { prods.failed(pr, e); console.error(`Auto-prod of ${run.name} not delivered:`, e.message); })
+        .catch(e => console.error('Auto-prod bookkeeping failed:', e.message))
+        .finally(() => { prodSending.delete(sid); try { store.saveGlobal(); } catch (e) { console.error('Could not save prod state:', e.message); } });
+      continue;
     }
+    // after a prod, the agent's NO_WORK reply pauses it until the board changes
+    const pause = prods.noWork(pr, a, version);
+    if (pause) { Object.assign(pr, pause); dirty = true; }
   }
   if (dirty) store.saveGlobal();
 }
 setInterval(prodTick, 30000).unref();
 route('POST', '/api/sessions/:sid/prod', ({ sid }, b) => {
-  const prods = (G().prods ||= {});
-  const pr = prods[sid] || (prods[sid] = { enabled: false, minutes: 30 });
-  if (b.enabled !== undefined) { pr.enabled = !!b.enabled; if (pr.enabled) { pr.pausedAt = null; pr.lastAt = Date.now(); } }
+  const P = (G().prods ||= {});
+  const pr = P[sid] || (P[sid] = { enabled: false, minutes: 30 });
+  if (b.enabled !== undefined) { pr.enabled = !!b.enabled; if (pr.enabled) Object.assign(pr, { pausedAt: null, lastAt: Date.now(), failures: 0, error: null }); }
   if (b.minutes !== undefined) { const m = Number(b.minutes); pr.minutes = Math.min(24 * 60, Math.max(1, Math.round(Number.isFinite(m) ? m : 30))); }
   store.saveGlobal(); agentCache.at = 0; return pr;
 });
@@ -886,23 +882,25 @@ route('GET', '/api/usage/history', (q, b, url) => {
 // reset, then send it one note to carry on. It stays on for the next time.
 const refill = require('./lib/refill');
 const REFILL_NOTE = '[Dandori] Your usage limit has reset. Continue where you left off; if there is nothing left to do, reply with one line and stop.';
-async function refillTick() {
+// One tick at a time (the toggle route also starts one), so a note is never sent twice.
+let refillRunning = null;
+const refillTick = () => refillRunning || (refillRunning = refillPass().finally(() => { refillRunning = null; }));
+async function refillPass() {
   if (halt.held(G)) return;
   const R = G().refill || {}; const sids = Object.keys(R).filter(k => R[k] && R[k].on); if (!sids.length) return;
-  let rows = []; try { rows = await usage.accountRows(2 * 60000); } catch { return; }
-  const runs = liveRuns(); let dirty = false;
+  let rows = []; try { rows = await usage.accountRows(2 * 60000); } catch (e) { console.error('Resume after limit: usage not read:', e.message); return; }
+  let dirty = false;
   for (const sid of sids) {
-    const st = R[sid]; const run = runs.filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0] || null;
-    const d = refill.decide(st, run, rows);
+    const st = R[sid]; const d = refill.decide(st, latestRun(sid), rows);
     if (d.limitedAt !== (st.limitedAt || null)) { st.limitedAt = d.limitedAt; dirty = true; }
     if (!d.resume) continue;
-    try { await deliverMessage(sid, { text: REFILL_NOTE }); st.resumedAt = Date.now(); st.limitedAt = null; st.error = null; }
-    catch (e) { st.error = e.message; }
+    try { await deliverMessage(sid, { text: REFILL_NOTE }); refill.resumed(st); }
+    catch (e) { refill.failed(st, e); console.error('Resume after limit: note not delivered:', e.message); }
     dirty = true;
   }
   if (dirty) { store.saveGlobal(); agentCache.at = 0; }
 }
-setInterval(() => refillTick().catch(() => {}), 60000).unref();
+setInterval(() => refillTick().catch(e => console.error('Resume after limit failed:', e.message)), 60000).unref();
 route('POST', '/api/sessions/:sid/refill', ({ sid }, b) => {
   const R = (G().refill ||= {});
   if (b && b.on) R[sid] = { on: true, since: Date.now(), limitedAt: null, resumedAt: null }; else delete R[sid];
