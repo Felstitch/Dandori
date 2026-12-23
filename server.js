@@ -10,6 +10,9 @@ const PORT = Number(process.env.PORT) || 4317;
 process.env.PORT = String(PORT);
 const store = require('./lib/store');
 const gitlib = require('./lib/git');
+const commitlog = require('./lib/commits');
+const directiveDocs = require('./lib/directives');
+const efficiency = require('./lib/efficiency');
 const agents = require('./lib/agents');
 const runner = require('./lib/runner');
 const { nodeRuntime, hookCommand } = require('./lib/node-runtime');
@@ -333,7 +336,7 @@ function stateRuns() {
   const keep = new Set([...all.filter(r => r.alive), ...ended.slice(0, 30), ...ended.filter(r => pins.includes(r.sessionId))]);
   return all.filter(r => keep.has(r)).map(r => r.lastLog && r.lastLog.text && r.lastLog.text.length > 300 ? { ...r, lastLog: { ...r.lastLog, text: r.lastLog.text.slice(0, 300) } } : r);
 }
-route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, stopAsked: G().stopAsked || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 route('POST', '/api/projects', async (q, b) => {
@@ -350,8 +353,20 @@ route('GET', '/api/projects/:id', async ({ id }, b, url) => {
   if (snap && !snap.error) for (const c of snap.commits) for (const t of c.tasks) (byTask[t] ||= []).push(c);
   for (const t of p.tasks) for (const h of t.commits || []) { const c = snap?.commits?.find(x => x.hash.startsWith(h) || x.short === h); if (c && !(byTask[t.id] || []).includes(c)) (byTask[t.id] ||= []).push(c); }
   const tests = Object.fromEntries(Object.entries(testRuns).filter(([k]) => k.startsWith(id + '|')).map(([k, v]) => [k.split('|')[1], { ...v, output: v.output.slice(-6000) }]));
-  return { meta, board: p, metrics: store.metrics(p), git: snap, commitsByTask: byTask, agents: liveAgents().filter(a => a.projectId === id), fileClaims: G().fileClaims[id] || {}, tests };
+  return { meta, board: { ...p, directiveRevs: undefined }, metrics: store.metrics(p), git: snap, commitsByTask: byTask, agents: liveAgents().filter(a => a.projectId === id), fileClaims: G().fileClaims[id] || {}, tests };
 });
+// Commits tab: the log with merges and branches marked, one commit in full, and one file's diff in it
+const rootFor = id => { const meta = projMeta(id); if (!meta) throw new Error('No such project'); return meta.root; };
+route('GET', '/api/projects/:id/commits', ({ id }) => commitlog.log(rootFor(id)));
+route('GET', '/api/projects/:id/commits/:hash', ({ id, hash }, b, url) => url.searchParams.has('file') ? commitlog.patch(rootFor(id), hash, url.searchParams.get('file')) : commitlog.detail(rootFor(id), hash));
+// Directives tab: earlier wordings and imported copies of a directive
+route('GET', '/api/projects/:id/directives/:did/versions', ({ id, did }, b, url) => {
+  if (!projMeta(id)) throw new Error('No such project');
+  const f = url.searchParams.get('file'); if (f) return { text: directiveDocs.readCopy(store.DATA_DIR, id, f) };
+  return directiveDocs.versions(store.DATA_DIR, store.getProject(id), id, did);
+});
+// Agents page, organisation view: every project's lead with its recorded team
+route('GET', '/api/org', () => ({ teams: plugins.lead && plugins.lead.view ? G().projects.filter(p => (G().leads || {})[p.id]).map(p => { try { const v = plugins.lead.view(p.id); return v.lead ? { projectId: p.id, lead: v.lead } : null; } catch (e) { return { projectId: p.id, error: e.message }; } }).filter(Boolean) : [] }));
 route('PATCH', '/api/projects/:id', ({ id }, b) => store.updateProjectMeta(id, b));
 route('DELETE', '/api/projects/:id', ({ id }) => { store.removeProject(id); return { ok: true }; });
 route('POST', '/api/projects/:id/items', ({ id }, b) => store.createItem(id, b.itemType || (b.kind === 'bug' || b.kind === 'debt' ? 'issue' : b.kind), b, 'you'));
@@ -390,10 +405,30 @@ route('GET', '/api/history', async () => {
   // commits per project, only where git has been read (a missing project means unknown, not zero);
   // lib/git.js reads the last 120 days, so the page labels longer ranges as partial
   const commits = {};
-  for (const meta of G().projects) { const s = gitCache[meta.id]; if (s && !s.error) commits[meta.id] = s.commits.map(c => ({ at: Date.parse(c.at) || 0, subject: c.subject, short: c.short, tasks: c.tasks })).filter(c => c.at); }
-  return { sessions: hist, commits, commitDays: 120, projects: G().projects.map(p => ({ id: p.id, name: p.name, color: p.color })) };
+  for (const meta of G().projects) { const s = gitCache[meta.id]; if (s && !s.error) commits[meta.id] = s.commits.map(c => ({ at: Date.parse(c.at) || 0, subject: c.subject, short: c.short, tasks: c.tasks, day: agents.localDay(Date.parse(c.at) || 0) })).filter(c => c.at); }
+  return { sessions: hist, commits, commitDays: 120, today: agents.localDay(Date.now()), tz: Intl.DateTimeFormat().resolvedOptions().timeZone, redating: agents.pendingDays(), projects: G().projects.map(p => ({ id: p.id, name: p.name, color: p.color })) };
 });
 
+// Output against effort for a range of this computer's calendar days (from, to: YYYY-MM-DD, inclusive)
+const dayStart = k => { const [y, m, d] = String(k).split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+route('GET', '/api/efficiency', (q, b, url) => {
+  const sp = url.searchParams; const pid = sp.get('project') || ''; const ok = k => /^\d{4}-\d\d-\d\d$/.test(k || '');
+  if (!ok(sp.get('from')) || !ok(sp.get('to'))) throw new Error('from and to must be dates.');
+  const end = new Date(dayStart(sp.get('to'))); end.setDate(end.getDate() + 1);
+  const from = dayStart(sp.get('from')), to = end.getTime();
+  const metas = G().projects.filter(p => !pid || p.id === pid); if (!metas.length) throw new Error('No such project');
+  const projects = metas.map(p => {
+    const s = gitCache[p.id]; const L = (G().leads || {})[p.id]; const known = s && !s.error;
+    const branches = known ? s.worktrees.filter(w => w.branch && w.branch !== s.base && !w.prunable).map(w => w.branch) : [];
+    const hit = new Set(known ? s.conflicts.flatMap(c => [c.a, c.b]) : []);
+    return { id: p.id, name: p.name, board: store.getProject(p.id), git: known ? { branches: branches.length, conflicted: branches.filter(x => hit.has(x)).length } : null,
+      lead: L ? { lead: L.sessionId, team: (L.team || []).map(m => m.sessionId).filter(Boolean) } : null };
+  });
+  let samples = []; try { samples = fs.readFileSync(HIST_FILE, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+  const inRange = d => dayStart(d.day) >= from && dayStart(d.day) < to;
+  const allowance = budget.history(samples, { days: Math.ceil((Date.now() - from) / 86400000) + 1 }).map(r => ({ row: r.row, label: r.label, used: r.days.filter(inRange).reduce((a, d) => a + d.used, 0) }));
+  return efficiency.compute({ projects, sessions: agents.history().filter(h => !isAssistantSession(h.sessionId)), from, to, dayStart, allowance, allProjects: !pid });
+});
 route('POST', '/api/sessions/:sid/project', async ({ sid }, b) => {
   if (b.projectId && !G().projects.some(p => p.id === b.projectId)) throw new Error('No such project');
   // An agent Dandori runs carries its project in its run (board tools, board prompt): move the run too.
