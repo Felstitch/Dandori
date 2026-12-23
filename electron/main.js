@@ -7,6 +7,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { createSeen, processFeed } = require('./feed');
+const { writeJsonAtomic } = require('../lib/persist');
 
 const PORT = Number(process.env.PORT) || 4317;
 const URL_BASE = `http://localhost:${PORT}`;
@@ -52,7 +54,7 @@ async function startServer() {
 
 // ---------------- window ----------------
 function loadState() { try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return {}; } }
-function saveState(patch) { try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(STATE_FILE, JSON.stringify({ ...loadState(), ...patch })); } catch {} }
+function saveState(patch) { try { fs.mkdirSync(DATA_DIR, { recursive: true }); writeJsonAtomic(STATE_FILE, { ...loadState(), ...patch }, { indent: 0 }); } catch {} }
 const saveBounds = () => { if (win && !win.isDestroyed()) saveState({ ...win.getNormalBounds(), maximized: win.isMaximized() }); };
 const isOurs = u => { try { const x = new URL(u); return (x.hostname === 'localhost' || x.hostname === '127.0.0.1') && Number(x.port) === PORT; } catch { return false; } };
 
@@ -107,12 +109,16 @@ function createTray() {
   updateTray();
 }
 const fmtReset = t => !t ? '' : new Date(t).toLocaleString(undefined, { weekday: t - Date.now() > 86400000 ? 'short' : undefined, hour: 'numeric', minute: '2-digit' });
+let trayKey = null;
 function updateTray() {
   if (!tray) return;
   const need = feed ? feed.attention.length : 0;
   const limits = (feed && feed.usage && feed.usage.limits || []).filter(l => l.group === 'session' || l.key === 'weekly_all');
   tray.setToolTip(['Dandori', need ? `${need} need${need === 1 ? 's' : ''} you` : '', ...limits.map(l => `${l.label} ${Math.round(l.percent)}%`)].filter(Boolean).join(' · '));
   const s = settings || {}; const n = s.notify || {};
+  // the feed is polled every few seconds; rebuild the native menu only when what it shows changed
+  const key = JSON.stringify([need, limits.map(l => [l.label, Math.round(l.percent), l.resetsAt]), n.enabled !== false, !!s.launchAtStartup]);
+  if (key === trayKey) return; trayKey = key;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Dandori', click: () => showWindow() },
     ...(need ? [{ label: `${need} item${need === 1 ? '' : 's'} need you`, click: () => showWindow('#/') }] : []),
@@ -148,57 +154,32 @@ function applySettings(s) {
 }
 
 // ---------------- notifications ----------------
+// shown notifications are kept referenced until they close: one that is garbage-collected loses its click handler
+const shown = new Set();
 function notify(title, body, hash) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body, icon: ICON, silent: !(settings && settings.notify.sound) });
-  n.on('click', () => showWindow(hash));
+  const n = new Notification({ title, body, icon: ICON, silent: !(settings && settings.notify && settings.notify.sound) });
+  shown.add(n); const done = () => shown.delete(n);
+  n.on('click', () => { done(); showWindow(hash); }); n.on('close', done); n.on('failed', done);
   n.show();
 }
-const seen = { attention: null, agents: new Map(), idleOnce: new Set(), usage: new Set() };
-function processFeed(f) {
-  const n = settings.notify;
+const seen = createSeen(); // what earlier feeds showed (electron/feed.js decides what is news)
+function onFeed(f) {
   const away = !win || !win.isVisible() || !win.isFocused();
-  const allow = n.enabled && (!n.onlyWhenAway || away);
-  const first = seen.attention === null;
-  const fresh = [];
-
-  // things that need you (permission prompts, questions, waiting agents) and serious problems
-  const keys = new Set(f.attention.map(a => a.key));
-  if (!first) for (const a of f.attention) if (!seen.attention.has(a.key)) fresh.push(a);
-  seen.attention = keys;
-  for (const a of fresh) {
-    const needsYou = /^(perm|needs):/.test(a.key);
-    if (needsYou ? !n.needsYou : !n.problems) continue;
-    const hash = a.ref && a.ref.session ? `#/chat/${a.ref.session}` : a.ref && a.ref.project ? `#/p/${a.ref.project}/${a.ref.tab || ''}` : a.ref && a.ref.view ? `#/${a.ref.view}` : '#/';
-    if (allow) notify(needsYou ? (a.ref && a.ref.view === 'assistant' ? 'The Assistant needs you' : 'An agent needs you') : 'Dandori', a.text, hash);
-    if (away && win) win.flashFrame(true);
-  }
-
-  // agents that finished a turn: working -> idle, confirmed on two polls so brief pauses don't count
-  for (const a of f.agents) {
-    const prev = seen.agents.get(a.sessionId);
-    if (a.state === 'idle' && (prev === 'working' || prev === 'background' || seen.idleOnce.has(a.sessionId))) {
-      if (seen.idleOnce.has(a.sessionId)) { seen.idleOnce.delete(a.sessionId); if (allow && n.finished) notify(`${a.name} finished`, 'It is idle and ready for its next message.', `#/chat/${a.sessionId}`); }
-      else { seen.idleOnce.add(a.sessionId); continue; }
-    } else seen.idleOnce.delete(a.sessionId);
-    seen.agents.set(a.sessionId, a.state);
-  }
-
-  // plan usage crossing the warning / critical marks (once per limit window)
-  for (const l of (f.usage && f.usage.limits) || []) {
-    if (l.level === 'normal') continue;
-    const key = `${l.key}:${l.resetsAt}:${l.level}`;
-    if (seen.usage.has(key)) continue; seen.usage.add(key);
-    if (!first && n.usage && n.enabled) notify(`Claude usage: ${l.label} at ${Math.round(l.percent)}%`, l.resetsAt ? `Resets ${fmtReset(l.resetsAt)}.` : '', '#/settings');
-  }
+  const { notes, flash } = processFeed(seen, f, (settings && settings.notify) || {}, away, fmtReset);
+  for (const x of notes) notify(x.title, x.body, x.hash);
+  if (flash && win) win.flashFrame(true);
 }
+// one request at a time: the next poll is scheduled when this one has finished (a slow server never stacks them)
+const FEED_EVERY = 5000;
 async function pollFeed() {
   try {
     feed = await getJson('/api/notify-feed', 8000);
     applySettings(feed.settings);
-    processFeed(feed);
+    onFeed(feed);
   } catch {}
   updateTray();
+  setTimeout(pollFeed, FEED_EVERY);
 }
 
 // ---------------- menu ----------------
@@ -227,7 +208,7 @@ app.whenReady().then(async () => {
   buildMenu();
   createTray();
   createWindow(!(startedHidden && settings.startHidden));
-  pollFeed(); setInterval(pollFeed, 5000);
+  pollFeed();
   app.on('activate', () => showWindow()); // macOS dock click
 });
 app.on('before-quit', () => { quitting = true; });
