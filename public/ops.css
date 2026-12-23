@@ -2,6 +2,7 @@
    pipelines, worktrees. Tokens only; shared components stay in style.css. */
 a.kpi { color: inherit; text-decoration: none; transition: background var(--dur-hover); } a.kpi:hover { background: var(--bg-hover); } a.kpi:hover .l, a.kpi:hover .s { color: var(--text-secondary); }
 a.kpi:focus-visible, .dischd:focus-visible, .lnk:focus-visible, .rdy:focus-visible, .vrow:focus-visible, .hinti:focus-visible, .dstep:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
+@media (min-width: 1200px) { html:not(.shell-phone) .ovk { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } } /* one row, however many figures */
 .kpi .v.blkv { color: var(--status-blocked-text); }
 .note2 { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text-tertiary); }
 .lnk { all: unset; cursor: pointer; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px; } .lnk:hover { color: var(--text-primary); } button.lnk.small { font-size: var(--fs-meta); }
@@ -65,6 +66,7 @@ a.kpi:focus-visible, .dischd:focus-visible, .lnk:focus-visible, .rdy:focus-visib
 
 /* board: lanes scroll on their own, so a long one never hides the others */
 .stagebar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s2); }
+.stagebar .draghint { flex: 1 1 0; min-width: 200px; } .stagebar .draghint + div { display: none; }
 .klempty { color: var(--text-tertiary); font-size: var(--fs-meta); padding: var(--s2); }
 .kcol .kh { flex: none; } html:not(.shell-phone) .kcards { max-height: max(320px, calc(100vh - 290px)); overflow-y: auto; } .swim .kcol { min-height: 0; } html:not(.shell-phone) .swim .kcards { max-height: 380px; }
 .kanban.one { grid-template-columns: minmax(0, 1fr) !important; } .kanban.one .kcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; }
@@ -86,5 +88,6 @@ html.shell-phone .fchips { flex-wrap: nowrap; overflow-x: auto; max-width: 100%;
 html.shell-phone .nexts { flex-wrap: wrap; } html.shell-phone .nexts .t { flex: 1 1 100%; order: 3; } html.shell-phone .rdy { grid-template-columns: minmax(0, 1fr) auto; gap: 4px var(--s2); } html.shell-phone .rdy .rb, html.shell-phone .rdy .rs { grid-column: 1 / -1; } html.shell-phone .rdy .rb { order: 3; } html.shell-phone .rdy .rs { order: 4; }
 html.shell-phone .vact { margin-bottom: 0; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); flex-wrap: nowrap; } html.shell-phone .vact .btn { flex: 1 1 auto; padding: 0 var(--s2); white-space: nowrap; }
 html.shell-phone .ovk { grid-template-columns: repeat(3, minmax(0, 1fr)); } html.shell-phone .ovk .kpi { padding: var(--s2); border-right: 1px solid var(--border-subtle); } html.shell-phone .ovk .kpi .s { display: none; } html.shell-phone .ovk .kpi .l { font-size: 10.5px; } html.shell-phone .kv { grid-template-columns: 90px minmax(0, 1fr); } html.shell-phone .reach { grid-template-columns: minmax(0, 1fr); }
+html.shell-phone .dischd { flex-wrap: wrap; padding: var(--s1); } html.shell-phone .dischd .faint { flex: 0 1 auto; }
 html.shell-phone .mrw { flex-wrap: wrap; } html.shell-phone .mrw .t { flex: 1 1 60%; }
 .leadp .introt { padding: var(--s2) var(--s4); }

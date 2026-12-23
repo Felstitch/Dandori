@@ -61,3 +61,22 @@ test('issue progress follows its linked task', () => {
   const b = board([task('T1', 'in_progress', { assignee: 's' }), task('T2', 'tested')]); const s = (x, ag = []) => O.issueState({ status: 'open', ...x }, b, ag)[0];
   assert.strictEqual(s({}), 'open'); assert.strictEqual(s({ taskId: 'T1' }), 'stalled'); assert.strictEqual(s({ taskId: 'T1' }, [{ sessionId: 's' }]), 'progress'); assert.strictEqual(s({ taskId: 'T2' }), 'verify'); assert.strictEqual(s({ status: 'fixed' }), 'fixed');
 });
+
+test('git: a failed answer is asked for again, a good one is kept', async () => {
+  const g = require('../lib/git.js'); let n = 0; const fail = () => { n++; return null; }; const ok = v => v !== null;
+  await g.remember('t:a', null, fail, ok); await g.remember('t:a', null, fail, ok); assert.equal(n, 1); // not on every refresh
+  g.memo.get('t:a').at -= 3 * 60000; assert.equal(await g.remember('t:a', null, () => [], ok).then(v => v.length), 0); // later it is
+  g.memo.get('t:a').at -= 3 * 60000; await g.remember('t:a', null, fail, ok); assert.equal(n, 1); // and the good answer stays
+});
+test('git: too slow is reported as slow, not as a missing repository', async () => {
+  const g = require('../lib/git.js');
+  await assert.rejects(g.git(process.cwd(), ['log', '--all', '-p'], { timeout: 1 }), e => e.timedOut && /did not answer/.test(e.message));
+  assert.equal(await g.repoInfo(require('os').tmpdir()), null);
+});
+
+test('a stuck agent keeps one key while its minutes count up, so acknowledging it lasts', () => {
+  const A = require('../lib/attention.js'); const at = new Date(Date.now() - 40 * 60000).toISOString();
+  const key = (min, when = at) => A.build({ now: Date.now(), live: [{ sessionId: 's1', name: 'A', state: 'working', projectId: 'p', lastTool: { at: when }, health: { tips: [{ level: 'med', text: 'Stuck on one step for ' + min + ' min.' }] } }], isAssistant: () => false, runs: [], labels: {}, projects: [], budgetRows: [], usage: null, setup: null }).find(n => n.key.startsWith('stuck:'));
+  assert.equal(key(40).key, key(41).key); assert.equal(key(40).at, Date.parse(at));
+  assert.notEqual(key(40).key, key(12, new Date().toISOString()).key); // stuck again on another step is new
+});

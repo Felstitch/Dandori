@@ -742,7 +742,7 @@ Overview, Attention Centre (`#/attention`), validation queue (`#/validation/<pro
 
 **Counting.** A *record* is one underlying fact (one conflicting pair, one tested task). An *item* is what is listed, and may group many records of one kind in one project. The sidebar number is urgent items not acknowledged. Agents waiting for an answer and tasks to validate are always counted apart. Counts come from `lib/attention.js`; do not count again in the page.
 
-**Acknowledge and dismiss.** Acknowledging stops an item counting and keeps it listed until the problem is gone. Dismissing hides it. Neither may be worded as solving it. Waiting agents and tasks to validate cannot be dismissed.
+**Acknowledge and dismiss.** Acknowledging stops an item counting and moves it to the Acknowledged filter until the problem is gone. A record key must not contain text that counts up (minutes, ages), or the acknowledgement is lost. Dismissing hides it. Neither may be worded as solving it. Waiting agents and tasks to validate cannot be dismissed.
 
 **Evidence.** "Passed" appears only for a test run Dandori made on the current commit. A stage set by an agent is "reported". "No test command", "not run" and "could not run" are separate states and never look like a pass.
 

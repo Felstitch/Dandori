@@ -293,7 +293,7 @@ async function discover() {
   for (const h of agents.history()) {
     if (!h.cwd || /scratch-workspaces/.test(h.cwd) || path.resolve(h.cwd).toLowerCase().startsWith(os.tmpdir().toLowerCase())) continue;
     if (!fs.existsSync(h.cwd)) continue;
-    const info = await gitlib.repoInfo(h.cwd);
+    const info = await gitlib.repoInfo(h.cwd).catch(() => null);
     const root = info ? info.mainRoot : h.cwd;
     const r = roots.get(root) || { root, git: !!info, sessions: 0, lastAt: 0 };
     r.sessions++; r.lastAt = Math.max(r.lastAt, h.lastAt); roots.set(root, r);

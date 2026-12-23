@@ -152,7 +152,7 @@ function viewAttention() {
   </div>
   ${opsChips('aCat', [['', 'All', open.length], ...ATTN_CATS.map(([k, l]) => [k, l, open.filter(i => i.cat === k).length]), ['acked', 'Acknowledged', acked.length], ['dismissed', 'Dismissed', d.hidden.length]], 'Category')}
   <div class="boardbar">${opsSel('aProject', [['', 'All projects'], ...S.state.projects.map(p => [p.id, p.name])], 'Project')}${opsSel('aSort', [['severity', 'Most severe first'], ['oldest', 'Oldest first'], ['newest', 'Newest first']], 'Sort')}${opsSel('aGroup', [['cat', 'Group by category'], ['project', 'Group by project'], ['level', 'Group by severity'], ['', 'No grouping']], 'Group')}
-    <span class="muted small">Acknowledging keeps an item listed until the problem is gone. Dismissing hides it. Neither fixes it.</span></div>
+    <span class="muted small">Acknowledged items stop counting and stay under Acknowledged until the problem is gone. Dismissed items are hidden. Neither fixes the problem.</span></div>
   ${list.length ? groups.map(([g, l]) => `${g ? `<h2>${esc(g)} <span class="cnt">${l.length}</span></h2>` : ''}<div class="attn attnl">${capped('attnlist:' + g, l, 60, i => attnItem(i, true))}</div>`).join('') : `<div class="empty"><b>${f.aCat || f.aProject ? 'Nothing here with these filters' : 'Nothing needs you right now'}</b>${f.aCat || f.aProject ? '<button class="btn sm" data-act="opsClear" data-keys="aCat,aProject" style="margin-top:10px">Show everything</button>' : 'Approvals, conflicts, failures and tasks to validate appear here.'}</div>`}`;
 }
 
@@ -313,7 +313,7 @@ function pTasks(d, meta) {
   const flags = [['', 'Any condition'], ['blocked', 'Blocked'], ['bug', 'Has an open bug'], ['unassigned', 'Unassigned'], ['stopped', 'Agent not running'], ['nocommit', 'Finished, no commit linked']];
   return `<div class="boardbar">${opsFind('tQ', 'Find a task')}<select data-act="taskSystem" title="Filter by system" aria-label="System"><option value="">All systems</option>${b.systems.map(s => `<option value="${s.id}" ${filt === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
     <select data-act="taskAgent" title="Filter by agent" aria-label="Agent"><option value="">All agents</option><option value="-" ${af === '-' ? 'selected' : ''}>Unassigned</option>${assignees.map(sid => `<option value="${esc(sid)}" ${af === sid ? 'selected' : ''}>${esc(agentLabel(sid))}</option>`).join('')}</select>
-    ${opsSel('tFlag', flags, 'Condition')}${opsSel('tGroup', [['', 'No grouping'], ['system', 'Group by system'], ['agent', 'Group by agent']], 'Group')}<div style="flex:1"></div>
+    ${opsSel('tFlag', flags, 'Condition')}${f.tView === 'board' ? opsSel('tGroup', [['', 'No grouping'], ['system', 'Group by system'], ['agent', 'Group by agent']], 'Group') : ''}<div style="flex:1"></div>
     <div class="seg" title="View"><button class="btn sm ${f.tView === 'board' ? 'on' : ''}" data-act="opsPick" data-k="tView" data-v="board">Board</button><button class="btn sm ${f.tView === 'table' ? 'on' : ''}" data-act="opsPick" data-k="tView" data-v="table">Table</button></div>
     ${f.tView === 'board' ? `<div class="seg" title="Card density"><button class="btn sm ${dense ? '' : 'on'}" data-act="boardDensity" data-d="expanded">Expanded</button><button class="btn sm ${dense ? 'on' : ''}" data-act="boardDensity" data-d="compact">Compact</button></div>` : ''}</div>
   <div class="stagebar">${opsChips('tStage', [['', 'All stages', pool.length], ...STAGES.map(s => [s, STAGE_LABEL[s], pool.filter(t => t.stage === s).length])].map(([v, l, n]) => [v, l, n || (v ? '0' : n)]), 'Stage')}
@@ -432,7 +432,7 @@ function pipelineBody(d, meta) {
   ${deliveryPipeline(d, meta)}`;
 }
 function deliveryPipeline(d, meta) {
-  const g = d.git; if (!g || g.error) return `<div class="empty small"><b>Git is unavailable</b>${esc(g?.error || 'It has not been read yet.')}</div>`;
+  const g = d.git; if (!g || g.error) return `<div class="empty small pathw"><b>Git is unavailable</b>${esc(g?.error || 'It has not been read yet.')}</div>`;
   const f = OPS.f; const has = (x, id) => x.blockers.some(b => b.id === id);
   const F = { ready: ['Ready', x => x.ready], conflict: ['Conflicts', x => !!x.conflict], failed: ['Tests failed', x => x.test === 'failed'], tests: ['Needs tests', x => !x.empty && has(x, 'tests')], dirty: ['Uncommitted', x => has(x, 'dirty')], behind: ['Behind base', x => x.w.behind > 0 && !x.empty], unknown: ['Unknown', x => has(x, 'unknown')], empty: ['Nothing to merge', x => x.empty] };
   if (S.route.tab === 'pipeline') onSub(s => { f.dFilter = F[s] ? s : ''; });
@@ -458,7 +458,7 @@ function deliveryPipeline(d, meta) {
 // ================= WORKTREES AND CONFLICTS =================
 function pGit(d, meta) {
   const g = d.git; const f = OPS.f;
-  if (!g || g.error) return `<div class="empty"><b>No git data</b>${esc(g?.error || 'Loading…')}<div style="margin-top:10px"><button class="btn sm" data-act="refreshGit">${ic('refresh-cw', 13)}Try again</button> <a class="btn sm" href="#/p/${meta.id}/settings">Project settings</a></div></div>`;
+  if (!g || g.error) return `<div class="empty pathw"><b>No git data</b>${esc(g?.error || 'Loading…')}<div style="margin-top:10px"><button class="btn sm" data-act="refreshGit">${ic('refresh-cw', 13)}Try again</button> <a class="btn sm" href="#/p/${meta.id}/settings">Project settings</a></div></div>`;
   onSub(s => { f.gFilter = s === 'conflicts' ? 'conflict' : s; });
   const claims = Object.entries(d.fileClaims || {}); const checks = g.checks || { done: null, failed: [] }; const base = g.conflicts.filter(c => c.a === g.base), pairs = g.conflicts.filter(c => c.a !== g.base);
   const inConf = new Set(base.map(c => c.b)); const DAY = 86400000;
@@ -516,7 +516,7 @@ const OPS_ACT = {
       if (!it) { toast('That item is already gone'); await poll(); return; }
       const keys = it.members ? it.members.map(m => m.key) : [it.key];
       if (what === 'ack' || what === 'unack') await api('POST', '/api/attention/ack', { keys, on: what === 'ack' }); else await api('POST', '/api/dismiss', { keys, on: what === 'dismiss' });
-      toast({ ack: 'Acknowledged. It stays listed until it is resolved', unack: 'Counting again', dismiss: 'Dismissed. You can bring it back from the Attention Centre', restore: 'Shown again' }[what]);
+      toast({ ack: 'Acknowledged. You can find it under Acknowledged until it is resolved', unack: 'Counting again', dismiss: 'Dismissed. You can bring it back from the Attention Centre', restore: 'Shown again' }[what]);
       if (S.route.view === 'attention') await loadAttn(); await poll(); render(true);
     } catch (e) { fail(e); }
   },
