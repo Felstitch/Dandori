@@ -24,10 +24,17 @@ async function api(method, url, body) {
 }
 function toast(msg, err) { const t = $('#toast'); t.textContent = msg; t.className = 'on' + (err ? ' err' : ''); clearTimeout(t._h); t._h = setTimeout(() => t.className = '', err ? 5000 : 2600); }
 const fail = e => toast(e.message || String(e), true);
-function ago(ms) {
-  if (!ms) return ''; const s = Math.max(0, Math.round((Date.now() - (typeof ms === 'string' ? Date.parse(ms) : ms)) / 1000));
-  if (s < 5) return 'now'; if (s < 60) return s + 's'; if (s < 3600) return Math.floor(s / 60) + 'm';
-  if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm'; return Math.floor(s / 86400) + 'd';
+// Write markup only when it differs from what was last written there. Comparing with el.innerHTML does not work:
+// the browser serialises differently from our escaped source, so the element was rebuilt on every render (losing
+// focus, hover and tooltips). force: write even if unchanged (resets form controls the user changed).
+// A rewrite keeps keyboard focus on the same link or control (matched by href, or data-act with its id).
+function setHtml(el, html, force) {
+  if (!el || (!force && el._html === html)) return;
+  const f = document.activeElement, inside = f && f !== el && el.contains(f);
+  const key = !inside ? null : f.getAttribute('href') != null ? `[href="${CSS.escape(f.getAttribute('href'))}"]`
+    : f.dataset.act ? `[data-act="${CSS.escape(f.dataset.act)}"]` + ['sid', 'key', 'id'].filter(k => f.dataset[k] != null).map(k => `[data-${k}="${CSS.escape(f.dataset[k])}"]`).join('') : null;
+  el.innerHTML = html; el._html = html;
+  if (key) { const n = el.querySelector(key); if (n) n.focus({ preventScroll: true }); }
 }
 const fmtDate = t => t ? new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 const fmtDay = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -161,7 +168,7 @@ function renderBudgetBar() {
   const names = paused.map(p => esc(p.label)).join(', ');
   const msg = `Usage budget: ${names} paused until ${esc(fmtWhen(Math.max(...paused.map(a => a.liftAt || 0))))}.`;
   const html = `${ic('pause', 14)}<span title="${msg}">${msg}</span><a class="btn sm" href="#/settings/usage">Details</a>`;
-  if (el.innerHTML !== html) el.innerHTML = html;
+  setHtml(el, html);
 }
 // ---------- kill switch (lib/halt.js): stop every agent and everything they run; held until Resume ----------
 async function killSwitch() {
@@ -184,7 +191,7 @@ function renderHaltBar() {
   const t = new Date(h.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const msg = `Everything is stopped (kill switch at ${t}). Nothing wakes, resumes or starts agents on its own until you resume.`;
   const html = `${ic('octagon-x', 14)}<span title="${esc(msg)}">${esc(msg)}</span><button type="button" class="btn sm" data-act="haltResume">${ic('play', 13)}Resume</button>`;
-  if (el.innerHTML !== html) el.innerHTML = html;
+  setHtml(el, html);
 }
 function renderStale() {
   let el = $('#stale');
@@ -192,13 +199,16 @@ function renderStale() {
   if (!el) { el = document.createElement('div'); el.id = 'stale'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   const t = new Date(S.lostAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   const html = `${ic('wifi-off', 14)}<span>This device can't reach Dandori since ${t}. What you see is from then; agents keep running on the PC. Retrying.</span>`;
-  if (el.innerHTML !== html) el.innerHTML = html;
+  setHtml(el, html);
   document.documentElement.style.setProperty('--stale-h', el.offsetHeight + 'px');
 }
 window.addEventListener('resize', () => { const el = $('#stale'); if (el) document.documentElement.style.setProperty('--stale-h', el.offsetHeight + 'px'); });
 
 // ---------------- polling ----------------
 async function poll() {
+  // the open project (project page or pipeline) loads alongside the state, not after it
+  const projOf = () => S.route.view === 'project' ? S.route.id : S.route.view === 'pipeline' && S.state ? pipePid() : null;
+  const pid = projOf(); const proj = pid ? loadProject(pid) : null;
   try {
     const res = await fetch('/api/state'); const j = await res.json().catch(() => ({}));
     if (!res.ok || j.error) throw new Error(j.error || res.statusText);
@@ -208,24 +218,36 @@ async function poll() {
     $('#live').classList.remove('down'); $('#live span').textContent = 'Service operational'; $('#live').title = 'Connected to the Dandori server';
     const was = S.lostAt; S.lostAt = null; $('#mConn').hidden = true; $('#rConn').hidden = true; document.body.classList.remove('offline'); if (was) { renderStale(); if (isChatView()) chatFetch(false); }
     webNotify(S.state);
-    if (S.route.view === 'project') await loadProject(S.route.id);
-    if (S.route.view === 'pipeline' && pipePid()) await loadProject(pipePid());
+    await proj; const now = projOf(); if (now && now !== pid) await loadProject(now); // first poll, or the route moved meanwhile
     render();
   } catch (e) {
     // the phone shows that this device lost the server, which is not the same as agents stopping
     markOffline();
     $('#live').classList.add('down'); $('#live span').textContent = 'Disconnected'; $('#live').title = 'Cannot reach the Dandori server. Retrying every few seconds.'; }
 }
+// A project's data is large (the whole board) and usually unchanged between polls: an identical body is not parsed
+// or compared again. (Not downloading it at all needs ETag support on the server, B25.)
 async function loadProject(id, force) {
-  try { const prev = S.proj[id]; const next = await api('GET', `/api/projects/${id}${force ? '?git=force' : ''}`); S.proj[id] = next; trackBoardChanges(id, prev, next); } catch (e) { S.proj[id] = { error: e.message }; }
+  const prev = S.proj[id];
+  try {
+    const r = await fetch(`/api/projects/${id}${force ? '?git=force' : ''}`); const txt = await r.text();
+    if (r.ok && prev && prev._txt === txt) { prev._at = Date.now(); return; }
+    let next; try { next = JSON.parse(txt); } catch { next = {}; }
+    if (!r.ok || next.error) throw new Error(next.error || r.statusText);
+    Object.defineProperty(next, '_txt', { value: txt, writable: true }); S.proj[id] = next; trackBoardChanges(id, prev, next);
+  } catch (e) { S.proj[id] = { error: e.message }; }
 }
 
 let lastHtml = '';
 function render(force) {
   if (!S.state) return;
+  // a hidden window or tab draws nothing; it is drawn again when it is shown (polling and notifications go on)
+  if (document.hidden) { S.clockNext = 0; return; }
+  S.drawnAt = Date.now(); CLOCK.next = Infinity;
   renderNav();
   // don't clobber what the user is typing or selecting
-  if (S.route.view === 'workspace') return renderWorkspace(); // before the focus guard: Monaco/xterm keep focus
+  if (S.route.view === 'workspace') { S.clockNext = CLOCK.next; return renderWorkspace(); } // before the focus guard: Monaco/xterm keep focus
+  S.clockNext = 0; // not drawn yet: the tick tries again
   if (!force && (document.activeElement?.closest('#view') && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) return;
   if (!force && window.getSelection().toString()) return;
   if (!force && document.querySelector('.dragging')) return;
@@ -238,6 +260,7 @@ function render(force) {
   let html; try {
     html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : v === 'projects' ? viewProjects() : v === 'more' ? viewMore() : v === 'attention' ? viewAttention() : v === 'validation' ? viewValidation() : v === 'device' ? (window.DEVICE ? DEVICE.view() : '<div class="muted">Loading…</div>') : viewOverview();
   } catch (e) { console.error(e); html = `<div class="empty" role="alert"><b>This page could not be shown</b>${esc(e && e.message || String(e))}<div class="faint small" style="margin-top:6px">The server is fine and agents keep running; other pages still work.</div></div>`; }
+  S.clockNext = CLOCK.next;
   if (html !== lastHtml || force) { const vw = $('#view'); const y = vw.scrollTop; const back = opsKeep(vw); vw.innerHTML = html; lastHtml = html; if (!force) vw.scrollTop = y; back(); afterRender(); }
 }
 // IDE mode: the workspace owns #view while its route is active (public/workspace.js).
@@ -334,11 +357,11 @@ function renderPeek(ah, list) {
   const need = list.filter(x => x.perm || x.state === 'waiting').length, work = list.filter(x => x.state === 'working').length;
   // the agents panel (a quick switcher that slides in from the edge); the robot icon stays for the Agents section
   const bh = ic(document.documentElement.classList.contains('rail-left') ? 'panel-left-open' : 'panel-right-open', 18) + (need ? `<b class="pk attn">${need}</b>` : work ? `<b class="pk">${work}</b>` : '');
-  if (btn.innerHTML !== bh) btn.innerHTML = bh;
+  setHtml(btn, bh);
   // the same control as a dedicated button in the edge rail (rail profiles)
-  const rb = $('#rPeek'); if (rb) { if (rb.innerHTML !== bh) rb.innerHTML = bh; rb.title = btn.title; rb.setAttribute('aria-label', btn.title); }
+  const rb = $('#rPeek'); if (rb) { setHtml(rb, bh); rb.title = btn.title; rb.setAttribute('aria-label', btn.title); }
   btn.title = `Agents: ${work} working${need ? `, ${need} need you` : ''}`; btn.setAttribute('aria-label', btn.title);
-  S.peekHtml = ah; const box = $('#peek .peekl'); if (box && box.innerHTML !== ah) box.innerHTML = ah;
+  S.peekHtml = ah; const box = $('#peek .peekl'); if (box) setHtml(box, ah);
 }
 function openPeek() {
   const el = $('#peek');
@@ -376,7 +399,7 @@ function renderMobileShell() {
   else if (r.view === 'chat') { const a = st.agents.find(x => x.sessionId === r.sid); title = a ? a.name : (st.labels || {})[r.sid] || 'Conversation'; }
   else if (r.view === 'workspace') title = (r.id && projById(r.id)?.name) || 'Workspace';
   const th = top ? BRAND.mark(16) + '<span>dandori</span>' : `<span>${esc(title)}</span>`;
-  if ($('#mtitle').innerHTML !== th) $('#mtitle').innerHTML = th;
+  setHtml($('#mtitle'), th);
   $('#mtitle').setAttribute('href', TAB_ROOT[tab]);
   const high = st.attention.filter(a => a.level === 'high').length;
   const waiting = st.agents.filter(a => a.state === 'waiting' || (a.permRequests || []).length).length;
@@ -400,7 +423,7 @@ function renderUpdateBar() {
       <a class="btn sm ghost" href="${esc(u.latest.url)}" target="_blank" rel="noopener">What's new</a>
       <button class="iconbtn" data-act="updateDismiss" data-v="${esc(u.latest.version)}" title="Hide until the next version">${ic('x', 14)}</button>`;
   }
-  if (el.innerHTML !== html) el.innerHTML = html;
+  setHtml(el, html);
   el.hidden = !html;
 }
 const CRUMB = { attention: 'Attention', validation: 'Validation', device: 'Device info', projects: 'Projects', more: 'More', overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Integrations', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
@@ -412,7 +435,7 @@ function renderCrumbs() {
   else if (r.view === 'settings') { const c = SET_CATS.find(x => x[0] === r.cat); parts.push(['Settings', '#/settings']); if (c) parts.push([c[1]]); }
   else parts.push([CRUMB[r.view] || r.view]);
   const html = parts.map(([p, h], i) => i === parts.length - 1 ? `<b title="${esc(p)}">${esc(p)}</b>` : `<a href="${esc(h)}">${esc(p)}</a>`).join(ic('chevron-right', 12));
-  if ($('#crumbs').innerHTML !== html) $('#crumbs').innerHTML = html;
+  setHtml($('#crumbs'), html);
 }
 // which sidebar groups are open, kept on this device
 const navOpen = (key, dflt) => { const v = JSON.parse(localStorage.db_navopen || '{}')[key]; return v === undefined ? dflt : v; };
@@ -428,7 +451,7 @@ function renderNav() {
   const high = st.attention.filter(a => a.level === 'high').length;
   $('#navAttn').textContent = high || ''; $('#navAttn').title = high ? `${high} urgent, not acknowledged` : '';
   const risky = st.agents.filter(isBypass); const rb = $('#riskbadge'); rb.hidden = !risky.length;
-  if (risky.length) { const h = ic('shield-alert', 14) + `${risky.length} without permission checks`; if (rb.innerHTML !== h) rb.innerHTML = h; rb.title = 'Runs every action without asking: ' + risky.map(a => a.name).join(', '); }
+  if (risky.length) { const h = ic('shield-alert', 14) + `${risky.length} without permission checks`; setHtml(rb, h); rb.title = 'Runs every action without asking: ' + risky.map(a => a.name).join(', '); }
   const busy = st.agents.filter(a => a.state === 'working').length; const waiting = st.agents.filter(a => a.state === 'waiting').length;
   $('#navBusy').textContent = busy || ''; $('#navBusy').title = `${busy} working, ${waiting} awaiting input`;
   const su = st.setup; $('#navSetup').textContent = (!su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin) ? '!' : '';
@@ -464,10 +487,10 @@ function renderNav() {
   const html = (pinnedP.map(projBlock).join('') + (pinnedP.length && restP.length ? '<div class="navsep" role="separator"></div>' : '')
     + groups.map(g => { const m = restP.filter(p => p.group === g); return grpBtn('g:' + g, g, m.length, true) + (q || navOpen('g:' + g, true) ? m.map(projBlock).join('') : ''); }).join('')
     + (groups.length && loose.length ? '<div class="navsep" role="separator"></div>' : '') + loose.map(projBlock).join('')) || `<div class="navempty">${st.projects.length ? 'No projects match' : 'No projects yet'}</div>`;
-  if ($('#projNav').innerHTML !== html) $('#projNav').innerHTML = html;
+  setHtml($('#projNav'), html);
   const ah = agentList(shown.filter(x => !nested(x)), q ? 'No agents match' : nest && list.length ? 'All agents are under their projects' : 'No agents');
-  if ($('#agentNav').innerHTML !== ah) $('#agentNav').innerHTML = ah;
-  const nb = $('#nestBtn'); nb.setAttribute('aria-pressed', nest); nb.title = nest ? 'List agents separately' : 'Show agents under their projects'; nb.setAttribute('aria-label', nb.title); const ni = ic(nest ? 'rows-3' : 'workflow', 14); if (nb.innerHTML !== ni) nb.innerHTML = ni;
+  setHtml($('#agentNav'), ah);
+  const nb = $('#nestBtn'); nb.setAttribute('aria-pressed', nest); nb.title = nest ? 'List agents separately' : 'Show agents under their projects'; nb.setAttribute('aria-label', nb.title); const ni = ic(nest ? 'rows-3' : 'workflow', 14); setHtml(nb, ni);
   renderPeek(nest || q ? list.map(agentRow).join('') || '<div class="navempty">No agents</div>' : ah, list);
   document.title = (busy ? `(${busy}) ` : '') + 'Dandori';
 }
@@ -892,7 +915,7 @@ function drawChatChrome() {
   const sumBits = managed ? [run.provider && run.provider !== 'claude' ? provLabel(run.provider) : '', a?.model || run.model ? modelName(a?.model || run.model) : '', !isAs ? PERM[run.permissionMode] || run.permissionMode : '', run.effort ? (EFFORT_LABEL[run.effort] || run.effort) + ' effort' : 'Default effort', run.readOnly && !isAs ? 'Read-only' : '', run.ultracode ? 'Ultracode' : ''].filter(Boolean) : ['Settings in the Claude app'];
   const csum = (managed || (!isAs && a)) ? `<div class="csum"><span>${esc(sumBits.join(' · '))}</span><button type="button" class="btn sm" data-act="chatSettings" title="${esc('Configure: ' + sumBits.join(' · '))}" aria-label="Configure this agent">${ic('sliders-horizontal', 14)}Configure</button></div>` : '';
   const head = row + strip + csum;
-  if (!$('#chead').contains(document.activeElement) && $('#chead').innerHTML !== head) $('#chead').innerHTML = head;
+  if (!$('#chead').contains(document.activeElement)) setHtml($('#chead'), head);
   refreshChatSettings();
   if (isAs) { const ta = $('.cin textarea'); if (ta && !ta.dataset.as) { ta.dataset.as = 1; ta.placeholder = 'Ask anything…'; } }
 
@@ -912,7 +935,7 @@ function drawChatChrome() {
   const plan = currentPlan(C.items);
   const icon = { completed: ic('check', 12), in_progress: ic('chevron-right', 12), pending: ic('circle', 9) };
   const ph = plan ? `<div class="cplan">${plan.map(p => `<div class="${p.status}"><i>${icon[p.status] || '○'}</i>${esc(p.content)}</div>`).join('')}</div>` : '';
-  if ($('#cplan').innerHTML !== ph) $('#cplan').innerHTML = ph;
+  setHtml($('#cplan'), ph);
   // permission requests waiting on you
   const perms = managed && run.alive ? (run.pending || []) : [];
   const permHtml = perms.map(p => p.toolName === 'AskUserQuestion' ? askCard(p) : `<div class="permcard" data-req="${esc(p.requestId)}"><div class="ph"><b>Allow ${esc(p.tool)}?</b><span class="faint small">${ago(p.at)} ago</span></div>
@@ -933,7 +956,7 @@ function drawChatChrome() {
   maybeSuggest(state, perms.length > 0);
   // buttons + note
   const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger cstop" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button type="button" class="iconbtn cmic" data-act="voiceToggle" title="Speak instead of typing" aria-label="Speak instead of typing">${ic('mic', 16)}</button><button class="btn sm pri csend" id="csend">${ic('send', 13)}Send</button>`;
-  if ($('#cbtns').innerHTML !== btns) $('#cbtns').innerHTML = btns;
+  setHtml($('#cbtns'), btns);
   syncSendBtn();
   if (!isAs) drawInspector();
   $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Integrations so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
@@ -970,7 +993,7 @@ function chatSettingsForm() {
 function refreshChatSettings(force) {
   const sh = $('#sheet'); if (sh.hidden || sh.dataset.kind !== 'chatset') return;
   if (!force && sh.contains(document.activeElement) && /SELECT|INPUT/.test(document.activeElement.tagName)) return;
-  const box = sh.querySelector('.sitems'); const html = chatSettingsForm(); if (box && box.innerHTML !== html) box.innerHTML = html;
+  const box = sh.querySelector('.sitems'); const html = chatSettingsForm(); if (box) setHtml(box, html, force);
 }
 function chatSettingsOpen() { openSheet('Agent settings', chatSettingsForm()); $('#sheet').dataset.kind = 'chatset'; }
 
@@ -1102,7 +1125,7 @@ function syncSendBtn() {
   const q = chatQueues();
   b.disabled = !!C.sending;
   const html = C.sending ? `${ic('loader', 13)}Sending` : `${ic('send', 13)}${q ? 'Queue' : 'Send'}`;
-  if (b.innerHTML !== html) b.innerHTML = html;
+  setHtml(b, html);
   b.title = q ? 'The agent is mid-step: your message is delivered when the step finishes' : 'Send now';
 }
 
@@ -1759,12 +1782,6 @@ function viewAssistant() {
 
 // ================= SETTINGS =================
 const IS_APP = /Electron/.test(navigator.userAgent);
-const resetIn = t => {
-  if (!t) return ''; const s = Math.max(0, (t - Date.now()) / 1000);
-  if (s < 3600) return `resets in ${Math.max(1, Math.round(s / 60))}m`;
-  if (s < 86400) return `resets in ${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
-  return 'resets ' + new Date(t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-};
 // ---------- multi-account usage meter ----------
 // One row per account: name on the left, then the 5-hour and weekly bars side by side. Pay-per-use
 // accounts (OpenRouter) show what they spent in the last 5 hours, the last week, and in total instead.
@@ -1823,13 +1840,13 @@ function renderUsageNav() {
   if (hd.hidden) { el.hidden = true; return; }
   // closed: the highest figure stays in view
   const top = Math.max(...(S.acct.rows || []).flatMap(r => (r.limits || []).map(l => l.percent)).concat((u.limits || []).map(l => l.percent)).filter(p => p != null), -1);
-  const hh = `${ic('chevron-down', 12, 'chev')}<span>Usage</span>${closed ? `<span class="cnt" title="The highest limit in use">${top < 0 ? '—' : `highest ${Math.round(top)}%`}</span>` : ''}`; if (hd.innerHTML !== hh) hd.innerHTML = hh;
+  const hh = `${ic('chevron-down', 12, 'chev')}<span>Usage</span>${closed ? `<span class="cnt" title="The highest limit in use">${top < 0 ? '—' : `highest ${Math.round(top)}%`}</span>` : ''}`; setHtml(hd, hh);
   if (closed) { el.hidden = true; return; }
-  if (S.acct.rows && S.acct.rows.length) { const h = usageMeter(); if (el.innerHTML !== h) el.innerHTML = h; el.hidden = false; return; }
+  if (S.acct.rows && S.acct.rows.length) { const h = usageMeter(); setHtml(el, h); el.hidden = false; return; }
   const ls = mainLimits(u);
   const html = ls.length ? ls.map(gauge).join('') + (u.stale ? `<div class="uerr" title="${esc(u.stale)}">Last refresh failed; showing earlier figures</div>` : '')
     : `<div class="uerr">Usage unavailable: ${esc(u.error || 'no data')}</div>`;
-  if (el.innerHTML !== html) el.innerHTML = html;
+  setHtml(el, html);
   el.hidden = false;
 }
 const sw = (key, on, extra = '') => `<label class="switch"><input type="checkbox" data-set="${key}" ${on ? 'checked' : ''} ${extra}><i></i></label>`;
@@ -2677,7 +2694,6 @@ document.addEventListener('change', e => {
   if (el.id === 'voicePref') { localStorage.db_voice = el.value; toast('Voice engine saved for this device'); render(true); return; }
   if (el.id === 'voiceModel') { const m = el.value; const ready = S.voice && S.voice.models && S.voice.models.find(x => x.id === m && x.ready); if (ready) api('POST', '/api/voice/model', { model: m }).then(v => { S.voice = v; toast('Model switched'); render(true); }).catch(fail); return; }
   if (['bgEnabled', 'bgInterrupt', 'bgDaily', 'bgBuffer'].includes(el.id)) { const k = { bgEnabled: 'enabled', bgInterrupt: 'interrupt', bgDaily: 'daily', bgBuffer: 'buffer' }[el.id]; api('POST', '/api/budget', { [k]: el.type === 'checkbox' ? el.checked : Number(el.value) }).then(() => { toast('Usage budget saved'); poll(); }).catch(fail); return; }
-  if (el.dataset.act === 'histProject') { S.histProject = el.value; render(true); }
   if (el.dataset.act === 'pipeProject') { S.pipeProject = el.value; loadProject(el.value).then(() => render(true)); }
   if (el.name === 'where') { const c = $('#modal [data-custom]'); if (c) c.hidden = el.value !== 'custom'; }
   if (el.dataset.act === 'launchProject') { const name = $('#modal input[name=name]').value; launchModal({ projectId: el.value, name }).catch(fail); }
@@ -2875,7 +2891,10 @@ if (!IS_APP && 'serviceWorker' in navigator && (location.protocol === 'https:' |
 S.route = parseRoute();
 initShell(); a11yPass(); syncTitleBar();
 poll(); setInterval(poll, 2500);
-setInterval(() => { if (S.state) render(); }, 1000);
+// the clock tick: redraw when a relative time on screen would now read differently (CLOCK), and at least every
+// 10 s for slower figures that are worked out from the time (stage ages, today) when no poll arrives (offline)
+setInterval(() => { if (S.state && (Date.now() >= (S.clockNext || 0) || Date.now() - (S.drawnAt || 0) >= 10000)) render(); }, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.state) render(); });
 
 // typing in an open item window marks it as edited, so agent updates don't overwrite it
 document.addEventListener('input', e => { if (S.openItem && e.target.closest('#modal form[data-form=item]')) S.openItem.dirty = true; });
