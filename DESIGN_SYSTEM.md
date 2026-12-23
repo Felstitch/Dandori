@@ -802,13 +802,41 @@ For phones and sheets: `.csform` holds `.ff` fields (label `.fl` above a full-wi
 
 The conversation header is a single line: project, folder and model (the name only on rail layouts, which have no top bar), the role and state tags, More actions, and an icon-only **Configure** whose tooltip carries the settings summary (`.csum`: permissions · effort · read-only · ultracode). Reply suggestions sit in one sideways-scrolling row, and the usage budget strip keeps to one line. **Configure** opens the settings as a vertical form in a sheet: model, permissions, effort, read-only, ultracode, automatic prompting, working directory and extra folders. The wide control strip (`.strip`) is hidden below 840px. Rename, Fresh session and Shut down move into the header's More actions sheet.
 
+### Record views: Directives, Systems, Commits, Activity
+
+Code in `public/records.js`, styles in `public/records.css`. These views use `data-r` (actions, table `RACT`) and `data-rf` (filter fields, `RFIELD`) and redraw with `recRender()`, which keeps focus and scroll; an element with `data-keep` keeps its own scroll position.
+
+- **Filter bar** (`.recbar`): search (`.recq`), selects, dates (`.recd`). On phones the filters sit behind a Filters button (`.recf`).
+- **Rows and links**: `.linkl` with `.lrow` for a list of linked items, `.lnkb` for a text button, `.hash` for a commit id that copies on click, `.rech` for a small sentence-case heading.
+- **Directives** (`.dirs`): the tree on the left, one document on the right with Document, Requirements, Linked work and Versions. Below 900px one pane shows at a time. Coverage lists requirements and work with nothing linked; it reports links, not quality.
+- **System graph** (`.sgwrap`, `.sgraph`): one meaning for arrows at a time, written in the legend. Selecting a system shows what it needs (`--status-info`) and what depends on it (`--status-verified`), each node also says so in words. Blocked links are dashed. The critical path is always labelled estimated.
+- **Commits** (`.crow2`): merges and rebased copies are listed, tagged and not counted. The author is the git identity; the agent filter uses the linked task's assignee and says so.
+- **Activity** (`.ev`): the timeline shows short titles by category; the audit log has the exact records. Times are in the viewer's time zone.
+- **Diff** (`.diffv`): added and removed lines carry a + or - as well as a tint.
+
+### Organisation view and session details
+
+Code in `public/crew.js`.
+
+- **Organisation** (`.orgt`, `.orgtree`, `.onode`): a lead and the agents it started, only from recorded lead and team data. An agent marked as a lead with no team record, and agents without a lead, get their own flat groups. Never infer a relationship from a name.
+- **Session details** (`.insp`): docked beside the conversation from 1180px, a bottom sheet below that. Rows are `.ir`; an unknown value is `—` or says why. CPU is measured for all agents together and labelled so.
+- **Senders** (`.je.user.from-lead`, `.from-sys`): messages from the lead or from Dandori itself are never labelled as yours. A message not delivered yet is `.pending.queued`, a failed one `.pending.failed` with a way to retry.
+
+### Workspace scope and worktree guard
+
+- `.ws-scope` in the workspace bar names the copy being edited and opens the worktree list (`.ws-wt`), grouped into the main folder, worktrees with a running agent, and the rest.
+- A file inside a worktree where an agent is running opens read only, with a banner naming the agent and an Allow editing button (kept until the workspace closes).
+
 ### History and analytics
 
 The History page (`viewHistory()` in `app.js`, section "History and analytics" in `style.css`). Rules that apply to any chart added later:
 
 - **One filter row above everything it scopes** (`.hfilters`: range `.seg` with 7 days / 30 days / 90 days / All time, then the project select). Every metric, chart and list below uses the same slice. The heat map is the one exception and says its own span in its label ("last 31 weeks").
-- **Metrics first**: a `.kpis` strip (sessions, prompts, commits, recorded spend). Unknown values print `—` with the reason in the sub line ("no git data").
-- **Spend is only what was recorded.** Claude Code's cost record per session, labelled "Recorded spend" everywhere, with coverage ("recorded for 19 of 73"). A session without a record shows `—`; nothing is estimated. A note at the foot of the page says so.
+- **Metrics first**: a `.kpis` strip (sessions, prompts, commits, estimated cost). Unknown values print `—` with the reason in the sub line ("no git data").
+- **Cost is not money paid.** Claude Code's cost record per session is what the work would cost at API prices, so it is labelled "Estimated cost", with coverage ("for 19 of 73 sessions"). Keep it apart from subscription allowance (Plan usage) and from what a pay-per-use provider reports it charged (shown with that account). Money paid is unknown and never shown. A session without a record shows `—`.
+- **Days are local days** of the computer Dandori runs on, named in the page head. Use `h.today` and each commit's `day`; `hDay(t)` turns a moment into a day. Never bucket by UTC.
+- **Partial data is said first** (`.covw`, above the metrics): missing git data, the commit window, sessions without a cost record, sessions still being re-read.
+- **Output and effort** (`.effg`, `lib/efficiency.js`): every figure has a tag, Measured, Estimate or Not known, and a sentence with its sample. A figure without a sound record is `—` with the reason, never zero.
 - **Column chart** (`.hchart`): one measure at a time (`.seg` Prompts / Tool calls / Commits), one y axis (`.hy`, top and middle ticks, hairline grid `.hg`), x labels counted back from the newest bin (`.hx`). Bins are days, weeks or months, whichever keeps a column at least 10px wide. Stacks by project with the project's identity colour, at most six named projects and one "Other" series, 2px surface gap between segments, 4px rounded top, columns capped at 24px. A `.legend` names the series when there are two or more.
 - **Exact values on tap, not hover.** Each column is a `<button class="hcol">` (one tab stop; arrow keys, Home, End move); the readout under the chart (`.hread`, `aria-live`) shows the value, the other measures and the per-project split. A Table toggle swaps the chart for `table.t` with every bin.
 - **Heat map** (`.hheat`): weeks are columns, Monday first; it shows as many weeks as fit the width (up to 53) and redraws when the width changes. Five steps of `--accent-primary` mixed into `--bg-surface` (`.l0`–`.l4`, square-root scale), with a key giving each step's range (`.hkey`). Tap a day for its value (`.hday`).
