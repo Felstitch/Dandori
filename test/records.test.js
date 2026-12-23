@@ -24,6 +24,8 @@ test('commit details and patch come from the repository; ids are checked', async
   const d = await commits.detail(dir, l.commits[0].hash); assert.deepStrictEqual(d.files, [{ path: 'a.txt', added: 1, removed: 0 }]); assert.deepStrictEqual(d.branches, ['main']);
   assert.match((await commits.detail(dir, l.commits[1].hash)).message, /The body\./);
   assert.match((await commits.patch(dir, l.commits[0].hash, 'a.txt')).patch, /^\+two$/m);
+  fs.mkdirSync(path.join(TMP, 'broken')); g('clone', '-q', '.', path.join(TMP, 'broken')); fs.writeFileSync(path.join(TMP, 'broken', '.git', 'packed-refs'), 'not a ref file\n'); fs.writeFileSync(path.join(TMP, 'broken', '.git', 'refs', 'heads', 'main'), 'f'.repeat(40) + '\n');
+  await assert.rejects(commits.log(path.join(TMP, 'broken')), 'a failed read is an error, not an empty history');
   await assert.rejects(commits.detail(dir, '--output=x'), /Not a commit id/); await assert.rejects(commits.patch(dir, 'HEAD', 'a.txt'), /Not a commit id/);
 });
 
