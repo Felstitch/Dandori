@@ -1337,8 +1337,10 @@ function viewRun() {
 }
 
 // ================= HISTORY =================
-// One filter row (range, project) scopes everything on the page. Spend is only what Claude Code
-// recorded for a session (its cost record); a session without one shows "—" and is never estimated.
+// One filter row (range, project) scopes everything on the page. Cost is only what Claude Code recorded for a
+// session (API-equivalent, not money paid); a session without a record shows "—" and Dandori adds no guess.
+// Days are calendar days on the computer Dandori runs on. Inside this page a day is the UTC midnight of its date,
+// so day arithmetic never meets a clock change; hDay turns a moment into that day.
 // Interactions here use their own data-h* attributes and listeners, so they stay out of ACT.
 let histCache = null, histAt = 0, histErr = null;
 const DAY = 86400000;
@@ -1348,7 +1350,10 @@ const HS = { range: ['7', '30', '90', 'all'].includes(localStorage.db_histRange)
 const H_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All time']];
 const H_SORTS = [['activity', 'Activity'], ['spend', 'Spend'], ['commits', 'Commits'], ['sessions', 'Sessions']];
 const H_MEASURES = { turns: ['Prompts', 'prompt', 'prompts'], tools: ['Tool calls', 'tool call', 'tool calls'], commits: ['Commits', 'commit', 'commits'] };
-const hDay = t => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
+const hFmt = {};
+const hDay = t => { const tz = histCache?.tz || ''; let f = hFmt[tz]; if (!f) { const o = { year: 'numeric', month: '2-digit', day: '2-digit' }; try { f = new Intl.DateTimeFormat('en-CA', { ...o, ...(tz ? { timeZone: tz } : {}) }); } catch { f = new Intl.DateTimeFormat('en-CA', o); } hFmt[tz] = f; }
+  const p = Object.fromEntries(f.formatToParts(new Date(t)).map(x => [x.type, Number(x.value)])); return Date.UTC(p.year, p.month - 1, p.day); };
+const hAt = k => Date.parse(k + 'T00:00:00Z');
 const hKey = t => new Date(t).toISOString().slice(0, 10);
 const hDate = (t, y) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...(y ? { year: 'numeric' } : {}) });
 const hNum = n => n == null ? '—' : Math.round(n).toLocaleString();
@@ -1369,15 +1374,15 @@ function histCheckWidth() { if (S.route.view === 'history' && histCache && Math.
 // Everything the page shows, for the current range and project, computed once per render.
 function histModel(h) {
   const pf = S.histProject; const inP = pid => !pf || (pf === '-' ? !pid : pid === pf);
-  const today = hDay(Date.now()); const end = today + DAY;
+  const today = h.today ? hAt(h.today) : hDay(Date.now()); const end = today + DAY; const cDay = c => c.day ? hAt(c.day) : hDay(c.at);
   let start;
   if (HS.range === 'all') { let first = today; for (const s of h.sessions) if (inP(s.projectId) && s.firstAt) first = Math.min(first, hDay(s.firstAt));
-    for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) first = Math.min(first, hDay(c.at)); start = first; }
+    for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) first = Math.min(first, cDay(c)); start = first; }
   else start = today - (Number(HS.range) - 1) * DAY;
   const sk = hKey(start);
   const sessions = [];
   for (const s of h.sessions) {
-    if (!inP(s.projectId) || !s.lastAt || s.lastAt < start) continue;
+    if (!inP(s.projectId) || !s.lastAt || hDay(s.lastAt) < start) continue;
     let turns = 0, tools = 0; const days = {};
     for (const [k, v] of Object.entries(s.days || {})) if (k >= sk) { turns += v.turns; tools += v.tools; days[k] = v; }
     sessions.push({ ...s, pid: s.projectId || '-', rTurns: turns, rTools: tools, rDays: days });
@@ -1385,7 +1390,7 @@ function histModel(h) {
   // commits: git reads a limited window, so a project without a snapshot is unknown, not zero
   const gitKnown = pid => pid !== '-' && !!(h.commits && h.commits[pid]);
   const commits = [];
-  for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) if (c.at >= start && c.at < end) commits.push({ ...c, pid });
+  for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const t = cDay(c); if (t >= start && t < end) commits.push({ ...c, day: hKey(t), pid }); }
   const commitsKnown = pf ? gitKnown(pf) : Object.keys(h.commits || {}).length > 0;
   const commitWindow = h.commitDays || 120;
   const commitsPartial = commitsKnown && (end - start) / DAY > commitWindow;
@@ -1393,7 +1398,7 @@ function histModel(h) {
   const daily = {};
   const dayOf = k => daily[k] ||= { turns: {}, tools: {}, commits: {}, sessions: new Set() };
   for (const s of sessions) for (const [k, v] of Object.entries(s.rDays)) { const d = dayOf(k); d.turns[s.pid] = (d.turns[s.pid] || 0) + v.turns; d.tools[s.pid] = (d.tools[s.pid] || 0) + v.tools; d.sessions.add(s.sessionId); }
-  for (const c of commits) { const d = dayOf(hKey(c.at)); d.commits[c.pid] = (d.commits[c.pid] || 0) + 1; }
+  for (const c of commits) { const d = dayOf(c.day); d.commits[c.pid] = (d.commits[c.pid] || 0) + 1; }
   // per project
   const proj = {};
   const P = pid => proj[pid] ||= { pid, sessions: 0, turns: 0, tools: 0, cost: 0, costN: 0, commits: gitKnown(pid) ? 0 : null, lastAt: 0, names: {} };
@@ -1430,6 +1435,41 @@ const hSum = o => Object.values(o).reduce((a, v) => a + v, 0);
 const hNice = v => { if (v <= 10) return Math.max(2, Math.ceil(v / 2) * 2); const p = 10 ** Math.floor(Math.log10(v)); const f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 4 ? 4 : f <= 5 ? 5 : f <= 6 ? 6 : f <= 8 ? 8 : 10) * p; };
 const hAxis = n => n >= 10000 ? Math.round(n / 1000) + 'K' : n.toLocaleString();
 
+// What the figures below leave out, said once and above them.
+function histCoverage(h, m) {
+  const out = [];
+  if (h.redating) out.push(`${hNum(h.redating)} older ${h.redating === 1 ? 'session is' : 'sessions are'} still being re-read to place activity on local days; until then ${h.redating === 1 ? 'its' : 'their'} days follow UTC.`);
+  if (m.commitsPartial) out.push(`Commits are read for the last ${m.commitWindow} days only, so earlier days show none.`);
+  const miss = m.pf ? 0 : h.projects.filter(p => !(h.commits || {})[p.id]).length;
+  if (miss) out.push(`No git data for ${miss} of ${h.projects.length} projects, so their commits are missing here.`);
+  if (m.sessions.length && m.costN < m.sessions.length) out.push(`${m.sessions.length - m.costN} of ${m.sessions.length} sessions have no cost record.`);
+  return out.length ? `<div class="note covw" role="note">${ic('info', 15)}<div><b>Partial data.</b> ${out.join(' ')}</div></div>` : '';
+}
+
+// ---- output against effort (GET /api/efficiency): every value says how it was obtained ----
+const HE = { key: '', at: 0, data: null, err: null };
+function histEff(m) {
+  const title = '<h2 id="histeff">Output and effort <span class="note2">from the board, git and session records</span></h2>';
+  if (m.pf === '-') return title + '<div class="empty small"><b>Not available outside projects</b>Validated tasks belong to a project. Choose a project or all projects.</div>';
+  const key = [hKey(m.start), hKey(m.today), m.pf || ''].join('|');
+  if (HE.key !== key || Date.now() - HE.at > 5 * 60000) {
+    if (HE.key !== key) { HE.data = null; HE.err = null; } HE.key = key; HE.at = Date.now();
+    api('GET', `/api/efficiency?from=${hKey(m.start)}&to=${hKey(m.today)}&project=${encodeURIComponent(m.pf || '')}`).then(d => { if (HE.key !== key) return; HE.data = d; HE.err = null; render(true); }).catch(e => { if (HE.key !== key) return; HE.err = e.message || String(e); if (!HE.data) render(true); });
+  }
+  if (HE.err && !HE.data) return title + `<div class="empty small"><b>Couldn't work this out</b>${esc(HE.err)}</div>`;
+  if (!HE.data) return title + '<div class="empty small"><b>Working it out</b></div>';
+  const num = (v, d = 1) => v >= 100 ? hNum(v) : (Math.round(v * 10 ** d) / 10 ** d).toLocaleString();
+  const span = ms => ms >= 2 * DAY ? num(ms / DAY) + ' days' : ms >= 3600000 ? num(ms / 3600000) + ' h' : Math.max(1, Math.round(ms / 60000)) + ' min';
+  const val = x => x.unit === 'usd' ? hMoney(x.value) : x.unit === 'ms' ? span(x.value) : x.unit === 'tasks' ? num(x.value, 2) : x.id === 'leadOverhead' ? num(x.value, 2) : num(x.value * 100) + '%';
+  const BASIS = { measured: 'Measured', estimate: 'Estimate', unknown: 'Not known' };
+  const cards = HE.data.metrics.map(x => `<div class="effc"><div class="el">${esc(x.label)}</div><div class="evn ${x.value == null ? 'none' : ''}">${x.value == null ? '—' : val(x)}</div>
+    <p><span class="tag">${BASIS[x.value == null && x.basis !== 'unknown' ? 'unknown' : x.basis]}</span> ${esc(x.detail)}${x.coverage && x.value != null ? ` Cost recorded for ${x.coverage[0]} of ${x.coverage[1]} sessions.` : ''}${x.pending && x.pending.n ? ` ${x.pending.n} waiting now, median ${span(x.pending.median)}.` : ''}</p></div>`).join('');
+  const t = HE.data.trend, max = Math.max(0, ...t.map(w => w.per1k || 0)); const day = ms => fmtDay(ms);
+  const trend = `<h3 class="rech">By week <span class="faint small">eight weeks ending ${esc(hDate(m.today))}</span></h3><div class="panel hpad0"><table class="t"><tr><th>Week</th><th class="n">Validated tasks</th><th class="n">Tool calls</th><th class="n">Validated per 1,000 tool calls</th></tr>
+    ${t.slice().reverse().map(w => `<tr><td>${esc(day(w.from))} – ${esc(day(w.to - 1))}</td><td class="n num">${hNum(w.validated)}</td><td class="n num">${hNum(w.tools)}</td><td class="n num">${w.per1k == null ? '—' : num(w.per1k, 2)}${w.per1k != null && max ? `<span class="effb" aria-hidden="true"><i style="width:${w.per1k / max * 100}%"></i></span>` : ''}</td></tr>`).join('')}</table></div>`;
+  return title + `<div class="effg">${cards}</div>${trend}`;
+}
+
 function viewHistory() {
   // refresh once a minute; after a failure wait 15 s, so an error screen never turns into a request loop
   if ((!histCache && !histErr) || Date.now() - histAt > (histErr ? 15000 : 60000)) {
@@ -1449,22 +1489,24 @@ function viewHistory() {
     <div class="kpi"><div class="l">Sessions</div><div class="v">${hNum(m.sessions.length)}</div><div class="s">${m.activeDays} active ${m.activeDays === 1 ? 'day' : 'days'}</div></div>
     <div class="kpi"><div class="l">Prompts</div><div class="v">${hNum(m.turns)}</div><div class="s">${hNum(m.tools)} tool calls</div></div>
     <div class="kpi"><div class="l">Commits</div><div class="v">${m.commitsKnown ? hNum(m.commits.length) : '—'}</div><div class="s">${!m.commitsKnown ? (pf === '-' ? 'not tracked outside projects' : 'no git data') : m.commitsPartial ? `last ${m.commitWindow} days only` : 'all branches'}</div></div>
-    <div class="kpi"><div class="l">Recorded spend</div><div class="v">${hMoney(m.cost)}</div><div class="s">${m.sessions.length ? `recorded for ${m.costN} of ${m.sessions.length}` : 'no sessions'}</div></div></div>`;
+    <div class="kpi"><div class="l">Estimated cost</div><div class="v">${hMoney(m.cost)}</div><div class="s">${m.sessions.length ? `at API prices, for ${m.costN} of ${m.sessions.length} sessions` : 'no sessions'}</div></div></div>`;
+  const cover = histCoverage(h, m);
   const rangeTxt = `${hDate(m.start, true)} – ${hDate(m.today, true)}`;
   if (!m.sessions.length && !m.commits.length) return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
     <div class="empty" style="margin-top:var(--s6)"><b>No activity in this range</b>${HS.range === 'all' ? 'No sessions have been recorded for this filter.' : 'Try a longer range or another project.'}</div>`;
   const sessHtml = histSessions(m);
-  return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
+  return `${head(`${rangeTxt} · ${esc(pfName)} · days in ${esc(h.tz || 'local time')}`)}${filters}${cover}${kpis}
     ${histChart(m)}
+    ${histEff(m)}
     ${histUsage(m)}
     ${histHeat(h, m)}
     ${histProjects(m)}
     <h2>Sessions <span class="cnt" id="hscnt">${histSessions.cnt}</span></h2>
     <div class="hsbar"><input type="search" data-hq value="${esc(HS.q)}" placeholder="Filter by name, prompt or folder" aria-label="Filter sessions">
-      <select data-hss aria-label="Sort sessions">${[['recent', 'Most recent'], ['spend', 'Recorded spend'], ['turns', 'Most prompts']].map(([k, l]) => `<option value="${k}" ${HS.ssort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select data-hss aria-label="Sort sessions">${[['recent', 'Most recent'], ['spend', 'Estimated cost'], ['turns', 'Most prompts']].map(([k, l]) => `<option value="${k}" ${HS.ssort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label class="chk"><input type="checkbox" data-hgroup ${HS.group ? 'checked' : ''}> Group repeated names</label></div>
     <div class="panel hsess" id="hsess">${sessHtml}</div>
-    <div class="note hnote">Spend is the cost Claude Code recorded in each session's transcript, counted in full for every session active in the range. Sessions without a cost record show — and are not estimated. Commits come from git (all branches, last ${m.commitWindow} days).</div>`;
+    <div class="note hnote"><b>Estimated cost</b> is what the work would cost at API prices, as Claude Code recorded it in each transcript, counted in full for every session active in the range. It is not money paid: work on a subscription uses its allowance instead (see Plan usage), and Dandori does not know your invoices. What a pay-per-use key was charged is shown with that account, as its provider reports it. Sessions without a cost record show —. Commits come from git (all branches, last ${m.commitWindow} days).</div>`;
 }
 
 // ---- plan usage per account: share of the weekly limit used each day, and each week's peak (T61) ----
@@ -1482,7 +1524,9 @@ function histUsage(m) {
   const d = HU.data, share = d.settings ? d.settings.daily : 100 / 7;
   const rows = (d.rows || []).filter(r => r.weeks.length);
   if (!rows.length) return title + `<div class="empty small"><b>No usage recorded yet</b>Dandori records each account's limits every 5 minutes from now on; charts fill in as it does.</div>`;
-  const dayList = []; for (let t = m.start; t <= m.today; t += 86400000) { const dt = new Date(t); dayList.push(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`); }
+  const dayList = []; for (let t = m.start; t <= m.today; t += DAY) { dayList.push(hKey(t)); }
+  // days before the first sample hold no data: leave them out instead of drawing empty bars (at least two weeks stay)
+  const firstKey = d.since ? hKey(hDay(d.since)) : null; const cut = firstKey ? dayList.filter(k => k < firstKey).length : 0; if (cut) dayList.splice(0, Math.max(0, Math.min(cut, dayList.length - 14)));
   const shown = dayList.slice(-Math.min(dayList.length, 90));
   const body = rows.map(r => {
     const by = Object.fromEntries(r.days.map(x => [x.day, x.used]));
@@ -1490,11 +1534,11 @@ function histUsage(m) {
     const bars = shown.map(k => { const v = by[k]; const id = r.row + '|' + k; const on = HU.sel === id;
       return `<button type="button" class="hub ${v > share ? 'over' : ''} ${on ? 'on' : ''}" data-husel="${esc(id)}" aria-label="${esc(r.label)}, ${k}: ${v == null ? 'nothing recorded' : v + '% of the week'}" style="--h:${v ? Math.max(2, v / top * 100) : 0}%"></button>`; }).join('');
     const sel = HU.sel && HU.sel.startsWith(r.row + '|') ? HU.sel.split('|')[1] : null;
-    const read = sel ? `<b>${esc(sel)}</b>: ${by[sel] == null ? 'nothing recorded' : by[sel] + '% of the weekly limit'} (pace ${Math.round(share * 10) / 10}% a day)` : `Recorded since ${d.since ? fmtDate(d.since) : '—'}. Tap a day for its value.`;
+    const read = sel ? `<b>${esc(sel)}</b>: ${by[sel] == null ? 'nothing recorded' : by[sel] + '% of the weekly limit'} (pace ${Math.round(share * 10) / 10}% a day)` : `First recorded ${d.since ? fmtDate(d.since) : '—'}${cut ? ', later than the chosen range starts' : ''}. Days are when use was recorded. Select a day for its value.`;
     const weeks = r.weeks.slice(-6).map(w => `<span class="huw" title="Week ending ${w.end ? fmtDate(w.end) : 'unknown'}: peak ${w.peak}%"><span class="hut"><i style="width:${Math.min(100, w.peak)}%"></i></span><b>${w.peak}%</b><em>${w.end ? fmtDay(w.end - 1) : '—'}</em></span>`).join('');
     return `<div class="hurow"><div class="hun">${esc(r.label)}</div>
       <div class="hubars" style="--pace:${share / top * 100}%">${bars}<i class="hupace" title="Daily pace: ${Math.round(share * 10) / 10}% of the week"></i></div>
-      <div class="hured" aria-live="polite">${read}</div><div class="huweeks"><span class="huwl">Weekly peak</span>${weeks}</div></div>`;
+      <div class="hured" aria-live="polite">${read}</div><div class="huweeks"><span class="huwl">Highest point of each limit week, by last day before reset</span>${weeks}</div></div>`;
   }).join('');
   return title + `<div class="panel hus">${body}</div>`;
 }
@@ -1556,7 +1600,7 @@ function histHeat(h, m) {
   const pf = m.pf; const inP = pid => !pf || (pf === '-' ? !pid : pid === pf);
   // the heat map covers its own span (not the range), so it reads the raw data
   const val = {};
-  if (me === 'commits') { for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const k = hKey(c.at); val[k] = (val[k] || 0) + 1; } }
+  if (me === 'commits') { for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const k = c.day || hKey(hDay(c.at)); val[k] = (val[k] || 0) + 1; } }
   else for (const s of h.sessions) if (inP(s.projectId)) for (const [k, v] of Object.entries(s.days || {})) val[k] = (val[k] || 0) + v[me];
   const wd = (new Date(m.today).getUTCDay() + 6) % 7; // Monday = 0
   const first = m.today - (wd + 7 * (weeks - 1)) * DAY;
