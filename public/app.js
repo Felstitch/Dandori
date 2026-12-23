@@ -555,7 +555,7 @@ function viewProject() {
   const b = d.board; const m = d.metrics; const tab = S.route.tab;
   const counts = { directives: b.directives.length, systems: b.systems.length, tasks: b.tasks.length, issues: m.openBugs + m.openDebt, git: d.git?.conflicts?.length || '', commits: '', activity: '' };
   const body = { pipeline: pipelineBody, overview: pOverview, directives: pDirectives, systems: pSystems, tasks: pTasks, issues: pIssues, git: pGit, commits: pCommits, activity: pActivity, settings: pSettings }[tab] || pOverview;
-  return `<div class="head"><div class="row">${ring(m.completion, meta.color, 46)}<div><h1>${esc(meta.name)}</h1><div class="sub">${esc(meta.root || 'no folder')}${d.git && !d.git.error ? ` · base <b>${esc(d.git.base)}</b>` : ''}</div></div></div><div class="grow"></div>
+  return `<div class="head"><div class="row">${ring(m.completion, meta.color, 46)}<div class="pathw"><h1>${esc(meta.name)}</h1><div class="sub">${esc(meta.root || 'no folder')}${d.git && !d.git.error ? ` · base <b>${esc(d.git.base)}</b>` : ''}</div></div></div><div class="grow"></div>
     ${S.state.app?.ideMode && meta.root ? `<a class="btn sec" href="#/workspace/${id}" title="Open this project in the workspace">${ic('code', 14)}Workspace</a>` : ''}<button class="btn sec" data-act="newItem" data-kind="task">${ic('plus', 14)}Task</button><button class="btn sec" data-act="newItem" data-kind="issue">${ic('bug', 14)}Bug / debt</button>
     <button class="btn pri" data-act="launch" data-project="${id}">${ic('plus', 14)}Agent</button>${moreBtn('Project actions')}</div>
   <div class="tabs">${TABS.map(([k, l]) => `<a href="#/p/${id}/${k}" class="${tab === k ? 'on' : ''}">${l}${counts[k] ? `<b>${counts[k]}</b>` : ''}</a>`).join('')}</div>
