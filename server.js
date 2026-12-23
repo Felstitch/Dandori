@@ -440,7 +440,7 @@ route('POST', '/api/sessions/:sid/project', async ({ sid }, b) => {
     const st = runner.status().host;
     if ((st.version || 0) >= 7) await runner.reconfigure(run.id, { projectId: b.projectId || null, boardPrompt: runner.boardSystemPrompt({ projectId: b.projectId }) });
     else {
-      if (run.alive) { await runner.stop(run.id); for (let i = 0; i < 40 && (await runner.get(run.id).catch(() => ({}))).alive; i++) await new Promise(r => setTimeout(r, 250)); }
+      if (run.alive) { await runner.stop(run.id, { by: 'user', reason: 'moved to another project' }); for (let i = 0; i < 40 && (await runner.get(run.id).catch(() => ({}))).alive; i++) await new Promise(r => setTimeout(r, 250)); }
       await runner.forget(run.id);
     } // older host: the next message resumes it as a new run under the new project
   }
@@ -518,7 +518,7 @@ function retireSession(oldSid, newSid) {
   G().sessionNotes[oldSid] = { ...(G().sessionNotes[oldSid] || {}), replacedBy: newSid, retired: Date.now() }; store.saveGlobal();
   if (G().prods && G().prods[oldSid]) G().prods[oldSid].enabled = false; // don't keep prodding a retired agent
   const oldRun = liveRuns().find(r => r.sessionId === oldSid && r.alive);
-  if (oldRun) return runner.stop(oldRun.id);
+  if (oldRun) return runner.stop(oldRun.id, { by: 'user', reason: 'replaced by a fresh session' });
   const old = liveAgents().find(a => a.sessionId === oldSid);
   if (old && old.pid && old.pid !== process.pid) {
     killTree(old.pid).catch(e => console.error('Could not end the replaced agent:', e.message));
@@ -528,7 +528,7 @@ function retireSession(oldSid, newSid) {
 route('POST', '/api/sessions/:sid/shutdown', ({ sid }) => {
   // Ends the agent's process. Its conversation stays on disk and can be resumed later.
   const run = liveRuns().find(r => r.sessionId === sid && r.alive);
-  if (run) { runner.stop(run.id); agentCache.at = 0; return { ok: true }; } // runner.stop also kills what it started
+  if (run) { runner.stop(run.id, { by: 'user' }); agentCache.at = 0; return { ok: true }; } // runner.stop also kills what it started
   const a = liveAgents().find(x => x.sessionId === sid);
   if (!a || !a.pid) throw new Error('That agent is not running.');
   if (a.pid === process.pid) throw new Error('Refusing to stop the dashboard itself.');
@@ -688,7 +688,7 @@ route('POST', '/api/runs/:id/reconfigure', async ({ id }, b) => {
 });
 route('POST', '/api/runs/:id/permission', async ({ id }, b) => { const r = await runner.respond(id, b.requestId, b); agentCache.at = 0; return r; });
 route('DELETE', '/api/runs/:id', async ({ id }) => { const r = await runner.forget(id); agentCache.at = 0; return r; });
-route('POST', '/api/runs/:id/stop', async ({ id }) => { await runner.stop(id); return { ok: true }; });
+route('POST', '/api/runs/:id/stop', async ({ id }) => { await runner.stop(id, { by: 'user' }); return { ok: true }; });
 // ---------- voice input transcribed on this PC (lib/voice.js, whisper.cpp) ----------
 const voice = require('./lib/voice'); voice.init(store.DATA_DIR);
 route('GET', '/api/voice', () => voice.status());
@@ -805,7 +805,7 @@ route('POST', '/api/kill-switch', async () => {
   // hold first, so nothing restarts an agent while they are being stopped
   G().halt = { at, runs: [...new Set([...(prev.runs || []), ...runs.map(r => r.id)])], sessions: [...new Set([...(prev.sessions || []), ...others.map(a => a.sessionId)])] }; store.saveGlobal();
   cpulimit.killAll(); // every tracked process and agent root, for 10 s, so respawning loops die too
-  await Promise.all(runs.map(r => runner.stop(r.id).catch(e => console.error(`Kill switch: could not stop ${r.name}:`, e.message))));
+  await Promise.all(runs.map(r => runner.stop(r.id, { by: 'kill switch' }).catch(e => console.error(`Kill switch: could not stop ${r.name}:`, e.message))));
   for (const a of others) killTree(a.pid).catch(e => console.error(`Kill switch: could not end ${a.name}:`, e.message));
   agentCache.at = 0;
   return { stopped: runs.length + others.length, runs: runs.length, others: others.length, contained: cpulimit.status().running, halt: halt.view(G) };

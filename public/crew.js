@@ -43,11 +43,11 @@ function viewAgents() {
 // CPU is measured for all agents together (the shared limit), never per agent, and is labelled that way.
 function cpuLine() { const c = S.state.cpu; return c && c.cpu != null ? `<p class="faint small recnote">All agents together: ${Math.round(c.cpu)}% of this PC's CPU${c.on ? `, limited to ${c.limit}%` : ''}${c.processes != null ? `, ${c.processes} processes` : ''}. Not measured for each agent.</p>` : ''; }
 
-// How a run ended, from what is recorded: a stop request, the exit code, or neither.
+// How a run ended: the server's label (lib/end-reason.js): Stopped (by whom), Usage limit, Finished, Failed (exit N).
 function endReason(r) {
-  const asked = (S.state.stopAsked || {})[r.id]; const near = asked && (!r.endedAt || Math.abs(r.endedAt - asked) < 60000);
-  if (near) return ['Stopped', 'var(--text-tertiary)', 'Stopped on request']; if (r.exitCode === 0) return ['Ended', 'var(--text-tertiary)', 'Its process ended normally'];
-  if (r.exitCode != null) return ['Failed', 'var(--status-error-text)', `Its process ended with exit code ${r.exitCode}`]; return ['Disconnected', 'var(--status-attention)', 'Its process ended without an exit code, for example because the agent host restarted'];
+  const e = r.ended; if (!e) return ['Disconnected', 'var(--status-attention)', 'Its process ended without an exit code'];
+  const c = e.kind === 'failed' ? 'var(--status-error-text)' : e.kind === 'usage' || e.kind === 'unknown' ? 'var(--status-attention)' : 'var(--text-tertiary)';
+  return [e.label, c, e.detail];
 }
 function stoppedRuns() {
   const live = new Set(S.state.agents.map(a => a.sessionId)); const seen = new Set();

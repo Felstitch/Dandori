@@ -2884,7 +2884,7 @@ function webNotify(st) {
   }
   // a Dandori agent whose process ended on an error
   for (const r of st.runs || []) {
-    const failed = !r.alive && ((r.exitCode != null && r.exitCode !== 0) || (r.lastLog && r.lastLog.kind === 'error'));
+    const failed = !r.alive && !!(r.ended && r.ended.failed); // a stop someone asked for is not a failure
     const was = WN.runs.get(r.id); WN.runs.set(r.id, failed);
     if (was === false && failed && on && n.problems && r.sessionId) notifyOut(`${(st.labels || {})[r.sessionId] || r.name} stopped with an error`, (r.lastLog && r.lastLog.text || '').slice(0, 140), `#/chat/${r.sessionId}`);
   }
