@@ -56,6 +56,9 @@ const killTree = pid => new Promise((resolve, reject) => {
   if (process.platform === 'win32') execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, err => err ? reject(err) : resolve());
   else { try { process.kill(pid, 'SIGTERM'); resolve(); } catch (e) { reject(e); } }
 });
+// the user's names for agents (sessionId -> label) and pinned agents (sessionId -> when pinned)
+const notesWith = key => Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n[key]).map(([sid, n]) => [sid, n[key]]));
+const sessionLabels = () => notesWith('label');
 const liveRuns = () => runner.list();
 const byNewest = (x, y) => (y.startedAt || 0) - (x.startedAt || 0);
 // a session's newest run (a resumed agent has several), or null
@@ -86,7 +89,7 @@ function liveAgents() {
 function projectSummary(meta) {
   const p = store.getProject(meta.id); const m = store.metrics(p);
   const snap = gitCache[meta.id];
-  return { ...meta, metrics: { completion: m.completion, remaining: m.remaining, etaDays: m.etaDays, counts: m.counts, openBugs: m.openBugs, openDebt: m.openDebt, criticalBugs: m.criticalBugs, velocityPerDay: m.velocityPerDay,
+  return { ...meta, boardError: store.boardProblem(meta.id), metrics: { completion: m.completion, remaining: m.remaining, etaDays: m.etaDays, counts: m.counts, openBugs: m.openBugs, openDebt: m.openDebt, criticalBugs: m.criticalBugs, velocityPerDay: m.velocityPerDay,
       blocked: p.systems.filter(s => m.systems[s.id].blockedBy.length).map(s => ({ id: s.id, name: s.name, by: m.systems[s.id].blockedBy.map(x => p.systems.find(y => y.id === x)?.name || x) })) },
     counts: { directives: p.directives.length, systems: p.systems.length, tasks: p.tasks.length },
     git: snap && !snap.error ? { at: snap.at, baseConflicts: snap.conflicts.filter(c => c.a === snap.base).length, unchecked: snap.checks.failed.length, conflicts: snap.conflicts.length, overlaps: snap.overlaps.length, worktrees: snap.worktrees.length, base: snap.base } : snap ? { error: snap.error } : null };
@@ -105,7 +108,7 @@ const seenLast = new Map(); let attnCache = { at: 0, data: null };
 function attentionFull() {
   if (attnCache.data && Date.now() - attnCache.at < 1000) return attnCache.data;
   const now = Date.now(); const seen = (G().attnSeen ||= {}); const acked = (G().attnAcked ||= {});
-  const notices = attn.build({ now, live: liveAgents(), isAssistant: isAssistantSession, runs: runList(), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])),
+  const notices = attn.build({ now, live: liveAgents(), isAssistant: isAssistantSession, runs: runList(), labels: sessionLabels(),
     projects: G().projects.map(meta => { const board = store.getProject(meta.id); return { meta, board, metrics: store.metrics(board), snap: gitCache[meta.id], tests: testsOf(meta.id) }; }),
     budgetRows: Object.values(budgetNow()).flatMap(a => a.rows.filter(r => r.paused).map(r => ({ rowId: r.rowId, liftAt: r.liftAt, text: budget.refusal({ ...a, rows: [r], liftAt: r.liftAt }) }))),
     usage: usageNow(), setup: { claude: runner.status() } });
@@ -244,7 +247,7 @@ function stateRuns() {
   const keep = new Set([...all.filter(r => r.alive), ...ended.slice(0, 30), ...ended.filter(r => pins.includes(r.sessionId))]);
   return all.filter(r => keep.has(r)).map(r => r.lastLog && r.lastLog.text && r.lastLog.text.length > 300 ? { ...r, lastLog: { ...r.lastLog, text: r.lastLog.text.slice(0, 300) } } : r);
 }
-route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, stopAsked: G().stopAsked || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), halt: halt.view(G), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: sessionLabels(), pins: notesWith('pinned'), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, stopAsked: G().stopAsked || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), halt: halt.view(G), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 const FOLDER_OK = ['ok', 'none', 'notgit'];
