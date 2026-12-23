@@ -10,6 +10,8 @@ const PORT = Number(process.env.PORT) || 4317;
 process.env.PORT = String(PORT);
 const store = require('./lib/store');
 const gitlib = require('./lib/git');
+const attn = require('./lib/attention');
+const review = require('./lib/review');
 const agents = require('./lib/agents');
 const runner = require('./lib/runner');
 const { nodeRuntime, hookCommand } = require('./lib/node-runtime');
@@ -97,9 +99,10 @@ function liveAgents() {
 function projectSummary(meta) {
   const p = store.getProject(meta.id); const m = store.metrics(p);
   const snap = gitCache[meta.id];
-  return { ...meta, metrics: { completion: m.completion, remaining: m.remaining, etaDays: m.etaDays, counts: m.counts, openBugs: m.openBugs, openDebt: m.openDebt, criticalBugs: m.criticalBugs, velocityPerDay: m.velocityPerDay },
+  return { ...meta, metrics: { completion: m.completion, remaining: m.remaining, etaDays: m.etaDays, counts: m.counts, openBugs: m.openBugs, openDebt: m.openDebt, criticalBugs: m.criticalBugs, velocityPerDay: m.velocityPerDay,
+      blocked: p.systems.filter(s => m.systems[s.id].blockedBy.length).map(s => ({ id: s.id, name: s.name, by: m.systems[s.id].blockedBy.map(x => p.systems.find(y => y.id === x)?.name || x) })) },
     counts: { directives: p.directives.length, systems: p.systems.length, tasks: p.tasks.length },
-    git: snap && !snap.error ? { conflicts: snap.conflicts.length, overlaps: snap.overlaps.length, worktrees: snap.worktrees.length, base: snap.base } : snap ? { error: snap.error } : null };
+    git: snap && !snap.error ? { at: snap.at, baseConflicts: snap.conflicts.filter(c => c.a === snap.base).length, unchecked: snap.checks.failed.length, conflicts: snap.conflicts.length, overlaps: snap.overlaps.length, worktrees: snap.worktrees.length, base: snap.base } : snap ? { error: snap.error } : null };
 }
 
 // git snapshots refreshed in the background so the overview stays fast
@@ -109,45 +112,26 @@ setInterval(() => { for (const p of G().projects) refreshGit(p.id).catch(() => {
 setTimeout(() => { for (const p of G().projects) refreshGit(p.id).catch(() => {}); }, 100);
 
 // ---------------- attention feed ----------------
-function attention() {
-  const items = []; const live = liveAgents(); const dis = G().dismissed;
-  const add = (key, level, text, ref) => { if (!dis[key]) items.push({ key, level, text, ref }); };
-  for (const a of live) {
-    if (isAssistantSession(a.sessionId)) { for (const p of a.permRequests || []) add('perm:' + p.requestId, 'high', `The Assistant is asking permission: ${p.tool} ${p.description}`.trim(), { view: 'assistant' }); continue; }
-    for (const p of a.permRequests || []) add('perm:' + p.requestId, 'high', p.toolName === 'AskUserQuestion' ? `${a.name} asks: ${(p.input?.questions || [])[0]?.question || 'a question'}` : `${a.name} is asking permission: ${p.tool} ${p.description}`.trim(),
-      { session: a.sessionId, action: p.toolName === 'AskUserQuestion' ? 'chat' : 'perm', run: a.runId, req: p.requestId, always: (p.suggestions || []).length > 0, mode: a.permissionMode });
-    if ((a.permRequests || []).length) {}
-    else if (a.state === 'waiting') add('needs:' + a.sessionId + ':' + (a.lastActivity || 0), 'high', `${a.name} is waiting on your answer.`, { session: a.sessionId, action: 'chat' });
-    if (a.state === 'asleep') continue;
-    if (a.health.suggestFresh) add('fresh:' + a.sessionId + ':' + a.compactions, 'med', `${a.name} is getting heavy — ${a.health.tips.map(t => t.text.replace(/\.$/, '')).join('; ')}. Consider a fresh session with a handoff brief.`, { session: a.sessionId, action: 'handoff' });
-    for (const t of a.health.tips) if (/Stuck|going in circles/.test(t.text)) add('stuck:' + a.sessionId + ':' + t.text, 'high', `${a.name}: ${t.text}`, { session: a.sessionId });
-  }
-  for (const meta of G().projects) {
-    const p = store.getProject(meta.id); const m = store.metrics(p); const snap = gitCache[meta.id];
-    if (snap && !snap.error) {
-      for (const c of snap.conflicts) add(`conflict:${meta.id}:${c.a}:${c.b}:${c.files.join(',')}`, 'high', `${meta.name}: ${c.b} conflicts with ${c.a} in ${c.files.slice(0, 3).join(', ')}${c.files.length > 3 ? ` +${c.files.length - 3}` : ''}.`, { project: meta.id, tab: 'git' });
-      if (snap.overlaps.length) add(`overlap:${meta.id}:${snap.overlaps.map(o => o.file).join(',')}`, 'med', `${meta.name}: ${snap.overlaps.length} file${snap.overlaps.length > 1 ? 's are' : ' is'} being changed in more than one worktree.`, { project: meta.id, tab: 'git' });
-    }
-    for (const s of p.systems) {
-      const blk = m.systems[s.id].blockedBy; const active = p.tasks.some(t => t.systemId === s.id && t.stage === 'in_progress');
-      if (blk.length && active) add(`blocked:${meta.id}:${s.id}:${blk.join(',')}`, 'med', `${meta.name}: ${s.name} has work in progress but depends on unfinished ${blk.map(b => p.systems.find(x => x.id === b)?.name || b).join(', ')}.`, { project: meta.id, tab: 'systems' });
-    }
-    const liveIds = new Set(live.map(a => a.sessionId));
-    for (const t of p.tasks) {
-      if (t.stage === 'in_progress' && t.assignee && !liveIds.has(t.assignee) && Date.now() - t.updated > 3600000)
-        add(`stale:${meta.id}:${t.id}:${t.assignee}`, 'low', `${meta.name}: ${t.id} "${t.title}" is in progress but its agent is no longer running.`, { project: meta.id, tab: 'tasks', item: t.id });
-      if (t.stage === 'implemented' && Date.now() - t.updated > 3 * 86400000)
-        add(`untested:${meta.id}:${t.id}`, 'low', `${meta.name}: ${t.id} "${t.title}" was implemented ${Math.floor((Date.now() - t.updated) / 86400000)} days ago and isn't tested yet.`, { project: meta.id, tab: 'tasks', item: t.id });
-      if (t.stage === 'tested') add(`validate:${meta.id}:${t.id}:${t.updated}`, 'low', `${meta.name}: ${t.id} "${t.title}" is tested and awaiting your validation.`, { project: meta.id, tab: 'tasks', item: t.id });
-    }
-    for (const i of p.issues) if (i.status === 'open' && i.kind === 'bug' && i.severity === 'critical') add(`crit:${meta.id}:${i.id}`, 'high', `${meta.name}: critical bug ${i.id} — ${i.title}`, { project: meta.id, tab: 'issues', item: i.id });
-  }
-  for (const a of Object.values(budgetNow())) for (const r of a.rows) if (r.paused) add('budget:' + r.rowId + ':' + (r.liftAt || 0), 'high', budget.refusal({ ...a, rows: [r], liftAt: r.liftAt }), { view: 'settings' });
-  const unassigned = live.filter(a => !a.projectId && !isAssistantSession(a.sessionId));
-  if (unassigned.length) add('unassigned:' + unassigned.map(a => a.sessionId).join(','), 'low', `${unassigned.length} running session${unassigned.length > 1 ? 's aren\'t' : ' isn\'t'} in any project yet: ${unassigned.map(a => a.name).join(', ')}.`, { view: 'agents' });
-  const rank = { high: 0, med: 1, low: 2 };
-  return items.sort((a, b) => rank[a.level] - rank[b.level]);
+// lib/attention.js finds and groups what needs the user; this passes it the current state and keeps, per notice,
+// when it was first noticed, and whether the user acknowledged or dismissed it.
+const seenLast = new Map(); let attnCache = { at: 0, data: null };
+function attentionFull() {
+  if (attnCache.data && Date.now() - attnCache.at < 1000) return attnCache.data;
+  const now = Date.now(); const seen = (G().attnSeen ||= {}); const acked = (G().attnAcked ||= {});
+  const notices = attn.build({ now, live: liveAgents(), isAssistant: isAssistantSession, runs: runList(), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])),
+    projects: G().projects.map(meta => { const board = store.getProject(meta.id); return { meta, board, metrics: store.metrics(board), snap: gitCache[meta.id], tests: testsOf(meta.id) }; }),
+    budgetRows: Object.values(budgetNow()).flatMap(a => a.rows.filter(r => r.paused).map(r => ({ rowId: r.rowId, liftAt: r.liftAt, text: budget.refusal({ ...a, rows: [r], liftAt: r.liftAt }) }))),
+    usage: usageNow(), setup: { claude: runner.status() } });
+  let dirty = false;
+  for (const n of notices) { seenLast.set(n.key, now); if (!seen[n.key]) { seen[n.key] = now; dirty = true; } }
+  // forget notices gone for an hour (git being unreadable for a moment must not reset their age)
+  for (const k of Object.keys(seen)) { if (!seenLast.has(k)) seenLast.set(k, now); if (now - seenLast.get(k) > 3600000) { delete seen[k]; delete acked[k]; seenLast.delete(k); dirty = true; } }
+  if (dirty) store.saveGlobal();
+  const { items, hidden } = attn.group(notices, { names: Object.fromEntries(G().projects.map(p => [p.id, p.name])), acked, dismissed: G().dismissed, seen });
+  return (attnCache = { at: now, data: { items, hidden, counts: attn.counts(items, hidden) } }).data;
 }
+// the feed other parts use (the desktop app, the Assistant, notifications): open items, without their members
+const attention = () => attentionFull().items.filter(i => !i.acked).map(({ members, ...i }) => i);
 
 // ---------------- task brief ----------------
 function taskBrief(projectId, taskId) {
@@ -173,10 +157,14 @@ function taskBrief(projectId, taskId) {
 // ---------------- tests ----------------
 const testPids = new Set(); // test runs started from the Pipeline page; under the agent CPU limit too
 const testRuns = {}; // key projectId|path -> {running, code, output, at}
+const testsOf = id => Object.fromEntries(Object.entries(testRuns).filter(([k]) => k.startsWith(id + '|')).map(([k, v]) => [k.slice(id.length + 1), v]));
 function runTests(projectId, cwd) {
   const meta = projMeta(projectId); if (!meta.testCommand) throw new Error('Set a test command for this project first.');
   const key = projectId + '|' + cwd; if (testRuns[key]?.running) return testRuns[key];
   const tr = testRuns[key] = { running: true, at: Date.now(), output: '', code: null, cwd };
+  // what was tested: the commit and whether there were unsaved changes, so an old pass is not shown as a current one
+  tr.command = meta.testCommand; const wt = gitCache[projectId] && !gitCache[projectId].error && gitCache[projectId].worktrees.find(w => path.resolve(w.path) === path.resolve(cwd));
+  gitlib.git(cwd, ['rev-parse', 'HEAD'], { allowFail: true }).then(x => { if (x.code === 0) tr.head = x.out.trim(); }).catch(() => {}); tr.dirty = !!(wt && wt.dirty.length);
   const proc = spawn(meta.testCommand, { cwd, shell: true, windowsHide: true });
   testPids.add(proc.pid); proc.on('exit', () => testPids.delete(proc.pid));
   const cap = d => { tr.output = (tr.output + d.toString()).slice(-20000); };
@@ -320,12 +308,12 @@ const routes = [];
 const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
 // /api/state is polled every 2.5 s by every open page (phones included), so it carries what the pages use rather
-// than everything: all urgent attention items plus the first 40 others (and the total), and live runs plus the 30
-// most recently ended (pinned agents' runs always). Full lists stay available from their own endpoints.
+// than everything: the open attention items (groups without their members; #/attention loads those) with their
+// counts, and live runs plus the 30 most recently ended (pinned agents' runs always). Full lists stay available
+// from their own endpoints.
 function stateAttention() {
-  const all = attention(); let others = 0;
-  const items = all.filter(a => a.level === 'high' || others++ < 40);
-  return { attention: items, attentionTotal: all.length };
+  const { counts } = attentionFull();
+  return { attention: attention(), attentionTotal: counts.items, attentionCounts: counts };
 }
 function stateRuns() {
   const pins = Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid]) => sid);
@@ -345,17 +333,87 @@ route('GET', '/api/projects/:id', async ({ id }, b, url) => {
   const meta = projMeta(id); if (!meta) throw new Error('No such project');
   const p = store.getProject(id);
   const snap = url.searchParams.get('git') === 'force' ? await refreshGit(id, true) : (gitCache[id] || await refreshGit(id));
-  // link commits to tasks: explicit hashes or "T12" in the subject
-  const byTask = {};
-  if (snap && !snap.error) for (const c of snap.commits) for (const t of c.tasks) (byTask[t] ||= []).push(c);
-  for (const t of p.tasks) for (const h of t.commits || []) { const c = snap?.commits?.find(x => x.hash.startsWith(h) || x.short === h); if (c && !(byTask[t.id] || []).includes(c)) (byTask[t.id] ||= []).push(c); }
+  const byTask = commitsByTask(p, snap);
   const tests = Object.fromEntries(Object.entries(testRuns).filter(([k]) => k.startsWith(id + '|')).map(([k, v]) => [k.split('|')[1], { ...v, output: v.output.slice(-6000) }]));
   return { meta, board: p, metrics: store.metrics(p), git: snap, commitsByTask: byTask, agents: liveAgents().filter(a => a.projectId === id), fileClaims: G().fileClaims[id] || {}, tests };
 });
 route('PATCH', '/api/projects/:id', ({ id }, b) => store.updateProjectMeta(id, b));
 route('DELETE', '/api/projects/:id', ({ id }) => { store.removeProject(id); return { ok: true }; });
 route('POST', '/api/projects/:id/items', ({ id }, b) => store.createItem(id, b.itemType || (b.kind === 'bug' || b.kind === 'debt' ? 'issue' : b.kind), b, 'you'));
-route('PATCH', '/api/projects/:id/items/:item', ({ id, item }, b) => store.updateItem(id, item, b, 'you'));
+route('PATCH', '/api/projects/:id/items/:item', ({ id, item }, b) => {
+  const p = store.getProject(id); const f = p && store.findItem(p, item); const isTask = f && f.kind === 'task';
+  // validating something that was never tested needs a written reason, whichever way the change was made
+  if (isTask && b.stage) { const why = review.stageProblem(f.item, b.stage, b.exemption); if (why) { const e = new Error(why); e.status = 409; throw e; } }
+  const exempt = isTask && b.stage === 'validated' && !['tested', 'validated'].includes(f.item.stage) ? String(b.exemption).trim().slice(0, 1000) : null;
+  const it = store.updateItem(id, item, exempt ? { ...b, appendNote: `Validated without reaching Tested. Reason: ${exempt}` } : b, 'you');
+  if (exempt) { it.history[it.history.length - 1].exemption = exempt; store.logEvent(p, 'task.exemption', `${it.id} validated without reaching Tested: ${exempt}`, 'you', it.id); store.saveProject(p); }
+  attnCache.at = 0; return it;
+});
+
+// ---------- validation queue (lib/review.js) ----------
+// commits linked to tasks: explicit hashes, or "T12" in the subject
+function commitsByTask(p, snap) {
+  const byTask = {};
+  if (snap && !snap.error) for (const c of snap.commits) for (const t of c.tasks) (byTask[t] ||= []).push(c);
+  for (const t of p.tasks) for (const h of t.commits || []) { const c = snap?.commits?.find(x => x.hash.startsWith(h) || x.short === h); if (c && !(byTask[t.id] || []).includes(c)) (byTask[t.id] ||= []).push(c); }
+  return byTask;
+}
+function reviewCtx(id) {
+  const meta = projMeta(id); if (!meta) throw new Error('No such project');
+  const board = store.getProject(id); const snap = gitCache[id];
+  return { meta, board, snap, metrics: store.metrics(board), tests: testsOf(id), live: liveAgents(), by: commitsByTask(board, snap) };
+}
+route('GET', '/api/validation', () => ({ at: Date.now(), tasks: G().projects.flatMap(meta => { const c = reviewCtx(meta.id); return c.board.tasks.filter(t => t.stage === 'tested').map(task => review.summary({ ...c, task, commits: c.by[task.id] || [] })); }) }));
+route('GET', '/api/projects/:id/review/:task', async ({ id, task: tid }) => {
+  const c = reviewCtx(id); const b = c.board; const task = b.tasks.find(t => t.id === tid); if (!task) throw new Error('No such task');
+  const commits = c.by[tid] || []; const s = review.summary({ ...c, task, commits });
+  const sys = b.systems.find(x => x.id === task.systemId); const dir = sys && b.directives.find(x => x.id === sys.directiveId); const master = dir && dir.parentId ? b.directives.find(x => x.id === dir.parentId) : null;
+  // the files of a commit never change, so they are read once
+  const files = new Map(); let filesError = null;
+  for (const x of commits.slice(0, 40)) {
+    try { const r = await gitlib.remember(`files|${c.snap.root}|${x.hash}`, null, () => gitlib.show(c.snap.root, x.hash, { patch: false })); for (const f of r.files) { const o = files.get(f.file) || { file: f.file, add: 0, del: 0 }; o.add += f.add || 0; o.del += f.del || 0; files.set(f.file, o); } }
+    catch (e) { filesError = e.message; }
+  }
+  const run = s.worktree ? c.tests[s.worktree] : null;
+  return { summary: s, task, commits, files: [...files.values()], filesError, gitError: c.snap ? c.snap.error || null : 'Git has not been read yet.', commitsRead: Math.min(40, commits.length),
+    directive: dir ? { id: dir.id, title: dir.title } : null, master: master ? { id: master.id, title: master.title } : null,
+    dependsOn: sys ? (sys.dependsOn || []).map(x => b.systems.find(y => y.id === x)).filter(Boolean).map(x => ({ id: x.id, name: x.name, completion: c.metrics.systems[x.id].completion, blocking: c.metrics.systems[sys.id].blockedBy.includes(x.id) })) : [],
+    issues: b.issues.filter(i => i.taskId === tid || (i.status === 'open' && task.systemId && i.systemId === task.systemId)).map(i => ({ id: i.id, kind: i.kind, severity: i.severity, title: i.title, status: i.status, linked: i.taskId === tid })),
+    related: b.tasks.filter(t => t.id !== tid && t.stage === 'tested' && (c.by[t.id] || []).some(x => s.commits.includes(x.hash))).map(t => ({ id: t.id, title: t.title })),
+    testOutput: run && !run.running ? run.output.slice(-6000) : '' };
+});
+// The user's decision on one task. `updated` is the version they were shown: if the task changed since, they are
+// asked to look again. There is no way to decide on several tasks in one call.
+route('POST', '/api/projects/:id/review/:task', async ({ id, task: tid }, b) => {
+  const p = store.getProject(id); const t = p && p.tasks.find(x => x.id === tid); if (!t) throw new Error('No such task');
+  const d = Object.hasOwn(review.DECISIONS, b.decision) ? review.DECISIONS[b.decision] : null; if (!d) throw new Error('Choose validate, revise or reject.');
+  const stop = m => { const e = new Error(m); e.status = 409; throw e; };
+  if (t.stage !== 'tested') stop(`${tid} is no longer awaiting validation (it is ${t.stage.replace('_', ' ')}).`);
+  if (Number(b.updated) !== t.updated) stop(`${tid} changed while you were reviewing it. Check the latest version, then decide.`);
+  const note = String(b.note || '').trim().slice(0, 4000); if (!note && b.decision !== 'validate') throw new Error('Say what needs to change, so the agent and the record have it.');
+  const it = store.updateItem(id, tid, { stage: d.stage, ...(note ? { appendNote: `${d.word[0].toUpperCase() + d.word.slice(1)}: ${note}` } : {}) }, 'you');
+  Object.assign(it.history[it.history.length - 1], { decision: b.decision, ...(note ? { note } : {}) }); store.saveProject(p); attnCache.at = 0;
+  let sent = null;
+  if (b.decision === 'revise' && b.tell && t.assignee && liveAgents().some(a => a.sessionId === t.assignee)) {
+    try { sent = (await deliverMessage(t.assignee, { text: `[Dandori] The user reviewed ${tid} "${t.title}" and asks for revisions:\n${note}\nThe task is back in progress. Update its stage again when the changes are implemented and tested.` })).delivered || 'queued'; } catch (e) { sent = 'failed: ' + e.message; }
+  }
+  return { task: it, sent };
+});
+// a commit, or a worktree's branch against the base, as a read-only diff
+route('GET', '/api/projects/:id/diff', async ({ id }, b, url) => {
+  const snap = gitCache[id] || await refreshGit(id); if (!snap || snap.error) throw new Error(snap ? snap.error : 'No git data');
+  const commit = url.searchParams.get('commit'), branch = url.searchParams.get('branch');
+  if (commit) { if (!/^[0-9a-f]{4,64}$/i.test(commit)) throw new Error('Not a commit hash'); return gitlib.show(snap.root, commit); }
+  if (!snap.worktrees.some(w => w.branch && w.branch === branch)) throw new Error('No such branch');
+  return gitlib.show(snap.root, `refs/heads/${snap.base}...refs/heads/${branch}`);
+});
+// ---------- attention centre ----------
+route('GET', '/api/attention', () => ({ ...attentionFull(), categories: attn.CATEGORIES, at: Date.now() }));
+route('POST', '/api/attention/ack', (q, b) => {
+  const A = (G().attnAcked ||= {}); const known = G().attnSeen || {};
+  for (const k of [].concat(b.keys || [])) if (b.on === false) delete A[k]; else if (known[k]) A[k] = Date.now();
+  store.saveGlobal(); attnCache.at = 0; return { ok: true };
+});
 route('DELETE', '/api/projects/:id/items/:item', ({ id, item }) => { store.deleteItem(id, item, 'you'); return { ok: true }; });
 route('GET', '/api/projects/:id/docs', ({ id }) => {
   const meta = projMeta(id); if (!meta?.root) return [];
@@ -650,7 +708,8 @@ route('POST', '/api/settings', (q, b) => { if (b.suggestions !== undefined) G().
 route('DELETE', '/api/sessions/:sid/inbox', ({ sid }) => { store.takeInbox(sid); agentCache.at = 0; return { ok: true }; });
 route('GET', '/api/sessions/:sid/handoff', ({ sid }) => ({ brief: agents.handoffBrief(sid) }));
 route('GET', '/api/inbox/:sid', ({ sid }, b, url) => ({ messages: url.searchParams.get('take') ? store.takeInbox(sid) : (G().inbox[sid] || []) }));
-route('POST', '/api/dismiss', (q, b) => { G().dismissed[b.key] = Date.now(); store.saveGlobal(); return { ok: true }; });
+// hide notices, or show them again with on: false
+route('POST', '/api/dismiss', (q, b) => { for (const k of [].concat(b.keys || b.key || [])) if (b.on === false) delete G().dismissed[k]; else G().dismissed[k] = Date.now(); store.saveGlobal(); attnCache.at = 0; return { ok: true }; });
 
 route('POST', '/api/runs', async (q, b) => {
   const meta = b.projectId ? projMeta(b.projectId) : null;

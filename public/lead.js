@@ -118,11 +118,11 @@ function leadPanel(pid) {
       <div class="lh"><span class="lic">${ic('user-cog', 18)}</span>
         <div class="lbl"><b>No lead yet</b><div class="d wrap">Appoint an agent to run this project for you. It finds work on the board, starts agents to do it, reviews what they did and keeps the board up to date.</div></div>
         <button class="btn pri" data-act="leadAppoint" data-pid="${esc(pid)}" ${d.hasRoot ? '' : 'disabled title="Set a project folder first"'}>${ic('user-cog', 14)} Appoint a lead</button></div>
-      <div class="intro">
+      ${localStorage.db_leadintro === 'off' ? '<button type="button" class="lnk small" data-act="leadIntro">What a lead does</button>' : `<div class="intro">
         <div><b>${ic('list-checks', 14)} Finds work</b>Reads tasks, blockers and open bugs, and splits vague work into clear tasks.</div>
         <div><b>${ic('users', 14)} Runs a team</b>Starts and stops agents, each in its own worktree, up to the limit you set.</div>
         <div><b>${ic('eye', 14)} Reviews</b>Checks each result before assigning more. Only you validate tasks.</div>
-      </div>
+      </div><button type="button" class="lnk small" data-act="leadIntro">Hide this explanation</button>`}
       ${d.hasRoot ? '' : '<div class="note">Set a folder for this project in Settings first: the lead works from the project folder.</div>'}
     </div>`;
   }

@@ -11,8 +11,8 @@
   function builtins() {
     const st = S.state; if (!st) return [];
     const ide = !!st.app?.ideMode; const out = [];
-    const nav = [['overview', 'Overview', '#/', 'layout-dashboard'], ['assistant', 'Assistant', '#/assistant', 'message-square-text'], ['agents', 'Agents', '#/agents', 'bot'], ['pipeline', 'Pipeline', '#/pipeline', 'workflow'], ['history', 'History', '#/history', 'history'], ['setup', 'Setup', '#/setup', 'plug'], ['settings', 'Settings', '#/settings', 'settings']];
-    if (ide) nav.splice(3, 0, ['workspace', 'Workspace', '#/workspace', 'code']);
+    const nav = [['overview', 'Overview', '#/', 'layout-dashboard'], ['attention', 'Attention', '#/attention', 'bell'], ['validation', 'Validation queue', '#/validation', 'list-checks'], ['assistant', 'Assistant', '#/assistant', 'message-square-text'], ['agents', 'Agents', '#/agents', 'bot'], ['pipeline', 'Pipeline', '#/pipeline', 'workflow'], ['history', 'History', '#/history', 'history'], ['setup', 'Setup', '#/setup', 'plug'], ['settings', 'Settings', '#/settings', 'settings']];
+    if (ide) nav.splice(5, 0, ['workspace', 'Workspace', '#/workspace', 'code']);
     for (const [id, t, h, i] of nav) out.push({ id: 'go:' + id, title: `Go to ${t}`, group: 'Navigate', icon: i, run: go(h) });
     out.push({ id: 'agent:new', title: 'Create agent', group: 'Agents', icon: 'plus', keys: 'Ctrl+Alt+N', run: () => launchModal({}).catch(fail) });
     out.push({ id: 'assistant:ask', title: 'Ask the Assistant', group: 'Agents', icon: 'message-square-text', run: go('#/assistant/new') });
@@ -38,7 +38,7 @@
       out.push({ id: 'a:handoff:' + a.sessionId, title: `Create handover: ${a.name}`, group: 'Agents', icon: 'rotate-ccw', hint: 'fresh session from a brief', run: act('handoff', { sid: a.sessionId }) });
     }
     const attn = st.attention.filter(x => x.level === 'high').length;
-    out.push({ id: 'attn', title: 'Show what needs attention', group: 'Navigate', icon: 'bell', hint: attn ? `${attn} urgent` : '', run: () => { location.hash = '#/'; } });
+    out.push({ id: 'attn', title: 'Show what needs attention', group: 'Navigate', icon: 'bell', hint: attn ? `${attn} urgent` : '', run: () => { location.hash = '#/attention'; } });
     out.push({ id: 'ui:sidebar', title: 'Toggle sidebar', group: 'View', icon: 'panel-left', keys: '', run: () => { setAppearance({ collapsed: !appearance().collapsed }); window.refreshCollapseIcon && refreshCollapseIcon(); } });
     out.push({ id: 'ui:density', title: appearance().density === 'compact' ? 'Use normal density' : 'Use compact density', group: 'View', icon: 'rows-3', run: () => { setAppearance({ density: appearance().density === 'compact' ? 'normal' : 'compact' }); render(true); } });
     out.push({ id: 'ui:ide', title: ide ? 'Turn off IDE mode' : 'Turn on IDE mode', group: 'View', icon: 'code', hint: 'workspace with editor and terminal', run: () => saveSetting('ideMode', !ide) });
