@@ -393,7 +393,7 @@ function viewOverview() {
   const needYou = ag.filter(a => a.state === 'waiting' || (a.permRequests || []).length).length;
   const heavy = ag.filter(a => a.health?.suggestFresh && a.state !== 'asleep' && !a.replacedBy).length;
   if (!discoverCache) { discoverCache = []; api('GET', '/api/discover').then(d => { discoverCache = d; render(true); }).catch(() => {}); }
-  return `<div class="head"><div><h1>Overview</h1><div class="sub">${st.projects.length} projects · ${ag.length} agents · ${st.attentionTotal ?? st.attention.length} items need attention</div></div><div class="grow"></div>
+  return `<div class="head"><div><h1>Overview</h1><div class="sub">${st.projects.length} projects · ${ag.length} agents · ${st.attentionTotal ?? st.attention.length} items need attention${st.cpu && st.cpu.on && st.cpu.cpu != null ? ` · agents using ${Math.round(st.cpu.cpu)}% CPU (limit ${st.cpu.limit}%)` : ''}</div></div><div class="grow"></div>
     <button class="btn" data-act="addProject">${ic('plus', 14)}Project</button></div>
   <div class="kpis">
     <div class="kpi"><div class="l">Working</div><div class="v ${cnt('working') ? 'work' : ''}">${cnt('working')}</div><div class="s">${cnt('background') ? cnt('background') + ' in background · ' : ''}${cnt('idle')} idle · ${cnt('asleep')} asleep</div></div>
@@ -2164,6 +2164,7 @@ function viewSettings() {
   <h2>Voice input</h2>${voicePanel()}
   <h2>Accounts</h2>${accountsPanel()}
   <h2>Usage budget</h2>${budgetPanel()}
+  ${cpuPanel()}
   <h2>Claude usage</h2><div class="panel">
     ${srow('Show usage in the sidebar', 'Your 5-hour and weekly plan usage, read from the Claude account Claude Code is logged in with.', sw('usage.show', a.usage.show))}
     ${srow('Refresh every', '', `<select data-set="usage.refreshMin" data-num="1" ${a.usage.show ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30].map(m => `<option value="${m}" ${a.usage.refreshMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select>`, 'sub ' + (a.usage.show ? '' : 'off'))}
@@ -2223,6 +2224,19 @@ function remotePanel() {
     ${t.loggedIn && rs.enabled && !t.serving ? `<div class="note">Tailscale isn't publishing Dandori yet. <button class="btn sm" data-act="remoteServe">Try again</button></div>` : ''}
     ${rs.enabled && t.serving ? srow('Pair a phone', 'Shows a QR code. Scan it with the phone (with Tailscale on), tap Pair, then use Share → Add to Home Screen to get the app icon. The code works once and expires in 10 minutes.', '<button class="btn pri" data-act="remotePair">Pair a phone</button>') : ''}
     ${rs.devices.length ? `<div class="srow"><div class="lbl"><b>Paired devices</b>${rs.devices.map(d => `<div class="devrow"><span>${esc(d.name)}</span><span class="faint small">paired ${fmtDay(d.createdAt)} · last used ${ago(d.lastSeen)} ago</span><button class="btn sm ghost danger" data-act="remoteRevoke" data-id="${d.id}">Revoke</button></div>`).join('')}</div></div>` : ''}
+  </div>`;
+}
+// ---------- agent CPU limit (lib/cpulimit.js; Windows only, hidden elsewhere) ----------
+function cpuPanel() {
+  const c = S.state.cpu; if (!c || !c.supported) return '';
+  const now = c.inactive ? 'Not active in this copy of Dandori: only the main one (port 4317) limits agents.' : !c.on ? 'Off: agents and their tests can use the whole PC.'
+    : c.cpu != null ? `Agents are using ${Math.round(c.cpu)}% of the PC now, across ${c.processes} process${c.processes === 1 ? '' : 'es'}.`
+    : c.running ? 'Measuring…' : 'No agents running.';
+  return `<h2>Agent CPU limit</h2><div class="panel">
+    ${srow('Limit agents\' CPU use', 'All agents together, with everything they start (tests, builds, game runs), get at most this share of the PC, and run at lower priority than your own programs. Windows enforces it, so a runaway test slows down instead of freezing the PC.', `<label class="switch"><input type="checkbox" data-act-change="cpuToggle" ${c.on ? 'checked' : ''} aria-label="Limit agents' CPU use"><i></i></label>`)}
+    ${c.on ? srow(`Limit: <span class="num">${c.limit}%</span> of the PC`, esc(now) + (c.groups > 1 ? ' The limit is split between agents started by different programs, so the total stays under it.' : '') + (c.failed ? ` ${c.failed} process${c.failed === 1 ? '' : 'es'} could not be limited.` : ''),
+      `<input type="range" min="10" max="90" step="5" value="${c.limit}" data-act-change="cpuLimit" aria-label="CPU limit in percent" style="width:180px">`) : srow('Now', esc(now), '')}
+    ${c.error && c.on ? `<div class="note">The limiter reported: <span class="mono small">${esc(c.error)}</span></div>` : ''}
   </div>`;
 }
 // ---------- Claude connector: Claude chats and voice calls use Dandori (lib/connector.js; PC only) ----------
@@ -2663,6 +2677,11 @@ document.addEventListener('change', e => {
   if (el.dataset.appear) { const k = el.dataset.appear; setAppearance({ [k]: k === 'scale' ? Number(el.value) : k === 'collapsed' ? el.value === '1' : el.value }); toast('Appearance updated'); render(true); return; }
   if (el.dataset.prod) { api('POST', `/api/sessions/${el.dataset.prod}/prod`, { enabled: el.checked }).then(() => { toast(el.checked ? 'Auto-prod on' : 'Auto-prod off'); poll(); }).catch(fail); }
   if (el.dataset.prodmin) { api('POST', `/api/sessions/${el.dataset.prodmin}/prod`, { minutes: el.value }).then(() => { toast(`Interval set to ${el.value} min`); poll(); }).catch(fail); }
+  if (el.dataset.actChange === 'cpuToggle' || el.dataset.actChange === 'cpuLimit') {
+    const patch = el.dataset.actChange === 'cpuToggle' ? { on: el.checked } : { limit: Number(el.value) };
+    api('POST', '/api/app-settings', { cpu: patch }).then(a => { S.state.app = a; S.state.cpu = { ...S.state.cpu, ...a.cpu }; toast(patch.on === false ? 'CPU limit off' : `Agents limited to ${a.cpu.limit}% of the PC`); render(true); }).catch(e => { fail(e); render(true); });
+    return;
+  }
   if (el.dataset.actChange === 'connectorToggle') {
     el.disabled = true;
     api('POST', '/api/remote/connector/enable', { on: el.checked }).then(r => { cs = r; toast(r.enabled ? 'Claude connector on' : 'Claude connector off'); render(true); }).catch(e => { fail(e); loadConnector(true); });

@@ -18,6 +18,7 @@ const accounts = require('./lib/accounts');
 const providers = require('./lib/providers');
 const remote = require('./lib/remote');
 const connector = require('./lib/connector');
+const cpulimit = require('./lib/cpulimit');
 const updater = require('./lib/update');
 const APP_VERSION = require('./package.json').version;
 const plugins = {}; // feature modules, loaded near the end of this file
@@ -28,20 +29,22 @@ const APP_DEFAULTS = {
   notify: { enabled: true, onlyWhenAway: true, needsYou: true, finished: true, problems: true, usage: true, sound: true },
   usage: { show: true, refreshMin: 5 },
   agentDefaults: { effort: '', ultracode: false },
+  cpu: { on: true, limit: 50 }, // agent CPU limit (lib/cpulimit.js): share of the whole PC for all agents together
 };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 function appSettings() {
   const s = G().appSettings || {};
-  return { ...APP_DEFAULTS, ...s, notify: { ...APP_DEFAULTS.notify, ...(s.notify || {}) }, usage: { ...APP_DEFAULTS.usage, ...(s.usage || {}) }, agentDefaults: { ...APP_DEFAULTS.agentDefaults, ...(s.agentDefaults || {}) }, suggestions: G().suggestions !== false };
+  return { ...APP_DEFAULTS, ...s, notify: { ...APP_DEFAULTS.notify, ...(s.notify || {}) }, usage: { ...APP_DEFAULTS.usage, ...(s.usage || {}) }, agentDefaults: { ...APP_DEFAULTS.agentDefaults, ...(s.agentDefaults || {}) }, cpu: { ...APP_DEFAULTS.cpu, ...(s.cpu || {}) }, suggestions: G().suggestions !== false };
 }
 function saveAppSettings(b) {
   const cur = appSettings(); const pick = (src, def) => Object.fromEntries(Object.keys(def).filter(k => src && src[k] !== undefined).map(k => [k, typeof def[k] === 'number' ? Math.max(1, Math.min(60, Number(src[k]) || def[k])) : !!src[k]]));
   const next = { ...cur, ...pick(b, { closeToTray: true, launchAtStartup: true, startHidden: true, ideMode: true, updateCheck: true }),
     notify: { ...cur.notify, ...pick(b.notify, APP_DEFAULTS.notify) }, usage: { ...cur.usage, ...pick(b.usage, APP_DEFAULTS.usage) },
     agentDefaults: { ...cur.agentDefaults, ...(b.agentDefaults && b.agentDefaults.effort !== undefined ? { effort: EFFORTS.includes(b.agentDefaults.effort) ? b.agentDefaults.effort : '' } : {}), ...(b.agentDefaults && b.agentDefaults.ultracode !== undefined ? { ultracode: !!b.agentDefaults.ultracode } : {}) } };
+  if (b.cpu) next.cpu = { on: b.cpu.on !== undefined ? !!b.cpu.on : cur.cpu.on, limit: b.cpu.limit !== undefined ? cpulimit.clampLimit(b.cpu.limit) : cur.cpu.limit };
   delete next.suggestions; G().appSettings = next;
   if (b.suggestions !== undefined) G().suggestions = !!b.suggestions;
-  store.saveGlobal(); return appSettings();
+  store.saveGlobal(); if (b.cpu) setTimeout(() => cpulimit.sync(), 0); return appSettings();
 }
 const usageNow = () => appSettings().usage.show ? usage.get(appSettings().usage.refreshMin * 60000) : null;
 
@@ -55,6 +58,7 @@ const MCP_PATH = path.join(BIN, 'board-mcp.js');
 fs.mkdirSync(BIN, { recursive: true });
 fs.copyFileSync(path.join(__dirname, 'hooks', 'inbox-hook.js'), HOOK_PATH);
 fs.copyFileSync(path.join(__dirname, 'mcp', 'board-mcp.js'), MCP_PATH);
+if (process.platform === 'win32') fs.copyFileSync(path.join(__dirname, 'lib', 'cpu-helper.ps1'), path.join(BIN, 'cpu-helper.ps1'));
 const G = () => store.global;
 const projMeta = id => G().projects.find(p => p.id === id);
 
@@ -167,12 +171,14 @@ function taskBrief(projectId, taskId) {
 }
 
 // ---------------- tests ----------------
+const testPids = new Set(); // test runs started from the Pipeline page; under the agent CPU limit too
 const testRuns = {}; // key projectId|path -> {running, code, output, at}
 function runTests(projectId, cwd) {
   const meta = projMeta(projectId); if (!meta.testCommand) throw new Error('Set a test command for this project first.');
   const key = projectId + '|' + cwd; if (testRuns[key]?.running) return testRuns[key];
   const tr = testRuns[key] = { running: true, at: Date.now(), output: '', code: null, cwd };
   const proc = spawn(meta.testCommand, { cwd, shell: true, windowsHide: true });
+  testPids.add(proc.pid); proc.on('exit', () => testPids.delete(proc.pid));
   const cap = d => { tr.output = (tr.output + d.toString()).slice(-20000); };
   proc.stdout.on('data', cap); proc.stderr.on('data', cap);
   proc.on('exit', code => {
@@ -327,7 +333,7 @@ function stateRuns() {
   const keep = new Set([...all.filter(r => r.alive), ...ended.slice(0, 30), ...ended.filter(r => pins.includes(r.sessionId))]);
   return all.filter(r => keep.has(r)).map(r => r.lastLog && r.lastLog.text && r.lastLog.text.length > 300 ? { ...r, lastLog: { ...r.lastLog, text: r.lastLog.text.slice(0, 300) } } : r);
 }
-route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, refill: G().refill || {}, budget: budgetView(), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 route('POST', '/api/projects', async (q, b) => {
@@ -1015,6 +1021,9 @@ usage.startSampling(5 * 60000);
 connector.init({ dataDir: store.DATA_DIR, port: PORT, version: APP_VERSION, tsBin: remote.tsBin, agentTool: a => ASSISTANT_TOOLS[a.tool] ? ASSISTANT_TOOLS[a.tool](a.args) : agentTool(a), deliver: deliverMessage, findProject: findProjectId,
   projectNames: () => G().projects.map(p => p.name), projectName: pid => (projMeta(pid) || {}).name || pid,
   leads: pid => liveAgents().filter(a => a.role === 'lead' && a.projectId === pid && !a.replacedBy) });
+
+cpulimit.init({ port: PORT, binDir: BIN, settings: () => appSettings().cpu,
+  rootPids: () => [...liveRuns().filter(r => r.alive && r.pid).map(r => r.pid), ...agentList().map(a => a.pid), ...testPids] });
 
 const ready = new Promise((resolve, reject) => {
   server.once('error', reject);

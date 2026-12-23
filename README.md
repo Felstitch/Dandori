@@ -93,6 +93,10 @@ Dandori can be used from your phone, also away from home, through **Tailscale**:
 
 Every request that comes through Tailscale must carry a paired device's key; everything else is refused. Paired devices are listed in Settings with **Revoke**. Remote access and pairing can only be changed on the PC. The PC has to be on with Dandori running (tray mode is fine). On a phone the layout adapts: a menu button opens the sidebar, and chats, boards and item windows use the full screen.
 
+### Agent CPU limit (Windows)
+
+**Settings → Agent CPU limit** (on by default, 50%). All agents together, with everything they start (test runners, compilers, game builds), get at most that share of the PC's CPU, and run below normal priority, so a runaway test slows down instead of freezing the PC. Windows enforces it with a job object; agents already running are included, and the limit changes immediately. Overview shows current use against the limit. Only the main Dandori (port 4317) applies it, so a sandbox never moves your agents.
+
 ### Talking to Dandori through Claude (voice calls too)
 
 **Settings → Claude connector → Let Claude use Dandori** (off by default) lets Claude chats, including voice calls on the phone, use Dandori: read what agents are doing, read their conversations and boards, add tasks, directives and bugs, and pass an instruction to a project's lead, which acts on it at once.

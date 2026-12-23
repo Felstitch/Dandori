@@ -52,6 +52,7 @@ DANDORI_DIR=<temp dir> PORT=4417 DEVBOARD_HOST_PORT=4419 node server.js
 - `PORT` and `DEVBOARD_HOST_PORT` must both differ from the live ones, or the sandbox will talk to the user's agent host.
 - Screenshots of a running sandbox: `npx electron scripts/_qa/shots.js <outdir> <port>` (pages listed in `scripts/_qa/shots.json`).
 - For interface changes, check the screen at desktop and phone width (839px and below; run `scripts/_qa/mobile.js`), with `density-compact`, `nav-collapsed` and `reduce-motion`, and with empty, loading and error states.
+- The agent CPU limit (`lib/cpulimit.js`) only runs on port 4317, because a sandbox sees the same Claude sessions. Use `DANDORI_FAKE_CPU=1` for screenshots; `DANDORI_CPU_LIMIT=force` only with your own test processes as roots.
 - Stop any sandbox processes you started when you are done.
 
 ## Conventions
