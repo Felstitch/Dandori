@@ -15,6 +15,7 @@
     if (ide) nav.splice(5, 0, ['workspace', 'Workspace', '#/workspace', 'code']);
     for (const [id, t, h, i] of nav) out.push({ id: 'go:' + id, title: `Go to ${t}`, group: 'Navigate', icon: i, run: go(h) });
     if (typeof SET_CATS !== 'undefined') for (const [id, t] of SET_CATS) out.push({ id: 'set:' + id, title: `Settings: ${t}`, group: 'Settings', icon: 'settings', run: go('#/settings/' + id) });
+    out.push({ id: 'agent:killswitch', title: 'Stop everything (kill switch)', group: 'Agents', icon: 'octagon-x', run: () => killSwitch() });
     out.push({ id: 'agent:new', title: 'Create agent', group: 'Agents', icon: 'plus', keys: 'Ctrl+Alt+N', run: () => launchModal({}).catch(fail) });
     out.push({ id: 'assistant:ask', title: 'Ask the Assistant', group: 'Agents', icon: 'message-square-text', run: go('#/assistant/new') });
     out.push({ id: 'project:add', title: 'Add project', group: 'Projects', icon: 'folder-plus', run: () => projectModal() });

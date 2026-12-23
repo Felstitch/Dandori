@@ -2,7 +2,7 @@
 // Run after changing the list: node scripts/build-icons.js
 const fs = require('fs'); const path = require('path');
 const NAMES = ['layout-dashboard', 'message-square-text', 'bot', 'workflow', 'history', 'plug', 'settings', 'plus', 'folder', 'folder-open', 'file', 'file-code', 'file-text',
-  'chevron-right', 'chevron-down', 'chevron-left', 'x', 'check', 'play', 'square', 'pause', 'power', 'mail', 'send', 'paperclip', 'arrow-left', 'arrow-right', 'rotate-ccw', 'refresh-cw',
+  'chevron-right', 'chevron-down', 'chevron-left', 'x', 'check', 'play', 'square', 'pause', 'power', 'mail', 'send', 'paperclip', 'arrow-left', 'arrow-right', 'rotate-ccw', 'refresh-cw', 'octagon-x',
   'arrow-right-left', 'list', 'list-checks', 'terminal', 'search', 'git-branch', 'git-commit-horizontal', 'git-merge', 'git-compare', 'git-pull-request', 'circle-alert', 'triangle-alert', 'info',
   'lock', 'lock-open', 'shield-alert', 'eye', 'external-link', 'copy', 'maximize-2', 'minimize-2', 'panel-left', 'panel-left-close', 'panel-left-open', 'panel-bottom', 'columns-2',
   'command', 'code', 'file-plus', 'folder-plus', 'pencil', 'trash-2', 'save', 'filter', 'layout-grid', 'rows-3', 'user-cog', 'users', 'smartphone', 'bell', 'clock', 'activity',

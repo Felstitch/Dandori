@@ -1027,3 +1027,18 @@ html.nav-collapsed #nav .pinb, html.nav-collapsed #nav .navsep { display: none; 
  html.shell-phone.app-chrome #mbar { -webkit-app-region: drag; padding-right: 150px; } html.shell-phone.app-chrome #mbar > * { -webkit-app-region: no-drag; } 
 
 .riskflag { white-space: nowrap; } .tile .riskflag { letter-spacing: 0; justify-self: start; max-width: 100%; overflow: hidden; }
+
+/* ---------- kill switch (lib/halt.js): "Stop everything" in the top bar and phone bar; #haltbar while held ---------- */
+.killbtn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--s2); border: 1px solid color-mix(in srgb, var(--status-error) 55%, transparent); border-radius: var(--radius-medium); color: var(--status-error-text); font-size: var(--fs-meta); font-weight: 500; white-space: nowrap; }
+.killbtn:hover { background: color-mix(in srgb, var(--status-error) 14%, var(--bg-secondary)); border-color: var(--status-error); }
+.killbtn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+html.shell-phone #mbar .mbtn.kill { color: var(--status-error-text); }
+#haltbar { position: fixed; z-index: 44; left: 0; right: 0; top: var(--topbar-h, 36px); display: flex; align-items: center; gap: var(--s2); padding: 4px var(--s4); background: color-mix(in srgb, var(--status-error) 16%, var(--bg-secondary)); border-bottom: 1px solid color-mix(in srgb, var(--status-error) 50%, transparent); font-size: var(--fs-meta); color: var(--text-primary); }
+#haltbar > .ic { color: var(--status-error-text); flex: none; } #haltbar > span { flex: 1; min-width: 0; }
+html:not(.shell-phone) #haltbar { left: var(--sidebar-w); } html.nav-collapsed:not(.shell-phone) #haltbar { left: var(--sidebar-w-collapsed); }
+html.shell-phone #haltbar { top: calc(var(--mbar-h) + env(safe-area-inset-top)); padding: 4px var(--page-pad); }
+html.shell-phone #haltbar > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.shell-rail #haltbar { right: var(--rail-w); } html.rail-inset #haltbar { right: env(safe-area-inset-right); }
+body.halted #budgetbar { display: none; } /* the kill switch strip takes its place */
+body.halted #view { padding-top: calc(var(--s5) + 30px); }
+html.shell-phone body.halted.immersive .chat { padding-top: 40px; }

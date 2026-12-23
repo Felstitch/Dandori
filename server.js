@@ -24,6 +24,7 @@ const providers = require('./lib/providers');
 const remote = require('./lib/remote');
 const connector = require('./lib/connector');
 const cpulimit = require('./lib/cpulimit');
+const halt = require('./lib/halt');
 const updater = require('./lib/update');
 const APP_VERSION = require('./package.json').version;
 const plugins = {}; // feature modules, loaded near the end of this file
@@ -34,7 +35,7 @@ const APP_DEFAULTS = {
   notify: { enabled: true, onlyWhenAway: true, needsYou: true, finished: true, problems: true, usage: true, sound: true },
   usage: { show: true, refreshMin: 5 },
   agentDefaults: { effort: '', ultracode: false },
-  cpu: { on: true, limit: 50 }, // agent CPU limit (lib/cpulimit.js): share of the whole PC for all agents together
+  cpu: { on: true, limit: 50, cleanup: true }, // agent CPU limit (lib/cpulimit.js): share of the whole PC for all agents together
 };
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 function appSettings() {
@@ -46,7 +47,7 @@ function saveAppSettings(b) {
   const next = { ...cur, ...pick(b, { closeToTray: true, launchAtStartup: true, startHidden: true, ideMode: true, updateCheck: true }),
     notify: { ...cur.notify, ...pick(b.notify, APP_DEFAULTS.notify) }, usage: { ...cur.usage, ...pick(b.usage, APP_DEFAULTS.usage) },
     agentDefaults: { ...cur.agentDefaults, ...(b.agentDefaults && b.agentDefaults.effort !== undefined ? { effort: EFFORTS.includes(b.agentDefaults.effort) ? b.agentDefaults.effort : '' } : {}), ...(b.agentDefaults && b.agentDefaults.ultracode !== undefined ? { ultracode: !!b.agentDefaults.ultracode } : {}) } };
-  if (b.cpu) next.cpu = { on: b.cpu.on !== undefined ? !!b.cpu.on : cur.cpu.on, limit: b.cpu.limit !== undefined ? cpulimit.clampLimit(b.cpu.limit) : cur.cpu.limit };
+  if (b.cpu) next.cpu = { on: b.cpu.on !== undefined ? !!b.cpu.on : cur.cpu.on, limit: b.cpu.limit !== undefined ? cpulimit.clampLimit(b.cpu.limit) : cur.cpu.limit, cleanup: b.cpu.cleanup !== undefined ? !!b.cpu.cleanup : cur.cpu.cleanup !== false };
   delete next.suggestions; G().appSettings = next;
   if (b.suggestions !== undefined) G().suggestions = !!b.suggestions;
   store.saveGlobal(); if (b.cpu) setTimeout(() => cpulimit.sync(), 0); return appSettings();
@@ -215,6 +216,7 @@ const runList = () => liveRuns().filter(r => !isAssistantRun(r));
 const pct0 = x => Math.round((x || 0) * 100) + '%';
 const isAssistantSession = sid => !!(G().assistant && G().assistant.sessions && G().assistant.sessions[sid]);
 async function agentTool({ tool, args = {}, agent, project, cwd }) {
+  { const held = halt.blocked(G, tool); if (held) return { error: held }; } // the kill switch holds every agent
   // map run ids to their session ids
   const run = liveRuns().find(r => r.id === agent);
   const me = (run && run.sessionId) || agent || ('agent@' + path.basename(cwd || '?'));
@@ -324,7 +326,7 @@ function stateRuns() {
   const keep = new Set([...all.filter(r => r.alive), ...ended.slice(0, 30), ...ended.filter(r => pins.includes(r.sessionId))]);
   return all.filter(r => keep.has(r)).map(r => r.lastLog && r.lastLog.text && r.lastLog.text.length > 300 ? { ...r, lastLog: { ...r.lastLog, text: r.lastLog.text.slice(0, 300) } } : r);
 }
-route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, stopAsked: G().stopAsked || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, stopAsked: G().stopAsked || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), halt: halt.view(G), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 const FOLDER_OK = ['ok', 'none', 'notgit'];
@@ -606,10 +608,11 @@ function retireSession(oldSid, newSid) {
 route('POST', '/api/sessions/:sid/shutdown', ({ sid }) => {
   // Ends the agent's process. Its conversation stays on disk and can be resumed later.
   const run = liveRuns().find(r => r.sessionId === sid && r.alive);
-  if (run) { runner.stop(run.id); agentCache.at = 0; return { ok: true }; }
+  if (run) { runner.stop(run.id); agentCache.at = 0; return { ok: true }; } // runner.stop also kills what it started
   const a = liveAgents().find(x => x.sessionId === sid);
   if (!a || !a.pid) throw new Error('That agent is not running.');
   if (a.pid === process.pid) throw new Error('Refusing to stop the dashboard itself.');
+  cpulimit.killOwned(a.pid); // its background jobs too, not only the process tree taskkill sees
   const { execFile } = require('child_process');
   return new Promise((resolve, reject) => {
     const done = err => { agentCache.at = 0; err ? reject(new Error('Could not stop it: ' + err.message)) : resolve({ ok: true }); };
@@ -629,6 +632,7 @@ const PROD_TEXT = mins => `[Dandori auto-prod] You've been idle for about ${mins
 function prodState(sid) { return (G().prods ||= {})[sid] || null; }
 function boardVersion(pid) { const p = pid && store.getProject(pid); return p ? p.events.length + ':' + (p.events.slice(-1)[0]?.at || 0) : '0'; }
 function prodTick() {
+  if (halt.held(G)) return; // the kill switch is on: nothing wakes agents until the user resumes
   const prods = G().prods || {}; let dirty = false;
   for (const [sid, pr] of Object.entries(prods)) {
     if (!pr.enabled) continue;
@@ -883,6 +887,7 @@ route('GET', '/api/usage/history', (q, b, url) => {
 const refill = require('./lib/refill');
 const REFILL_NOTE = '[Dandori] Your usage limit has reset. Continue where you left off; if there is nothing left to do, reply with one line and stop.';
 async function refillTick() {
+  if (halt.held(G)) return;
   const R = G().refill || {}; const sids = Object.keys(R).filter(k => R[k] && R[k].on); if (!sids.length) return;
   let rows = []; try { rows = await usage.accountRows(2 * 60000); } catch { return; }
   const runs = liveRuns(); let dirty = false;
@@ -909,7 +914,7 @@ route('POST', '/api/host/restart', async () => runner.restartHost());
 var hostRestart = { armed: false, since: null, timer: null, calm: 0, waiting: [], phase: null, error: null, last: null };
 const HR_NOTE = '[Dandori] The agent host was restarted to update it. Continue where you left off; if you have nothing to do, reply with one line and stop.';
 async function hostRestartTick() {
-  if (!hostRestart.armed || hostRestart.phase) return;
+  if (!hostRestart.armed || hostRestart.phase || halt.held(G)) return;
   if (Date.now() - hostRestart.since > 2 * 3600000) { Object.assign(hostRestart, { armed: false, error: 'Gave up after 2 hours: agents never were all idle at once.' }); clearInterval(hostRestart.timer); return; }
   await runner.refresh().catch(() => {});
   const alive = liveRuns().filter(r => r.alive);
@@ -930,6 +935,32 @@ async function hostRestartTick() {
   clearInterval(hostRestart.timer); agentCache.at = 0;
 }
 function hostRestartView() { if (!hostRestart) return null; return { armed: hostRestart.armed, since: hostRestart.since, waiting: hostRestart.waiting, phase: hostRestart.phase, error: hostRestart.error, last: hostRestart.last }; }
+// ---------- kill switch (lib/halt.js): stop every agent and everything they started; hold until the user resumes ----------
+route('POST', '/api/kill-switch', async () => {
+  const at = Date.now(); const { execFile } = require('child_process');
+  Object.assign(hostRestart, { armed: false, waiting: [], calm: 0 }); clearInterval(hostRestart.timer);
+  const prev = G().halt || { runs: [], sessions: [] };
+  const runs = liveRuns().filter(r => r.alive); const runSids = new Set(runs.map(r => r.sessionId).filter(Boolean));
+  // Agents this Dandori didn't launch (e.g. Claude app sessions) are ended directly, but only by the main Dandori: a sandbox
+  // sees the same Claude sessions and must never stop the user's real agents (DANDORI_KILL_OTHERS=1: the mock harness).
+  const mainDandori = PORT === 4317 || process.env.DANDORI_KILL_OTHERS === '1';
+  const others = mainDandori ? liveAgents().filter(a => a.pid && a.pid !== process.pid && !runSids.has(a.sessionId)) : [];
+  // hold first, so nothing restarts an agent while they are being stopped
+  G().halt = { at, runs: [...new Set([...(prev.runs || []), ...runs.map(r => r.id)])], sessions: [...new Set([...(prev.sessions || []), ...others.map(a => a.sessionId)])] }; store.saveGlobal();
+  cpulimit.killAll(); // every tracked process and agent root, for 10 s, so respawning loops die too
+  await Promise.all(runs.map(r => runner.stop(r.id).catch(() => {})));
+  for (const a of others) { if (process.platform === 'win32') execFile('taskkill', ['/pid', String(a.pid), '/T', '/F'], { windowsHide: true }, () => {}); else try { process.kill(a.pid, 'SIGTERM'); } catch {} }
+  agentCache.at = 0;
+  return { stopped: runs.length + others.length, runs: runs.length, others: others.length, contained: cpulimit.status().running, halt: halt.view(G) };
+});
+route('POST', '/api/kill-switch/resume', async (q, b) => {
+  const h = G().halt; if (!h) return { resumed: 0, halt: null };
+  delete G().halt; store.saveGlobal();
+  let resumed = 0; const failed = [];
+  if (b && b.resumeAgents) for (const id of h.runs || []) { try { await runner.send(id, halt.resumeNote(h.at)); resumed++; } catch (e) { failed.push(id); } }
+  agentCache.at = 0;
+  return { resumed, failed: failed.length, notResumed: (h.sessions || []).length, halt: null };
+});
 route('GET', '/api/host/restart-when-idle', () => hostRestartView());
 route('POST', '/api/host/restart-when-idle', async (q, b) => {
   clearInterval(hostRestart.timer);
@@ -1133,11 +1164,11 @@ for (const name of ['ide', 'lead']) {
 // OpenRouter has no rolling 5-hour figure; sample each key's total so the meter can show one.
 usage.startSampling(5 * 60000);
 
-connector.init({ dataDir: store.DATA_DIR, port: PORT, version: APP_VERSION, tsBin: remote.tsBin, agentTool: a => ASSISTANT_TOOLS[a.tool] ? ASSISTANT_TOOLS[a.tool](a.args) : agentTool(a), deliver: deliverMessage, findProject: findProjectId,
+connector.init({ dataDir: store.DATA_DIR, port: PORT, version: APP_VERSION, tsBin: remote.tsBin, agentTool: a => ASSISTANT_TOOLS[a.tool] ? ASSISTANT_TOOLS[a.tool](a.args) : agentTool(a), deliver: (sid, b) => halt.held(G) ? Promise.reject(new Error(halt.HELD)) : deliverMessage(sid, b), findProject: findProjectId,
   projectNames: () => G().projects.map(p => p.name), projectName: pid => (projMeta(pid) || {}).name || pid,
   leads: pid => liveAgents().filter(a => a.role === 'lead' && a.projectId === pid && !a.replacedBy) });
 
-cpulimit.init({ port: PORT, binDir: BIN, settings: () => appSettings().cpu,
+cpulimit.init({ port: PORT, binDir: BIN, dataDir: store.DATA_DIR, settings: () => appSettings().cpu, protectPids: () => { const h = runner.status().host; return h && h.pid ? [h.pid] : []; },
   rootPids: () => [...liveRuns().filter(r => r.alive && r.pid).map(r => r.pid), ...agentList().map(a => a.pid), ...testPids] });
 
 const ready = new Promise((resolve, reject) => {

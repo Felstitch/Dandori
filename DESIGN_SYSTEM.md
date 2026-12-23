@@ -374,6 +374,11 @@ The rows above keep the values that applied when each decision was made; the tab
 
 ---
 
+### Kill switch and the held state
+
+- **Stop everything** (`.killbtn`, `#killBtn` in the top bar, `#mKill` in the phone bar, also in the command palette) is the one control that ends every agent and everything they run. It uses the error colour as an outline with `--status-error-text` text and the `octagon-x` icon, always with its label on desktop. It always asks first, through the danger confirmation, and says what will happen and that conversations are kept.
+- While held, `#haltbar` (role `alert`) sits where the budget and offline strips do, tinted with `--status-error`, with the time the switch was pressed and a **Resume** button. It replaces the budget strip while shown (`body.halted`). Resume opens a dialog that can tell the stopped agents what happened; nothing resumes without that explicit step.
+
 ### Usage budget
 
 Settings > Usage budget paces each account's weekly limit (`lib/budget.js`, no model involved): by the end of day d of the weekly window an account may have used d × the daily share (default 14.3%, an even seventh) plus a buffer (default 5%), cumulative, never more than 100%. Each weekly limit is paced separately: Antigravity's Gemini and Claude & GPT groups pause independently, and an agent is judged by the group its model belongs to (Claude and GPT models: Claude & GPT; anything else, including no model chosen: Gemini). Over pace, Dandori refuses new turns on that account or group (launches, prods, lead dispatch, resume notes); the user's own sends and launches ask "Go ahead anyway, just this once?". Running agents finish their turn unless *Interrupt running agents* is on (then they get a carry-on note when it lifts). It lifts by itself when a later day covers the usage. Per account: *Bypass until reset*. A master switch turns it off. While any account is paused, `#budgetbar` (attention colour, pause icon) says which and until when, and the attention feed carries it (so notifications fire). Usage is sampled every 5 minutes into `usage-history.jsonl` in the data folder (kept 180 days) for the History charts.

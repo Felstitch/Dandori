@@ -93,9 +93,17 @@ Dandori can be used from your phone, also away from home, through **Tailscale**:
 
 Every request that comes through Tailscale must carry a paired device's key; everything else is refused. Paired devices are listed in Settings with **Revoke**. Remote access and pairing can only be changed on the PC. The PC has to be on with Dandori running (tray mode is fine). On a phone the layout adapts: a menu button opens the sidebar, and chats, boards and item windows use the full screen.
 
-### Agent CPU limit (Windows)
+### Agent processes: containment, clean-up, kill switch and CPU limit (Windows)
 
-**Settings → Hardware and performance → Agent CPU limit** (on by default, 50%). All agents together, with everything they start (test runners, compilers, game builds), get at most that share of the PC's CPU, and run below normal priority, so a runaway test slows down instead of freezing the PC. Windows enforces it with a job object; agents already running are included, and the limit changes immediately. Overview shows current use against the limit. Only the main Dandori (port 4317) applies it, so a sandbox never moves your agents.
+**Settings → Hardware and performance → Agent processes.**
+
+- **Containment.** Dandori records every process an agent starts, with the agent that owns it. A background loop, wrapper or soak script keeps its owner after the shell that started it has ended, and so does everything it launches later. Process ids are matched with their start time, so a reused id is never mistaken for an agent's process.
+- **Stopping an agent kills everything it started**, not only the processes still under it.
+- **Clean up after agents** (on by default): when an agent ends any other way (crash, host restart, closed in the Claude app), whatever it left running is killed 10 seconds later.
+- **Stop everything** (top bar, phone bar and the command palette): stops every agent and kills every process they started, repeating for 10 seconds so respawning loops die too. Dandori then holds: no auto-prod, no resume after a usage limit, no host-restart resume, and leads and the Claude connector cannot start or message agents. You can still launch and message agents yourself. **Resume** (in the red strip) ends the hold and, if you choose, tells each stopped agent what happened so it checks where it was cut off and carries on.
+- **CPU limit** (on by default, 50%): each agent tree gets at most that share of the PC's CPU and runs below normal priority, so a runaway test slows down instead of freezing the PC. Windows enforces it with job objects. Overview shows current use against the limit.
+
+Only the main Dandori (port 4317) touches agent processes; a sandbox never moves or kills your agents.
 
 ### Talking to Dandori through Claude (voice calls too)
 

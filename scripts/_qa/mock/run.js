@@ -23,7 +23,8 @@ for (const a of agents) {
   fs.writeFileSync(path.join(SESS, k.pid + '.json'), JSON.stringify({ pid: k.pid, sessionId: a.sid, cwd: a.cwd, name: a.name, status: a.status, statusUpdatedAt: a.statusSince, updatedAt: a.statusSince, startedAt: a.startedAt, entrypoint: 'cli' }));
 }
 const env = { ...process.env, DANDORI_DIR: path.join(RUN, 'data'), CLAUDE_CONFIG_DIR: CLAUDE, PORT: String(port), DEVBOARD_HOST_PORT: String(port + 10),
-  DEVBOARD_FAKE_TAILSCALE: 'mock-pc.example.ts.net', DANDORI_FAKE_CPU: '1', DANDORI_CONNECTOR_PORT: String(port + 100) };
+  DEVBOARD_FAKE_TAILSCALE: 'mock-pc.example.ts.net', DANDORI_FAKE_CPU: '1', DANDORI_KILL_OTHERS: '1', // the mock's agents are placeholders, safe to stop
+  DANDORI_CONNECTOR_PORT: String(port + 100) };
 delete env.DANDORI_CPU_LIMIT;
 const srv = spawn(process.execPath, [path.join(app, 'server.js')], { cwd: app, env, stdio: 'inherit' });
 const end = () => { for (const k of kids) try { k.kill(); } catch {} try { srv.kill(); } catch {} process.exit(0); };

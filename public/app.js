@@ -163,6 +163,29 @@ function renderBudgetBar() {
   const html = `${ic('pause', 14)}<span title="${msg}">${msg}</span><a class="btn sm" href="#/settings/usage">Details</a>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
+// ---------- kill switch (lib/halt.js): stop every agent and everything they run; held until Resume ----------
+async function killSwitch() {
+  const n = (S.state && S.state.agents || []).length;
+  if (!await confirmBox('Stop everything?', `This stops ${n ? 'all ' + n + ' agent' + (n === 1 ? '' : 's') : 'every agent'} and kills everything agents are running: tests, builds, background jobs and game runs. Nothing restarts on its own until you press Resume. Conversations are kept.`, 'Stop everything', true)) return;
+  try { const r = await api('POST', '/api/kill-switch'); S.state.halt = r.halt; toast(`Stopped ${r.stopped} agent${r.stopped === 1 ? '' : 's'} and their processes`); await poll(); render(true); } catch (e) { fail(e); }
+}
+async function haltResume() {
+  const h = S.state.halt; if (!h) return;
+  modal(`<h3>Resume</h3><p class="muted">Automatic prods, resume-after-limit and lead actions start again.</p>
+    ${h.runs ? `<label class="chk"><input type="checkbox" id="haltTell" checked> Tell the ${h.runs} stopped agent${h.runs === 1 ? '' : 's'} what happened, so ${h.runs === 1 ? 'it checks where it was cut off and carries' : 'they check where they were cut off and carry'} on</label>` : ''}
+    ${h.sessions ? `<p class="faint small">${h.sessions} agent${h.sessions === 1 ? '' : 's'} not started by Dandori (for example in the Claude app) ${h.sessions === 1 ? 'was' : 'were'} also stopped. Continue ${h.sessions === 1 ? 'it' : 'them'} where ${h.sessions === 1 ? 'it was' : 'they were'} started, or send ${h.sessions === 1 ? 'it' : 'them'} a message here.</p>` : ''}
+    <div class="acts"><button class="btn ghost" data-act="closeModal">Cancel</button><button class="btn pri" data-act="haltResumeGo">${ic('play', 14)}Resume</button></div>`);
+}
+function renderHaltBar() {
+  const h = S.state && S.state.halt; let el = $('#haltbar');
+  if (!h) { if (el) el.remove(); document.body.classList.remove('halted'); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'haltbar'; el.setAttribute('role', 'alert'); document.body.appendChild(el); }
+  document.body.classList.add('halted');
+  const t = new Date(h.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  const msg = `Everything is stopped (kill switch at ${t}). Nothing wakes, resumes or starts agents on its own until you resume.`;
+  const html = `${ic('octagon-x', 14)}<span title="${esc(msg)}">${esc(msg)}</span><button type="button" class="btn sm" data-act="haltResume">${ic('play', 13)}Resume</button>`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
 function renderStale() {
   let el = $('#stale');
   if (!S.lostAt) { if (el) el.remove(); document.documentElement.style.removeProperty('--stale-h'); return; }
@@ -278,6 +301,8 @@ function initShell() {
   // the edge rail's top group mirrors the top bar (shown instead of it in rail profiles)
   $('#rBack').innerHTML = ic('arrow-left', 20); $('#rBack').addEventListener('click', goBack);
   $('#rAssist').innerHTML = ic('message-square-text', 20); $('#rLaunch').innerHTML = ic('plus', 20); $('#rLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
+  $('#killBtn').innerHTML = ic('octagon-x', 14) + '<span>Stop everything</span>'; $('#killBtn').onclick = () => killSwitch();
+  $('#mKill').innerHTML = ic('octagon-x', 21); $('#mKill').onclick = () => killSwitch();
   $('#mLaunch').innerHTML = ic('plus', 22); $('#mLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
 }
 // the sidebar's right edge: drag, or arrow keys when focused; the width is kept on this device
@@ -395,7 +420,7 @@ function renderNav() {
   $('#gear').classList.toggle('on', S.route.view === 'settings');
   const ide = !!st.app?.ideMode; $('#navWorkspace').hidden = !ide; $('#idebadge').hidden = !ide;
   if (st.version) $('#ver').textContent = 'v' + st.version.replace(/\.0$/, '');
-  renderUsageNav(); renderCrumbs(); renderUpdateBar(); renderMobileShell(); renderBudgetBar();
+  renderUsageNav(); renderCrumbs(); renderUpdateBar(); renderMobileShell(); renderBudgetBar(); renderHaltBar();
   const high = st.attention.filter(a => a.level === 'high').length;
   $('#navAttn').textContent = high || ''; $('#navAttn').title = high ? `${high} urgent, not acknowledged` : '';
   const risky = st.agents.filter(isBypass); const rb = $('#riskbadge'); rb.hidden = !risky.length;
@@ -1929,7 +1954,7 @@ const SET_CATS = [
   ['agents', 'Agent behaviour', 'What new agents start with, and how you talk to them.'],
   ['providers', 'Model providers', 'The accounts agents can run on.'],
   ['usage', 'Usage and budgets', 'Plan usage, and pausing agents that use it too fast.'],
-  ['hardware', 'Hardware and performance', 'How much of this PC agents may use.'],
+  ['hardware', 'Hardware and performance', 'How much of this PC agents may use, and cleaning up what they leave running.'],
   ['security', 'Permissions and security', 'What agents may do without asking, and what can reach Dandori.'],
   ['remote', 'Phone and remote access', 'Use Dandori from your phone, and manage paired devices.'],
   ['connectors', 'Integrations and connectors', 'Other apps that can use Dandori.'],
@@ -2059,7 +2084,7 @@ function viewSettings() {
     ${srow('Only when Dandori is in the background', "Skip notifications while you're looking at the Dandori window. The taskbar button still flashes.", sw('notify.onlyWhenAway', n.onlyWhenAway), 'sub ' + nOff)}
     ${srow('Play a sound', '', sw('notify.sound', n.sound), 'sub ' + nOff)}
   </div>`],
-    ['hardware', 'Agent CPU limit', cpuPanel()],
+    ['hardware', 'Agent processes', cpuPanel()],
     ['hardware', 'Agent host', hostPanel()],
     ['security', 'Agents and their permissions', permissionsPanel()],
     ['security', 'What can reach Dandori', exposurePanel()],
@@ -2113,9 +2138,10 @@ function cpuPanel() {
     : c.cpu != null ? `Agents are using ${Math.round(c.cpu)}% of the PC now, across ${c.processes} process${c.processes === 1 ? '' : 'es'}.`
     : c.running ? 'Measuring…' : 'No agents running.';
   return `<div class="panel">
-    ${srow('Limit agents\' CPU use', 'All agents together, with everything they start (tests, builds, game runs), get at most this share of the PC, and run at lower priority than your own programs. Windows enforces it, so a runaway test slows down instead of freezing the PC.', `<label class="switch"><input type="checkbox" data-act-change="cpuToggle" ${c.on ? 'checked' : ''} aria-label="Limit agents' CPU use"><i></i></label>`)}
-    ${c.on ? srow(`Limit: <span class="num">${c.limit}%</span> of the PC`, esc(now) + (c.groups > 1 ? ' The limit is split between agents started by different programs, so the total stays under it.' : '') + (c.failed ? ` ${c.failed} process${c.failed === 1 ? '' : 'es'} could not be limited.` : ''),
+    ${srow('Limit agents\' CPU use', 'Each agent, with everything it starts (tests, builds, game runs), gets at most this share of the PC, and agents run at lower priority than your own programs. Windows enforces it, so a runaway test slows down instead of freezing the PC.', `<label class="switch"><input type="checkbox" data-act-change="cpuToggle" ${c.on ? 'checked' : ''} aria-label="Limit agents' CPU use"><i></i></label>`)}
+    ${c.on ? srow(`Limit: <span class="num">${c.limit}%</span> of the PC`, esc(now) + '' + (c.failed ? ` ${c.failed} process${c.failed === 1 ? '' : 'es'} could not be limited.` : ''),
       `<input type="range" min="10" max="90" step="5" value="${c.limit}" data-act-change="cpuLimit" aria-label="CPU limit in percent" style="width:180px">`) : srow('Now', esc(now), '')}
+    ${srow('Clean up after agents', 'Dandori tracks every process an agent starts, also background jobs whose own shell has ended. Stopping an agent kills all of them, and when an agent ends any other way (crash, closed in the Claude app) what it left running is killed after 10 seconds.' + (c.owned != null ? ` Tracking ${c.owned} process${c.owned === 1 ? '' : 'es'} now${c.orphans ? `, ${c.orphans} left by agents that ended` : ''}; ${c.killed || 0} cleaned up since Dandori started.` : ''), `<label class="switch"><input type="checkbox" data-act-change="cpuCleanup" ${c.cleanup !== false ? 'checked' : ''} aria-label="Clean up after agents"><i></i></label>`)}
     ${c.error && c.on ? `<div class="note">The limiter reported: <span class="mono small">${esc(c.error)}</span></div>` : ''}
   </div>`;
 }
@@ -2469,6 +2495,8 @@ const ACT = {
   reloadItem() { const o = S.openItem; if (o && o.pending) itemModal(o.kind, o.pending); },
   async asNew() { S.state.assistantCurrent = null; await api('POST', '/api/assistant/current', { sessionId: null }).catch(() => {}); closeChat(); location.hash = '#/assistant/new'; },
   remoteRefresh() { loadRemote(true); },
+  haltResume() { haltResume(); },
+  async haltResumeGo() { const tell = !!($('#haltTell') && $('#haltTell').checked); try { const r = await api('POST', '/api/kill-switch/resume', { resumeAgents: tell }); closeModal(); S.state.halt = null; toast(tell ? `Resumed; told ${r.resumed} agent${r.resumed === 1 ? '' : 's'} what happened${r.failed ? ` (${r.failed} could not be reached)` : ''}` : 'Resumed'); await poll(); render(true); } catch (e) { fail(e); } },
   async connectorCopy() { try { await navigator.clipboard.writeText((await api('POST', '/api/remote/connector/reveal')).url); toast('Address copied. Paste it only into Claude.'); } catch (e) { fail(e); } },
   async connectorReveal() { if (csUrl) return connectorHide(); try { csUrl = (await api('POST', '/api/remote/connector/reveal')).url; clearTimeout(csHide); csHide = setTimeout(connectorHide, 60000); render(true); } catch (e) { fail(e); } },
   async connectorRotate() { if (!await confirmBox('Make a new connector address?', 'The current address stops working at once. You will need to paste the new one into Claude\'s connector settings.', 'New address', true)) return; try { const r = await api('POST', '/api/remote/connector/rotate'); if (!r.rotated) throw new Error('This Dandori version did not confirm the change.'); connectorHide(); cs = { ...r, note: null }; toast('New address made. The old one no longer works.'); render(true); } catch (e) { fail(new Error('The address was not replaced: ' + e.message)); } },
@@ -2587,9 +2615,9 @@ document.addEventListener('change', e => {
   if (el.dataset.appear) { const k = el.dataset.appear; setAppearance({ [k]: k === 'scale' ? Number(el.value) : k === 'collapsed' ? el.value === '1' : el.value }); toast('Appearance updated'); render(true); return; }
   if (el.dataset.prod) { api('POST', `/api/sessions/${el.dataset.prod}/prod`, { enabled: el.checked }).then(() => { toast(el.checked ? 'Auto-prod on' : 'Auto-prod off'); poll(); }).catch(fail); }
   if (el.dataset.prodmin) { api('POST', `/api/sessions/${el.dataset.prodmin}/prod`, { minutes: el.value }).then(() => { toast(`Interval set to ${el.value} min`); poll(); }).catch(fail); }
-  if (el.dataset.actChange === 'cpuToggle' || el.dataset.actChange === 'cpuLimit') {
-    const patch = el.dataset.actChange === 'cpuToggle' ? { on: el.checked } : { limit: Number(el.value) };
-    api('POST', '/api/app-settings', { cpu: patch }).then(a => { S.state.app = a; S.state.cpu = { ...S.state.cpu, ...a.cpu }; toast(patch.on === false ? 'CPU limit off' : `Agents limited to ${a.cpu.limit}% of the PC`); render(true); }).catch(e => { fail(e); render(true); });
+  if (el.dataset.actChange === 'cpuToggle' || el.dataset.actChange === 'cpuLimit' || el.dataset.actChange === 'cpuCleanup') {
+    const patch = el.dataset.actChange === 'cpuToggle' ? { on: el.checked } : el.dataset.actChange === 'cpuCleanup' ? { cleanup: el.checked } : { limit: Number(el.value) };
+    api('POST', '/api/app-settings', { cpu: patch }).then(a => { S.state.app = a; S.state.cpu = { ...S.state.cpu, ...a.cpu }; toast(patch.cleanup !== undefined ? (patch.cleanup ? 'Clean-up after agents on' : 'Clean-up after agents off') : patch.on === false ? 'CPU limit off' : `Agents limited to ${a.cpu.limit}% of the PC`); render(true); }).catch(e => { fail(e); render(true); });
     return;
   }
   if (el.dataset.actChange === 'connectorToggle') {

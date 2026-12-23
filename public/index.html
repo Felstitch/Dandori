@@ -40,11 +40,12 @@
   <div class="crumbs" id="crumbs"></div>
   <div class="updbar" id="updbar" hidden></div>
   <button class="cmdk" id="cmdk" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></button>
+  <button class="killbtn" id="killBtn" type="button" title="Stop every agent and kill everything they are running" aria-label="Stop everything"></button>
   <a class="riskbadge" id="riskbadge" href="#/settings/security" hidden></a>
   <a class="idebadge" id="idebadge" href="#/workspace" title="IDE mode is on: open the workspace" hidden>IDE</a>
 </header>
 <header id="mbar"><button id="mBack" type="button" aria-label="Back" title="Back" hidden></button>
-  <a class="mtitle" href="#/" id="mtitle">dandori</a><span class="mconn" id="mConn" hidden></span><a class="mbtn" href="#/assistant" aria-label="Assistant" title="Assistant" id="mAssist"></a><button class="mbtn" id="mLaunch" type="button" aria-label="New agent" title="New agent"></button></header>
+  <a class="mtitle" href="#/" id="mtitle">dandori</a><span class="mconn" id="mConn" hidden></span><a class="mbtn" href="#/assistant" aria-label="Assistant" title="Assistant" id="mAssist"></a><button class="mbtn kill" id="mKill" type="button" aria-label="Stop everything" title="Stop everything"></button><button class="mbtn" id="mLaunch" type="button" aria-label="New agent" title="New agent"></button></header>
 <div id="navback"></div>
 <aside id="nav">
   <div class="brand"><span id="brandMark"></span><a class="wm" href="#/">dandori</a><span class="ver" id="ver"></span>
