@@ -20,7 +20,8 @@ document.addEventListener('scroll', e => { const k = e.target && e.target.datase
 const agentNameOf = sid => !sid ? '' : (S.state.agents.find(a => a.sessionId === sid) || {}).name || (S.state.labels || {})[sid] || ((S.state.runs || []).find(r => r.sessionId === sid) || {}).name || sid.slice(0, 8);
 const itemBtn = (id, text, title = '') => `<button type="button" class="tag lnkb" data-act="editItem" data-id="${esc(id)}" title="${esc(title || 'Open ' + id)}">${esc(text || id)}</button>`;
 const recOpt = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('');
-const recSearch = (key, val, ph) => `<input type="search" class="recq" data-rf="${key}" value="${esc(val)}" placeholder="${esc(ph)}" aria-label="${esc(ph)}">`;
+const recSearch = (key, val, ph) => `<input type="search" class="recq" data-rf="${key}" value="${esc(val)}" placeholder="${esc(ph)}" aria-label="${esc(ph)}"><button type="button" class="btn recf" data-r="recFilters" aria-expanded="${recFOpen}">${ic('filter', 15)}Filters</button>`;
+let recFOpen = false; // phones keep the filters behind this button
 const recSel = (key, val, label, list) => `<select data-rf="${key}" aria-label="${esc(label)}" title="${esc(label)}">${recOpt(list, val)}</select>`;
 const recDay = t => { const d = new Date(t), n = new Date(); d.setHours(0, 0, 0, 0); n.setHours(0, 0, 0, 0); const k = Math.round((n - d) / 86400000); return k === 0 ? 'Today' : k === 1 ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
 const recDate = v => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
@@ -105,13 +106,13 @@ function dirCoverage(b) {
 }
 
 function pDirectives(d, meta) {
-  const b = d.board; if (!b.directives.length) return `<div class="recbar"><span class="grow"></span><button class="btn" data-act="import">Import from docs</button><button class="btn pri" data-act="newItem" data-kind="directive">${ic('plus', 14)}Master directive</button></div>${emptyBoard(meta)}`;
+  const b = d.board; if (!b.directives.length) return `<div class="recbar ${recFOpen ? 'fopen' : ''}"><span class="grow"></span><button class="btn" data-act="import">Import from docs</button><button class="btn pri" data-act="newItem" data-kind="directive">${ic('plus', 14)}Master directive</button></div>${emptyBoard(meta)}`;
   const q = RD.q.trim().toLowerCase(); const hit = x => !q || [x.id, x.title, x.body].some(v => String(v || '').toLowerCase().includes(q));
   const roots = b.directives.filter(x => !x.parentId || !b.directives.some(y => y.id === x.parentId));
   const shown = roots.filter(x => hit(x) || b.directives.some(y => y.parentId === x.id && hit(y)));
   let sel = b.directives.find(x => x.id === RD.sel[meta.id]) || shown.find(x => (x.status || 'active') === 'active') || shown[0] || roots[0];
   const cov = dirCoverage(b); const gaps = cov.missing.length + cov.bare.length + cov.loose.length;
-  const bar = `<div class="recbar"><div class="seg" role="group" aria-label="Directives view"><button class="btn sm ${RD.page === 'list' ? 'on' : ''}" data-r="dirPage" data-v="list" aria-pressed="${RD.page === 'list'}">Directives</button><button class="btn sm ${RD.page === 'cov' ? 'on' : ''}" data-r="dirPage" data-v="cov" aria-pressed="${RD.page === 'cov'}">Coverage <span class="num faint">${gaps}</span></button></div>
+  const bar = `<div class="recbar ${recFOpen ? 'fopen' : ''}"><div class="seg" role="group" aria-label="Directives view"><button class="btn sm ${RD.page === 'list' ? 'on' : ''}" data-r="dirPage" data-v="list" aria-pressed="${RD.page === 'list'}">Directives</button><button class="btn sm ${RD.page === 'cov' ? 'on' : ''}" data-r="dirPage" data-v="cov" aria-pressed="${RD.page === 'cov'}">Coverage <span class="num faint">${gaps}</span></button></div>
     ${RD.page === 'list' ? recSearch('dq', RD.q, 'Search titles, text and ids') : ''}<span class="grow"></span>
     <button class="btn" data-act="import">Import from docs</button><button class="btn pri" data-act="newItem" data-kind="directive">${ic('plus', 14)}Master directive</button></div>`;
   if (RD.page === 'cov') return bar + dirCoverageHtml(b, cov);
@@ -230,7 +231,7 @@ function sgEdge(a, z) {
   const rt = z.x > a.x; const x1 = a.x + (rt ? NW : 0), x2 = z.x + (rt ? 0 : NW), y1 = a.y + NH / 2, y2 = z.y + NH / 2, mx = (x1 + x2) / 2; return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
 }
 function sgSvg(b, m, M, pid) {
-  const G = sgLayout(b, M); SG.size = { w: G.w, h: G.h }; const sel = M.by[SG.sel[pid]] ? SG.sel[pid] : null; const up = sel ? sgReach(sel, M.deps) : null, dn = sel ? sgReach(sel, M.used) : null;
+  const G = sgLayout(b, M); SG.size = { w: G.w, h: G.h }; SG.pos = G.pos; const sel = M.by[SG.sel[pid]] ? SG.sel[pid] : null; const up = sel ? sgReach(sel, M.deps) : null, dn = sel ? sgReach(sel, M.used) : null;
   const crit = SG.crit ? new Set(M.crit) : null; const inSel = id => !sel || id === sel || up.has(id) || dn.has(id);
   const critEdge = (s, x) => crit && crit.has(s) && crit.has(x) && M.crit.indexOf(s) === M.crit.indexOf(x) + 1;
   let edges = '', nodes = '';
@@ -257,9 +258,15 @@ function sgSvg(b, m, M, pid) {
 const sgApply = () => { const s = $('#sgraph'), g = $('#sgroot'); if (!s || !g) return; const v = SG.view[s.dataset.pid]; g.setAttribute('transform', `translate(${v.x},${v.y}) scale(${v.k})`); const z = $('#sgzoom'); if (z) z.textContent = Math.round(v.k * 100) + '%'; };
 function sgFit(min = .2) { const s = $('#sgraph'); if (!s || !s.clientWidth) return; const { w, h } = SG.size; const k = Math.max(min, Math.min(1.25, s.clientWidth / w, s.clientHeight / h)); SG.view[s.dataset.pid] = { k, x: Math.max(0, (s.clientWidth - w * k) / 2), y: Math.max(0, (s.clientHeight - h * k) / 2) }; sgApply(); }
 function sgZoom(f, cx, cy) { const s = $('#sgraph'); if (!s) return; const v = SG.view[s.dataset.pid]; const k = Math.max(.2, Math.min(3, v.k * f)); if (cx == null) { cx = s.clientWidth / 2; cy = s.clientHeight / 2; } v.x = cx - (cx - v.x) * k / v.k; v.y = cy - (cy - v.y) * k / v.k; v.k = k; sgApply(); }
+// Opening the details narrows the graph: move a newly selected system back into view, once.
+function sgReveal() {
+  const s = $('#sgraph'); if (!s || !s.clientWidth) return; const pid = s.dataset.pid, id = SG.sel[pid] || null; if (SG.seen === pid + id) return; SG.seen = pid + id;
+  const p = id && SG.pos[id]; if (!p) return; const v = SG.view[pid], m = 16; const shift = (at, len, max) => at < m ? m - at : at + len > max - m ? Math.max(m - at, max - m - at - len) : 0;
+  v.x += shift(p.x * v.k + v.x, NW * v.k, s.clientWidth); v.y += shift(p.y * v.k + v.y, NH * v.k, s.clientHeight); sgApply();
+}
 // Wire the graph after each redraw: drag to pan, Ctrl+wheel to zoom (plain wheel too in full screen).
 function sgAttach() {
-  const s = $('#sgraph'); if (s.dataset.on) return; s.dataset.on = 1; if (!SG.view[s.dataset.pid]) sgFit(.6); else sgApply();
+  const s = $('#sgraph'); if (s.dataset.on) return; s.dataset.on = 1; if (!SG.view[s.dataset.pid]) sgFit(.6); else sgApply(); sgReveal();
   s.addEventListener('wheel', e => { if (!e.ctrlKey && !SG.full) return; e.preventDefault(); const r = s.getBoundingClientRect(); sgZoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
   s.addEventListener('pointerdown', e => {
     if (e.button) return; const v = SG.view[s.dataset.pid], x0 = e.clientX, y0 = e.clientY, ox = v.x, oy = v.y; let moved = false;
@@ -291,7 +298,7 @@ function pSystems(d, meta) {
     <div class="sgmain ${sel ? 'has' : ''}">${sgSvg(b, m, M, meta.id)}${sel ? sysDetail(d, meta, M, sel) : ''}</div>
     <div class="legend sglegend"><span class="muted">${SG.mode === 'dep' ? 'Arrows point from a system to what it needs.' : 'Arrows point from a prerequisite to what can follow it.'} Drag to move, ${SG.full ? 'scroll' : 'Ctrl+scroll'} to zoom.</span>${legend2}</div>
     ${SG.crit && M.crit.length ? `<div class="note">Estimated critical path: ${M.crit.map(i => esc(M.by[i].name)).join(' → ')}, ${hrs(M.critH)} of remaining work. It adds up task estimates (2 h when nobody set one) as if each system were finished before the next starts.${M.noEst.length ? ` ${M.noEst.length} system${M.noEst.length > 1 ? 's have' : ' has'} no estimated tasks and count${M.noEst.length > 1 ? '' : 's'} as 0 h.` : ''}${M.cyc.size ? ` ${M.cyc.size} systems in a dependency cycle are left out.` : ''}</div>` : M.cyc.size ? `<div class="note">Dependency cycle: ${[...M.cyc].map(i => esc(M.by[i].name)).join(', ')} depend on each other.</div>` : ''}</div>`;
-  return `<div class="recbar"><span class="muted">Select a system to see what it needs and what depends on it.</span><span class="grow"></span><button class="btn pri" data-act="newItem" data-kind="system">${ic('plus', 14)}System</button></div>${graph}${sysTable(d, meta, M)}`;
+  return `<div class="recbar ${recFOpen ? 'fopen' : ''}"><span class="muted">Select a system to see what it needs and what depends on it.</span><span class="grow"></span><button class="btn pri" data-act="newItem" data-kind="system">${ic('plus', 14)}System</button></div>${graph}${sysTable(d, meta, M)}`;
 }
 function sysTable(d, meta, M) {
   const b = d.board, m = d.metrics; const q = SG.q.trim().toLowerCase(); const dirOf = s => b.directives.find(y => y.id === s.directiveId); const num = id => Number(id.slice(1));
@@ -299,7 +306,7 @@ function sysTable(d, meta, M) {
   const list = b.systems.filter(s => (!q || [s.id, s.name, s.description, (dirOf(s) || {}).title].some(v => String(v || '').toLowerCase().includes(q))) && (SG.show === 'all' || (SG.show === 'blocked' ? m.systems[s.id].blockedBy.length : SG.show === 'open' ? m.systems[s.id].completion < .999 : m.systems[s.id].openBugs + m.systems[s.id].openDebt)))
     .sort((a, z) => { const x = key(a), y = key(z); return (x < y ? -1 : x > y ? 1 : num(a.id) - num(z.id)) * SG.dir; });
   const th = (k, l, c = '') => `<th class="${c}" aria-sort="${SG.sort === k ? (SG.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" class="thb" data-r="sysSort" data-v="${k}">${l}${SG.sort === k ? ic(SG.dir > 0 ? 'chevron-down' : 'chevron-right', 11) : ''}</button></th>`;
-  return `<h2>All systems <span class="cnt">${list.length === b.systems.length ? list.length : `${list.length} of ${b.systems.length}`}</span></h2><div class="recbar">${recSearch('sq', SG.q, 'Search systems')}${recSel('sshow', SG.show, 'Show', [['all', 'All systems'], ['blocked', 'Blocked'], ['open', 'Unfinished'], ['bugs', 'With open bugs or debt']])}</div>
+  return `<h2>All systems <span class="cnt">${list.length === b.systems.length ? list.length : `${list.length} of ${b.systems.length}`}</span></h2><div class="recbar ${recFOpen ? 'fopen' : ''}">${recSearch('sq', SG.q, 'Search systems')}${recSel('sshow', SG.show, 'Show', [['all', 'All systems'], ['blocked', 'Blocked'], ['open', 'Unfinished'], ['bugs', 'With open bugs or debt']])}</div>
   <div class="panel rectab"><table class="t systab"><thead><tr>${th('id', 'Id')}${th('name', 'System')}${th('dir', 'Directive')}${th('done', 'Progress', 'n')}${th('left', 'Left', 'n')}<th>Depends on</th>${th('bugs', 'Bugs / debt', 'n')}<th>Agents</th></tr></thead><tbody>
   ${list.map(s => { const x = m.systems[s.id], dir = dirOf(s), open = SG.open.has(s.id), long = (s.description || '').length > 110; const ags = d.agents.filter(a => b.tasks.some(t => t.systemId === s.id && t.assignee === a.sessionId));
     return `<tr class="${SG.sel[meta.id] === s.id ? 'on' : ''}"><td><span class="id">${s.id}</span></td><td class="wide"><button type="button" class="lnkb" data-r="sysSel" data-id="${s.id}" title="Show in the graph"><b>${esc(s.name)}</b></button>${x.blockedBy.length ? ' <span class="tag c" style="--c:var(--status-blocked-text)">Blocked</span>' : ''}${s.description ? `<div class="faint small sysdsc ${open ? 'open' : ''}">${esc(s.description)}</div>${long ? `<button type="button" class="lnkb small" data-r="sysOpen" data-id="${s.id}" aria-expanded="${open}">${open ? 'Show less' : 'Show all'}</button>` : ''}` : ''}</td>
@@ -342,7 +349,7 @@ function pCommits(d, meta) {
     body = g.length ? g.map(([t, cs]) => { const open = RC.tasks.has(t.id); const real = cs.filter(c => !c.merge && !c.copyOf).length; return `<div class="panel ctask"><div class="cthd"><button type="button" class="iconbtn" data-r="ctOpen" data-id="${t.id}" aria-expanded="${open}" title="${open ? 'Collapse' : 'Expand'}">${ic(open ? 'chevron-down' : 'chevron-right', 14)}</button>${itemBtn(t.id, t.id, t.title)}<b class="t">${esc(t.title)}</b><span class="faint small">${real} commit${real === 1 ? '' : 's'}${cs.length > real ? `, ${cs.length - real} merge or copy` : ''}</span>${stageTag(t.stage)}</div>${open ? cs.map(row).join('') : ''}</div>`; }).join('') + `<p class="faint small">A commit that names several tasks is listed under each, but counted once above. ${loose} commit${loose === 1 ? ' is' : 's are'} not linked to a task.</p>`
       : `<div class="empty small"><b>No commits linked yet</b>A commit whose message names a task id, such as <span class="mono">T4: …</span>, links automatically. Agents can also record hashes on a task.</div>`;
   } else { const lim = REC.limit.com || 80; let day = ''; body = `<div class="panel clist">${list.slice(0, lim).map(c => { const k = recDay(at(c)); const h = k !== day ? `<div class="hsday">${k}</div>` : ''; day = k; return h + row(c); }).join('')}</div>${recMore('com', lim, list.length)}`; }
-  return `<div class="recbar"><div class="seg" role="group" aria-label="Commits view">${[['all', 'All commits'], ['task', 'By task']].map(([k, l]) => `<button class="btn sm ${RC.view === k ? 'on' : ''}" data-r="cView" data-v="${k}" aria-pressed="${RC.view === k}">${l}</button>`).join('')}</div>${recSearch('cq', RC.q, 'Search message, hash, author, branch')}
+  return `<div class="recbar ${recFOpen ? 'fopen' : ''}"><div class="seg" role="group" aria-label="Commits view">${[['all', 'All commits'], ['task', 'By task']].map(([k, l]) => `<button class="btn sm ${RC.view === k ? 'on' : ''}" data-r="cView" data-v="${k}" aria-pressed="${RC.view === k}">${l}</button>`).join('')}</div>${recSearch('cq', RC.q, 'Search message, hash, author, branch')}
     ${recSel('ctask', RC.task, 'Task', [['', 'Any task'], ...linkedTasks.map(t => [t.id, clipTxt(`${t.id} ${t.title}`, 50)])])}${recSel('cagent', RC.agent, 'Agent assigned to the linked task', [['', 'Any task agent'], ...assignees.map(a => [a, agentNameOf(a)])])}${recSel('cbranch', RC.branch, 'Branch', [['', 'Any branch'], ...branches.map(x => [x, x])])}${recSel('ctype', RC.type, 'Kind of commit', [['', 'Any kind'], ...Object.entries(CTYPE).map(([k, v]) => [k, v[0]])])}
     <label class="recd">From<input type="date" data-rf="cfrom" value="${RC.from}"></label><label class="recd">To<input type="date" data-rf="cto" value="${RC.to}"></label>${on ? '<button class="btn sm ghost" data-r="cClear">Clear</button>' : ''}</div>
     <p class="faint small recnote">${on ? `${list.length} shown. ` : ''}${uniq.length} commits in the last ${L.days} days across all branches, ${nLinked} linked to a task. Merges and rebased copies are listed but not counted.${L.truncated ? ` Only the newest ${L.max} are read.` : ''} The author is the git identity, which agents may share; the agent filter uses the linked task's assignee.</p>${body}`;
@@ -390,7 +397,7 @@ function pActivity(d, meta) {
   const all = actList(d, meta), b = d.board; const q = RA.q.trim().toLowerCase(), from = recDate(RA.from), to = recDate(RA.to);
   const list = all.filter(o => (!q || [o.title, o.sub, o.e.text, o.e.kind, o.by, o.ref].some(v => String(v || '').toLowerCase().includes(q))) && (!RA.cat || o.cat === RA.cat) && (!RA.by || o.by === RA.by) && (!RA.sev || (RA.sev === 'any' ? o.sev : o.sev === RA.sev)) && (!from || o.at >= from) && (!to || o.at < to + 86400000));
   const actors = [...new Set(all.map(o => o.by))].sort(); const on = RA.q || RA.cat || RA.by || RA.sev || RA.from || RA.to; const lim = REC.limit.act || 120;
-  const bar = `<div class="recbar"><div class="seg" role="group" aria-label="Activity view"><button class="btn sm ${RA.raw ? '' : 'on'}" data-r="aRaw" data-v="" aria-pressed="${!RA.raw}">Timeline</button><button class="btn sm ${RA.raw ? 'on' : ''}" data-r="aRaw" data-v="1" aria-pressed="${RA.raw}">Audit log</button></div>${recSearch('aq', RA.q, 'Search activity')}
+  const bar = `<div class="recbar ${recFOpen ? 'fopen' : ''}"><div class="seg" role="group" aria-label="Activity view"><button class="btn sm ${RA.raw ? '' : 'on'}" data-r="aRaw" data-v="" aria-pressed="${!RA.raw}">Timeline</button><button class="btn sm ${RA.raw ? 'on' : ''}" data-r="aRaw" data-v="1" aria-pressed="${RA.raw}">Audit log</button></div>${recSearch('aq', RA.q, 'Search activity')}
     ${recSel('aproj', meta.id, 'Project', S.state.projects.map(p => [p.id, p.name]))}${recSel('acat', RA.cat, 'Category', [['', 'All categories'], ...Object.entries(ACAT).map(([k, v]) => [k, v[0]])])}${recSel('aby', RA.by, 'Who', [['', 'Anyone'], ...actors.map(a => [a, a === 'you' ? 'You' : a])])}${recSel('asev', RA.sev, 'Severity', [['', 'Any severity'], ['any', 'Warnings and errors'], ['error', 'Errors only']])}
     <label class="recd">From<input type="date" data-rf="afrom" value="${RA.from}"></label><label class="recd">To<input type="date" data-rf="ato" value="${RA.to}"></label>${on ? '<button class="btn sm ghost" data-r="aClear">Clear</button>' : ''}</div>`;
   if (!all.length) return bar + '<div class="empty"><b>No activity yet</b>Changes to the board, agents and tests appear here.</div>'; if (!list.length) return bar + '<div class="empty small"><b>Nothing matches</b>Change or clear the filters.</div>';
@@ -409,6 +416,7 @@ function pActivity(d, meta) {
 // ================= listeners =================
 const flip = (set, k) => set.has(k) ? set.delete(k) : set.add(k);
 const RACT = {
+  recFilters: () => { recFOpen = !recFOpen; },
   more: el => { const k = el.dataset.key; REC.limit[k] = (REC.limit[k] || (k === 'com' ? 80 : 120)) + 120; },
   copy: el => { navigator.clipboard.writeText(el.dataset.v).then(() => toast('Copied ' + el.dataset.v.slice(0, 10)), fail); return false; },
   dirPage: el => { RD.page = el.dataset.v; }, dirTab: el => { RD.tab = el.dataset.v; }, dirFold: el => { flip(RD.shut, el.dataset.id); }, dirBack: () => { RD.detail = false; },

@@ -80,9 +80,11 @@ function orgView() {
     return `<section class="orgt"><div class="gh2r"><i class="sq" style="--c:${p.color}"></i><a href="#/p/${p.id}">${esc(p.name)}</a><span class="faint small">${run.length} of ${t.lead.maxAgents} agents running</span></div><div class="orgtree">${node(t.projectId, t.lead, true)}${run.length || (open && off.length) ? `<div class="orgkids">${run.map(m => node(t.projectId, m)).join('')}${open ? off.map(m => node(t.projectId, m)).join('') : ''}</div>` : '<p class="faint small">No team agents running.</p>'}</div>
       ${off.length ? `<button type="button" class="btn sm ghost" data-r="orgOff" data-key="${key}" aria-expanded="${open}">${open ? 'Hide' : 'Show'} ${off.length} stopped team agent${off.length > 1 ? 's' : ''}</button>` : ''}</section>`; }).join('');
   const free = agentSort(S.state.agents.filter(a => !inTeam.has(a.sessionId) && (!pf || (pf === '-' ? !a.projectId : a.projectId === pf))));
+  const card = a => node(a.projectId, { sessionId: a.sessionId, name: a.name, alive: true, lastActivity: a.lastActivity }); const lone = free.filter(a => a.role === 'lead'), rest = free.filter(a => a.role !== 'lead');
+  const flat = (t, l) => l.length ? `<section class="orgt"><div class="gh2r">${t} <span class="cnt">${l.length}</span></div><div class="orgkids flat">${l.map(card).join('')}</div></section>` : '';
   return `<div class="recbar">${recSel('agproj', AF.project, 'Project', [['', 'All projects'], ...S.state.projects.map(p => [p.id, p.name]), ['-', 'Not in a project']])}<span class="faint small">Leads and the agents they started, as recorded. Agents without a recorded lead are listed on their own.</span></div>
-    ${html || '<div class="empty small"><b>No project here has a lead</b>Appoint one from a project\'s Overview.</div>'}
-    ${free.length ? `<section class="orgt"><div class="gh2r">Without a lead <span class="cnt">${free.length}</span></div><div class="orgkids flat">${free.map(a => node(a.projectId, { sessionId: a.sessionId, name: a.name, alive: true, lastActivity: a.lastActivity })).join('')}</div></section>` : ''}`;
+    ${html || (lone.length ? '' : '<div class="empty small" style="margin-bottom:var(--s5)"><b>No project here has a lead</b>Appoint one from a project\'s Overview.</div>')}
+    ${flat('Leads with no recorded team', lone)}${flat('Without a lead', rest)}`;
 }
 
 // ---------------- session inspector (CHAT-02) ----------------
