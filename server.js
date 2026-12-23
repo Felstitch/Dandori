@@ -507,7 +507,7 @@ route('GET', '/api/efficiency', (q, b, url) => {
   });
   // all time starts at the first board record, which can be older than the first recorded session
   if (sp.get('all') === '1') for (const p of projects) for (const t of p.board.tasks) for (const h of t.history || []) if (h.at && h.at < from) from = dayStart(agents.localDay(h.at));
-  let samples = []; try { samples = fs.readFileSync(HIST_FILE, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+  const samples = usageHistory.samples();
   const inRange = d => dayStart(d.day) >= from && dayStart(d.day) < to;
   const allowance = budget.history(samples, { days: Math.ceil((Date.now() - from) / 86400000) + 1 }).map(r => ({ row: r.row, label: r.label, used: r.days.filter(inRange).reduce((a, d) => a + d.used, 0) }));
   return efficiency.compute({ projects, sessions: agents.history().filter(h => !isAssistantSession(h.sessionId)), from, to, dayStart, allowance, allProjects: !pid });
@@ -822,9 +822,10 @@ route('POST', '/api/transcribe', async (q, b) => {
 
 // ---------- usage budget (lib/budget.js): pace weekly usage, pause accounts that run ahead ----------
 const budget = require('./lib/budget');
-const HIST_FILE = path.join(store.DATA_DIR, 'usage-history.jsonl');
+const usageHistory = require('./lib/usage-history').open(store.DATA_DIR);
 const budgetCfg = () => budget.settings(G().budget);
-let budgetRows = [], budgetLast = {}, budgetPaused = new Set();
+// budgetLast: the last recorded value of each limit, so a restart doesn't write duplicates
+let budgetRows = [], budgetLast = usageHistory.load(), budgetPaused = new Set();
 const budgetNow = () => budget.evaluate(budgetRows, budgetCfg());
 function budgetView() { const e = budgetNow(); return { settings: budgetCfg(), accounts: e, paused: Object.values(e).filter(a => a.paused).map(a => a.accountId), pausedRows: Object.values(e).flatMap(a => a.rows.filter(r => r.paused).map(r => ({ rowId: r.rowId, label: r.label, liftAt: r.liftAt }))) }; }
 // every launch and message on a paused account is refused (the user can send anyway from the dashboard)
@@ -832,30 +833,28 @@ runner.setGuard(({ accountId, model, bypass }) => {
   if (bypass) return; const why = budget.pausedFor(budgetNow(), accountId || 'claude', model);
   if (why) { const e = new Error(why); e.code = 'BUDGET'; e.status = 409; throw e; }
 });
-async function budgetTick() {
-  try { budgetRows = await usage.accountRows(5 * 60000); } catch { return; }
-  const fresh = budget.sampleRows(budgetRows, budgetLast);
-  if (fresh.length) try { fs.appendFileSync(HIST_FILE, fresh.map(x => JSON.stringify(x)).join('\n') + '\n'); } catch {}
+// One tick at a time (GET /api/budget also runs one), so a lifted pause sends its note once.
+let budgetRunning = null;
+const budgetTick = () => budgetRunning || (budgetRunning = budgetPass().finally(() => { budgetRunning = null; }));
+async function budgetPass() {
+  try { budgetRows = await usage.accountRows(5 * 60000); } catch (e) { console.error('Budget: usage not read:', e.message); return; }
+  usageHistory.append(budget.sampleRows(budgetRows, budgetLast));
   // paused limit groups (row ids: an account, or an account's group such as <id>:gemini)
   const e = budgetNow(); const cfg = budgetCfg(); const now = new Set();
   for (const a of Object.values(e)) for (const r of a.rows) if (r.paused) now.add(r.rowId);
   const groupOf = run => { const a = e[run.accountId || 'claude']; const r = budget.rowFor(a, run.model); return r ? r.rowId : null; };
   for (const id of now) if (!budgetPaused.has(id) && cfg.interrupt)
-    for (const r of liveRuns().filter(r => r.alive && r.busy && groupOf(r) === id)) { try { runner.interrupt(r.id); (G().budgetInterrupted ||= {})[r.sessionId] = id; } catch {} }
+    for (const r of liveRuns().filter(r => r.alive && r.busy && groupOf(r) === id)) { try { runner.interrupt(r.id); (G().budgetInterrupted ||= {})[r.sessionId] = id; } catch (err) { console.error(`Budget: could not interrupt ${r.name}:`, err.message); } }
   for (const id of budgetPaused) if (!now.has(id)) {
-    // lifted: agents interrupted by the budget carry on (others resume through prods, leads and the user)
+    // lifted: agents interrupted by the budget carry on, one note each, delivered or not (others resume through
+    // prods, leads and the user)
     const I = G().budgetInterrupted || {};
-    for (const [sid, grp] of Object.entries(I)) if (grp === id) { try { await deliverMessage(sid, { text: '[Dandori] The usage budget pause has lifted. Continue where you left off.' }); } catch {} delete I[sid]; }
+    for (const [sid, grp] of Object.entries(I)) if (grp === id) { delete I[sid]; try { await deliverMessage(sid, { text: '[Dandori] The usage budget pause has lifted. Continue where you left off.' }); } catch (err) { console.error('Budget: carry-on note not delivered:', err.message); } }
     store.saveGlobal();
   }
   budgetPaused = now; agentCache.at = 0;
 }
-// load the last recorded value of each limit so a restart doesn't write duplicates, and keep 180 days
-try { const lines = fs.readFileSync(HIST_FILE, 'utf8').trim().split('\n'); const cut = Date.now() - 180 * 86400000; const keep = [];
-  for (const l of lines) { try { const x = JSON.parse(l); if (x.at >= cut) { keep.push(l); budgetLast[x.row + '|' + x.key] = x; } } catch {} }
-  if (keep.length < lines.length) fs.writeFileSync(HIST_FILE, keep.join('\n') + (keep.length ? '\n' : ''));
-} catch {}
-setInterval(() => budgetTick().catch(() => {}), 5 * 60000).unref(); setTimeout(() => budgetTick().catch(() => {}), 3000).unref();
+setInterval(() => budgetTick().catch(e => console.error('Budget tick failed:', e.message)), 5 * 60000).unref(); setTimeout(() => budgetTick().catch(e => console.error('Budget tick failed:', e.message)), 3000).unref();
 route('GET', '/api/budget', async () => { await budgetTick(); return budgetView(); });
 route('POST', '/api/budget', (q, b) => {
   const cur = budgetCfg(); const next = { ...cur };
@@ -871,7 +870,7 @@ route('POST', '/api/budget/bypass', (q, b) => {
   G().budget = cfg; store.saveGlobal(); agentCache.at = 0; return budgetView();
 });
 route('GET', '/api/usage/history', (q, b, url) => {
-  let samples = []; try { samples = fs.readFileSync(HIST_FILE, 'utf8').trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+  const samples = usageHistory.samples();
   const days = Math.max(1, Math.min(180, Number(url.searchParams.get('days')) || 30));
   return { rows: budget.history(samples, { days, tzOffsetMin: Number(url.searchParams.get('tz')) || 0 }), since: samples.length ? samples[0].at : null, settings: budgetCfg() };
 });

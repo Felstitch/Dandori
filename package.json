@@ -17,7 +17,7 @@
   },
   "scripts": {
     "serve": "node server.js",
-    "test": "node --test test/providers.test.js test/lead.test.js test/refill.test.js test/layout.test.js test/budget.test.js test/connector.test.js test/projects.test.js test/cpulimit.test.js test/records.test.js test/ops.test.js test/halt.test.js test/store.test.js test/prods.test.js",
+    "test": "node --test test/providers.test.js test/lead.test.js test/refill.test.js test/layout.test.js test/budget.test.js test/connector.test.js test/projects.test.js test/cpulimit.test.js test/records.test.js test/ops.test.js test/halt.test.js test/store.test.js test/prods.test.js test/usage-history.test.js",
     "app": "electron .",
     "dist": "electron-builder --win nsis",
     "dist:dir": "electron-builder --win dir",
