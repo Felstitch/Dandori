@@ -18,7 +18,8 @@
   (function () { try {
     var a = JSON.parse(localStorage.db_appearance || '{}'), h = document.documentElement;
     if (a.collapsed) h.classList.add('nav-collapsed');
-    if (a.density === 'compact') h.classList.add('density-compact');
+    if (a.density === 'compact' || a.density === 'comfortable') h.classList.add('density-' + a.density);
+    if (a.sidebar >= 200 && a.sidebar <= 420) h.style.setProperty('--sidebar-w', a.sidebar + 'px');
     if (a.motion === 'reduce') h.classList.add('reduce-motion');
     if (a.accent === 'low') h.classList.add('accent-low');
     if (a.theme === 'graphite') h.classList.add('theme-graphite');
@@ -32,12 +33,14 @@
 <link rel="stylesheet" href="/ops.css">
 <link rel="stylesheet" href="/workspace.css">
 <link rel="stylesheet" href="/device.css">
+<link rel="stylesheet" href="/records.css">
 </head>
 <body>
 <header id="topbar">
   <div class="crumbs" id="crumbs"></div>
   <div class="updbar" id="updbar" hidden></div>
   <button class="cmdk" id="cmdk" title="Command palette (Ctrl+Shift+P)" aria-label="Command palette"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>Search or run a command</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></button>
+  <a class="riskbadge" id="riskbadge" href="#/settings/security" hidden></a>
   <a class="idebadge" id="idebadge" href="#/workspace" title="IDE mode is on: open the workspace" hidden>IDE</a>
 </header>
 <header id="mbar"><button id="mBack" type="button" aria-label="Back" title="Back" hidden></button>
@@ -55,18 +58,21 @@
       <a href="#/workspace" data-v="workspace" data-ic="code" id="navWorkspace" hidden><span class="nm">Workspace</span></a>
       <a href="#/pipeline" data-v="pipeline" data-ic="workflow"><span class="nm">Pipeline</span></a>
       <a href="#/history" data-v="history" data-ic="history"><span class="nm">History</span></a>
-      <a href="#/setup" data-v="setup" data-ic="plug"><span class="nm">Setup</span><b class="pill warn" id="navSetup"></b></a>
+      <a href="#/setup" data-v="setup" data-ic="plug"><span class="nm">Integrations</span><b class="pill warn" id="navSetup"></b></a>
     </nav>
-    <div class="navsec" data-sec="projects"><span>Projects</span><button class="mini" id="addProj" title="Add project"></button></div>
+    <div class="navfilter" id="navFilterBox"><input id="navFilter" type="search" placeholder="Filter projects and agents" aria-label="Filter projects and agents" autocomplete="off" spellcheck="false"></div>
+    <div class="navsec" data-sec="projects"><button type="button" class="nst"><span>Projects</span></button><button class="mini" id="addProj" title="Add project"></button></div>
     <nav id="projNav" class="projnav"></nav>
-    <div class="navsec" data-sec="agents"><span>Agents</span></div>
+    <div class="navsec" data-sec="agents"><button type="button" class="nst"><span>Agents</span></button><button type="button" class="mini" id="nestBtn"></button></div>
     <nav id="agentNav" class="agentnav"></nav>
   </div>
   <div class="navfoot">
+    <button type="button" class="usehd" id="usageHd" hidden></button>
     <div class="usage" id="usage" hidden></div>
     <button class="launch" id="launchBtn" title="Start a new agent"><span>New agent</span></button>
     <div class="svcrow"><div class="live" id="live"><i></i><span>Connecting</span></div><a class="gear" id="gear" href="#/settings" title="Settings"></a></div>
   </div>
+  <div id="navResize" role="separator" aria-orientation="vertical" aria-label="Sidebar width" aria-valuemin="200" aria-valuemax="420" tabindex="0" title="Drag to resize; double-click to reset"></div>
 </aside>
 <main id="view"></main>
 <nav id="tabbar" aria-label="Sections">
@@ -88,6 +94,8 @@
 <script src="/brand.js"></script>
 <script src="/layout.js"></script>
 <script src="/ops.js"></script>
+<script src="/records.js"></script>
+<script src="/crew.js"></script>
 <script src="/app.js"></script>
 <script src="/workspace.js"></script>
 <script src="/lead.js"></script>

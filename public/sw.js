@@ -3,8 +3,8 @@
    network fails, the last copy is served and marked with an x-dandori-cache header so the page can
    say it is showing stale information. Only GET requests to this origin are touched; nothing is
    ever served from cache while the network answers. */
-const CACHE = 'dandori-v3';
-const SHELL = ['/', '/tokens.css', '/style.css', '/ops.css', '/workspace.css', '/device.css', '/icons.js', '/brand.js', '/layout.js', '/ops.js', '/app.js', '/workspace.js', '/lead.js', '/palette.js', '/device.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'dandori-v4';
+const SHELL = ['/', '/tokens.css', '/style.css', '/ops.css', '/workspace.css', '/device.css', '/icons.js', '/brand.js', '/layout.js', '/ops.js', '/app.js', '/records.js', '/crew.js', '/records.css', '/workspace.js', '/lead.js', '/palette.js', '/device.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 // API responses worth keeping for offline reading: the dashboard state, projects, conversations, history
 const KEEP_API = /^\/api\/(state|projects\/[^/]+|sessions\/[^/]+\/chat|history|usage\/accounts|accounts)$/;
 

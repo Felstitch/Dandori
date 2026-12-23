@@ -11,9 +11,10 @@
   function builtins() {
     const st = S.state; if (!st) return [];
     const ide = !!st.app?.ideMode; const out = [];
-    const nav = [['overview', 'Overview', '#/', 'layout-dashboard'], ['attention', 'Attention', '#/attention', 'bell'], ['validation', 'Validation queue', '#/validation', 'list-checks'], ['assistant', 'Assistant', '#/assistant', 'message-square-text'], ['agents', 'Agents', '#/agents', 'bot'], ['pipeline', 'Pipeline', '#/pipeline', 'workflow'], ['history', 'History', '#/history', 'history'], ['setup', 'Setup', '#/setup', 'plug'], ['settings', 'Settings', '#/settings', 'settings']];
+    const nav = [['overview', 'Overview', '#/', 'layout-dashboard'], ['attention', 'Attention', '#/attention', 'bell'], ['validation', 'Validation queue', '#/validation', 'list-checks'], ['assistant', 'Assistant', '#/assistant', 'message-square-text'], ['agents', 'Agents', '#/agents', 'bot'], ['pipeline', 'Pipeline', '#/pipeline', 'workflow'], ['history', 'History', '#/history', 'history'], ['setup', 'Integrations', '#/setup', 'plug'], ['settings', 'Settings', '#/settings', 'settings']];
     if (ide) nav.splice(5, 0, ['workspace', 'Workspace', '#/workspace', 'code']);
     for (const [id, t, h, i] of nav) out.push({ id: 'go:' + id, title: `Go to ${t}`, group: 'Navigate', icon: i, run: go(h) });
+    if (typeof SET_CATS !== 'undefined') for (const [id, t] of SET_CATS) out.push({ id: 'set:' + id, title: `Settings: ${t}`, group: 'Settings', icon: 'settings', run: go('#/settings/' + id) });
     out.push({ id: 'agent:new', title: 'Create agent', group: 'Agents', icon: 'plus', keys: 'Ctrl+Alt+N', run: () => launchModal({}).catch(fail) });
     out.push({ id: 'assistant:ask', title: 'Ask the Assistant', group: 'Agents', icon: 'message-square-text', run: go('#/assistant/new') });
     out.push({ id: 'project:add', title: 'Add project', group: 'Projects', icon: 'folder-plus', run: () => projectModal() });
@@ -85,11 +86,20 @@
   function show(prefill = '') {
     if (!S.state) return;
     const el = document.getElementById('palette'); lastFocus = document.activeElement;
-    el.innerHTML = `<div class="pbox" role="dialog" aria-label="Command palette"><input id="palIn" placeholder="Type a command, project or agent…" autocomplete="off" spellcheck="false" aria-label="Command">
+    el.innerHTML = `<div class="pbox" role="dialog" aria-label="Command palette"><input id="palIn" placeholder="Find a project, agent, task, directive or command…" autocomplete="off" spellcheck="false" aria-label="Command">
       <div class="plist2" role="listbox"></div><div class="pfoot kbdhint"><span><kbd>↑</kbd> <kbd>↓</kbd> to move</span><span><kbd>Enter</kbd> to run</span><span><kbd>Esc</kbd> to close</span></div></div>`;
     el.hidden = false; open = true;
     const inp = el.querySelector('#palIn'); inp.value = prefill;
-    const refresh = () => { items = filter(inp.value.trim()); sel = 0; draw(); };
+    // boards are searched on the server; results join the list when they arrive, below nothing the user already picked
+    let asked = 0, timer = null;
+    const boards = q => { const n = ++asked; clearTimeout(timer); if (q.length < 2) return; timer = setTimeout(() => api('GET', '/api/search?q=' + encodeURIComponent(q)).then(r => {
+      if (n !== asked || !open) return; const keep = items[sel];
+      const KIND = { task: ['Task', 'kanban', 'tasks'], directive: ['Directive', 'file-text', 'directives'], system: ['System', 'workflow', 'systems'], issue: ['Bug or debt', 'bug', 'issues'] };
+      const found = r.items.map(x => ({ id: `i:${x.projectId}:${x.id}`, title: `${x.id} ${x.title}`, hint: x.project + (x.state ? ' · ' + (STAGE_LABEL[x.state] || x.state) : ''), group: KIND[x.kind][0], icon: KIND[x.kind][1],
+        run: async () => { location.hash = `#/p/${x.projectId}/${KIND[x.kind][2]}`; await loadProject(x.projectId); setTimeout(() => ACT.editItem({ dataset: { kind: x.kind, id: x.id } }), 100); } }));
+      const base = filter(q); items = [...found.filter(x => x.title.toLowerCase().includes(q.toLowerCase())), ...base]; sel = Math.max(0, sel ? items.findIndex(x => keep && x.id === keep.id) : 0); draw();
+    }).catch(() => {}), 140); };
+    const refresh = () => { const q = inp.value.trim(); items = filter(q); sel = 0; draw(); boards(q); };
     inp.addEventListener('input', refresh);
     inp.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') { sel = Math.min(items.length - 1, sel + 1); draw(); e.preventDefault(); }

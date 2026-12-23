@@ -13,41 +13,44 @@
 :root {
   /* ---- palette: black iron, charcoal, ink, unbleached paper, vermilion lacquer ---- */
   --bg-recessed: #0B0C0B;   /* shikkoku 漆黒 — terminals, inputs, wells */
-  --bg-primary: #101110;    /* sumi 墨 — application background */
-  --bg-secondary: #161816;  /* kurogane 黒鉄 — sidebar, secondary surfaces */
-  --bg-surface: #202320;    /* tetsu 鉄 — raised and interactive surfaces */
-  --bg-hover: #272B26;
-  --bg-selected: #242823;
+  --bg-primary: #101210;    /* sumi 墨 — application background */
+  --bg-secondary: #191C18;  /* kurogane 黒鉄 — sidebar, panels */
+  --bg-surface: #242923;    /* tetsu 鉄 — raised and interactive surfaces */
+  --bg-hover: #2D332C;
+  --bg-selected: #30372F;   /* always with an indicator bar or border, and primary text */
 
-  --border-subtle: #242824;
-  --border-default: #343932; /* hagane 鋼 (lifted from #30342F for clearer structure) */
-  --border-strong: #464C45;
+  --border-subtle: #2B302A;  /* dividers inside a panel */
+  --border-default: #3E453C; /* hagane 鋼 — panel and card edges */
+  --border-strong: #5A6257;  /* hover edges */
+  --border-control: #737B6F; /* the edge of a field, switch or checkbox: 3:1 or better where fields sit */
 
-  --text-primary: #E2E0D8;   /* kinari 生成り */
-  --text-secondary: #A5A99F; /* nezumi 鼠, brightened for readability (was #8A9088) */
-  --text-tertiary: #858B81;  /* metadata; meets AA on every surface except hover */
-  --text-disabled: #555B53;
-  --focus-ring: #BD503B;
+  --text-primary: #ECECE3;   /* kinari 生成り */
+  --text-secondary: #B4BAAE; /* nezumi 鼠 — descriptions, instructions, labels */
+  --text-tertiary: #959C90;  /* incidental metadata only; AA on every surface except selected */
+  --text-disabled: #666D63;
+  --focus-ring: #EE8F7B;     /* 5:1 or better on every surface */
 
   --accent-primary: #BD503B; /* shu 朱 */
   --accent-hover: #D1654F;
   --accent-pressed: #A74330;
-  --accent-text: #E8826D;    /* vermilion for small text on dark: AA contrast */
+  --accent-text: #EE8F7B;    /* vermilion for small text on dark: AA contrast */
   --on-accent: #FFF6F1;
   --accent-fill-hover: #B04834; /* filled controls darken on hover so their label keeps AA contrast */
 
   /* ---- semantic status (muted; bright colour is reserved for attention) ---- */
-  --status-success: #72967C;  /* completed, passing */
-  --status-working: #B89A5A;  /* executing, in progress */
-  --status-error: #C45555;    /* failed */
-  --status-info: #748D9F;     /* reviewing, informational */
-  --status-idle: #626962;     /* idle, unknown */
-  --status-blocked: #B87950;  /* blocked, awaiting a dependency */
-  --status-attention: #D1A24A;/* awaiting the user: approval or input */
-  --status-verified: #6E9291; /* tested, independently verified */
+  --status-success: #7FA58A;  /* completed, passing */
+  --status-working: #C2A462;  /* executing, in progress */
+  --status-error: #CB5C5A;    /* failed */
+  --status-info: #86A0B2;     /* reviewing, informational */
+  --status-idle: #7C847B;     /* idle, unknown */
+  --status-blocked: #C4845B;  /* blocked, awaiting a dependency */
+  --status-attention: #DBAC52;/* awaiting the user: approval or input */
+  --status-verified: #7DA3A2; /* tested, independently verified */
   /* text variants: the same hues lifted to meet AA as small text on every surface */
-  --status-error-text: #D46A66;
-  --status-blocked-text: #C4845B;
+  --status-error-text: #E07F7A;
+  --status-blocked-text: #D29670;
+  --status-error-fill: #A33F3D;       /* filled destructive confirm; --on-accent on it is above 5:1 */
+  --status-error-fill-hover: #8F3533;
   --overlay: rgba(5, 6, 5, .62);
 
   /* board stages map onto the status scale */
@@ -61,15 +64,19 @@
   --font-sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "IBM Plex Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
   --font-jp: "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
-  --fs-page: 22px;     /* major page heading (24 at large scale) */
-  --fs-section: 16px;
-  --fs-panel: 14px;
-  --fs-body: 13.5px;
-  --fs-nav: 13px;
-  --fs-meta: 12px;
-  --fs-label: 11px;
+  /* standard density; compact and comfortable override these below */
+  --fs-page: 24px;     /* one h1 per page */
+  --fs-section: 16px;  /* h2 inside a page, dialog titles */
+  --fs-panel: 14.5px;  /* card and panel titles */
+  --fs-body: 14px;
+  --fs-nav: 13.5px;
+  --fs-meta: 12.5px;   /* descriptions, timestamps, hints */
+  --fs-label: 11px;    /* uppercase status labels and table headers */
+  --fs-micro: 11px;    /* counters and keys; nothing readable is smaller */
   --fs-term: 12.5px;
-  --fs-metric: 24px;
+  --fs-metric: 26px;
+  --bar-h: 5px;        /* progress bars; the track is --track */
+  --track: var(--border-default);
   --lh: 1.5;
 
   /* ---- space (4px unit) ---- */
@@ -82,8 +89,8 @@
   --radius-medium: 4px;  /* buttons, inputs, cards, menus */
   --radius-large: 6px;   /* modal windows */
   --control-h: 30px;
-  --control-h-sm: 24px;
-  --sidebar-w: 236px;
+  --control-h-sm: 26px;
+  --sidebar-w: 248px;    /* the user can drag it between 200 and 420px */
   --sidebar-w-collapsed: 52px;
   --titlebar-h: 0px;
   --zoom: 1;             /* interface scale (Settings > Appearance)*/     /* set by the desktop app when it draws its own title bar */
@@ -108,8 +115,9 @@
 }
 
 /* appearance preferences (Settings → Appearance), applied as classes on <html> */
-html.density-compact { --control-h: 26px; --control-h-sm: 22px; --fs-body: 12.5px; --fs-nav: 12.5px; }
-html.accent-low { --accent-primary: #9E4A39; --accent-hover: #B0563F; --accent-text: #D27A66; }
-html.theme-graphite { --bg-recessed: #0C0C0D; --bg-primary: #111112; --bg-secondary: #17181A; --bg-surface: #212226; --bg-hover: #28292D; --bg-selected: #25262A; --border-subtle: #25262A; --border-default: #323338; --border-strong: #4A4B52; }
+html.density-compact { --control-h: 26px; --control-h-sm: 22px; --fs-page: 21px; --fs-section: 15px; --fs-panel: 13.5px; --fs-body: 13px; --fs-nav: 13px; --fs-meta: 12px; --fs-metric: 23px; --bar-h: 4px; --s3: 10px; --s4: 13px; --s5: 16px; --s6: 20px; }
+html.density-comfortable { --control-h: 34px; --control-h-sm: 28px; --fs-page: 26px; --fs-section: 18px; --fs-panel: 15.5px; --fs-body: 15px; --fs-nav: 14px; --fs-meta: 13px; --fs-label: 11.5px; --fs-micro: 11.5px; --fs-metric: 30px; --bar-h: 6px; --lh: 1.55; --s3: 14px; --s4: 18px; --s5: 22px; --s6: 28px; }
+html.accent-low { --accent-primary: #9E4A39; --accent-hover: #B0563F; --accent-text: #E08C78; }
+html.theme-graphite { --bg-recessed: #0C0C0D; --bg-primary: #111113; --bg-secondary: #1A1B1D; --bg-surface: #26272B; --bg-hover: #2F3035; --bg-selected: #323338; --border-subtle: #2B2C30; --border-default: #3F4046; --border-strong: #5B5C64; --border-control: #75767E; }
 @media (prefers-reduced-motion: reduce) { :root { --dur-hover: 0ms; --dur-press: 0ms; --dur-menu: 0ms; --dur-panel: 0ms; --dur-page: 0ms; --dur-card: 0ms; } }
 html.reduce-motion { --dur-hover: 0ms; --dur-press: 0ms; --dur-menu: 0ms; --dur-panel: 0ms; --dur-page: 0ms; --dur-card: 0ms; }

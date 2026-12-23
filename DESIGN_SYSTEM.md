@@ -45,23 +45,25 @@ Surfaces are layered by luminance: deeper is darker. Never use shadows or gradie
 | Token | Name | Kanji | Hex | Use |
 |---|---|---|---|---|
 | `--bg-recessed` | Shikkoku | 漆黒 | `#0B0C0B` | Wells: terminals, inputs, code blocks, the current-action line, gauge tracks |
-| `--bg-primary` | Sumi | 墨 | `#101110` | Application background (`html`, `body`, `#view`) |
-| `--bg-secondary` | Kurogane | 黒鉄 | `#161816` | Sidebar, top bar, panels, kanban columns, agent panels, modals |
-| `--bg-surface` | Tetsu | 鉄 | `#202320` | Raised and interactive surfaces: buttons, tags, task cards, toasts |
-| `--bg-hover` | | | `#272B26` | Hover on rows, buttons and nav items |
-| `--bg-selected` | | | `#242823` | Selected nav item, `.btn.on`, palette selection |
-| `--border-subtle` | | | `#242824` | Dividers inside and between panels |
-| `--border-default` | Hagane | 鋼 | `#343932` | Control borders, modal edge, table header rule (lifted from `#30342F` for readability) |
-| `--border-strong` | | | `#464C45` | Hover borders, switch outline |
-| `--text-primary` | Kinari | 生成り | `#E2E0D8` | Primary text, values, headings |
-| `--text-secondary` | Nezumi | 鼠 | `#A5A99F` | Secondary text, descriptions, inactive nav. Brightened from `#8A9088` after user testing: readability comes before restraint |
-| `--text-tertiary` | | | `#858B81` | Metadata: section labels, timestamps, ids. Passes AA on every surface except hover, where components lift it to `--text-secondary` |
-| `--text-disabled` | | | `#555B53` | Disabled text only |
-| `--focus-ring` | | | `#BD503B` | Keyboard focus outline (1px, offset 1px) on every interactive element |
+| `--bg-primary` | Sumi | 墨 | `#101210` | Application background (`html`, `body`, `#view`) |
+| `--bg-secondary` | Kurogane | 黒鉄 | `#191C18` | Sidebar, top bar, panels, kanban columns, agent panels, modals |
+| `--bg-surface` | Tetsu | 鉄 | `#242923` | Raised and interactive surfaces: buttons, tags, task cards, toasts |
+| `--bg-hover` | | | `#2D332C` | Hover on rows, buttons and nav items |
+| `--bg-selected` | | | `#30372F` | Selected nav item, `.btn.on`, palette selection |
+| `--border-subtle` | | | `#2B302A` | Dividers inside and between panels |
+| `--border-default` | Hagane | 鋼 | `#3E453C` | Control borders, modal edge, table header rule (lifted from `#30342F` for readability) |
+| `--border-strong` | | | `#5A6257` | Hover borders, switch outline |
+| `--text-primary` | Kinari | 生成り | `#ECECE3` | Primary text, values, headings |
+| `--text-secondary` | Nezumi | 鼠 | `#B4BAAE` | Secondary text, descriptions, inactive nav. Also instructions and field help: anything the user needs to read |
+| `--text-tertiary` | | | `#959C90` | Metadata: section labels, timestamps, ids. Incidental only, never instructions. Passes AA on every surface except selected, where components lift it |
+| `--text-disabled` | | | `#666D63` | Disabled text only |
+| `--border-control` | | | `#737B6F` | The edge of a field, switch or checkbox: 3:1 or better on the surfaces fields sit on |
+| `--focus-ring` | | | `#EE8F7B` | Keyboard focus outline (2px, offset 1px) on every interactive element |
+| `--status-error-fill` / `-hover` | | | `#A33F3D` | Fill of `.btn.destroy` only |
 | `--accent-primary` | Shu | 朱 | `#BD503B` | Primary button fill, active nav bar, active tab rule, focus border, the mark |
 | `--accent-hover` | | | `#D1654F` | Hover of accent fills; focus outline |
 | `--accent-pressed` | | | `#A74330` | Pressed accent fill |
-| `--accent-text` | | | `#E8826D` | Vermilion used as small text on dark (meets AA) |
+| `--accent-text` | | | `#EE8F7B` | Vermilion used as small text on dark (meets AA) |
 | `--on-accent` | | | `#FFF6F1` | Text on accent fills |
 
 **Vermilion budget.** Shu should cover roughly 5% of visible UI: one primary button per view, the active nav bar, the active tab underline, focus, the mark, and the `.pill` counter for items needing the user. If a screen looks red, something is wrong. Use `--accent-text`, not `--accent-primary`, for vermilion text.
@@ -74,14 +76,14 @@ All status colours are muted. Bright colour is reserved for things that need att
 
 | Token | Hex | Meaning |
 |---|---|---|
-| `--status-success` | `#72967C` | Completed, passing, connected (sage) |
-| `--status-working` | `#B89A5A` | Executing, in progress (restrained amber) |
-| `--status-attention` | `#D1A24A` | Awaiting the user: approval or input (amber-gold, the brightest status) |
-| `--status-blocked` | `#B87950` | Blocked, waiting on a dependency (muted copper) |
-| `--status-info` | `#748D9F` | Reviewing, informational, links (desaturated blue) |
-| `--status-verified` | `#6E9291` | Tested, independently verified |
-| `--status-error` | `#C45555` | Failed (muted red) |
-| `--status-idle` | `#626962` | Idle, unknown (muted grey) |
+| `--status-success` | `#7FA58A` | Completed, passing, connected (sage) |
+| `--status-working` | `#C2A462` | Executing, in progress (restrained amber) |
+| `--status-attention` | `#DBAC52` | Awaiting the user: approval or input (amber-gold, the brightest status) |
+| `--status-blocked` | `#C4845B` | Blocked, waiting on a dependency (muted copper) |
+| `--status-info` | `#86A0B2` | Reviewing, informational, links (desaturated blue) |
+| `--status-verified` | `#7DA3A2` | Tested, independently verified |
+| `--status-error` | `#CB5C5A` | Failed (muted red) |
+| `--status-idle` | `#7C847B` | Idle, unknown (muted grey) |
 
 ### 2.3 Agent states
 
@@ -143,20 +145,23 @@ IBM Plex Sans (400, 500, 600) and IBM Plex Mono (400, 500) are bundled from `@fo
 
 | Role | Token | Size | Weight | Where |
 |---|---|---|---|---|
-| Page heading | `--fs-page` | 22px (19px on phone) | 500 | `.head h1` |
-| Section heading | `--fs-section` | 16px | 500 | Modal `h3`, chat title |
-| Panel title | `--fs-panel` | 14px | 500 | `.apanel .an`, `.prow .nm`, `.empty b` |
-| Body | `--fs-body` | 13px (12.5 compact) | 400 | Default text, buttons, inputs, tables |
-| Navigation | `--fs-nav` | 13px (12.5 compact) | 400 | Sidebar items |
-| Metadata | `--fs-meta` | 11.5px | 400 | Subtitles, timestamps, hints, small buttons |
-| Section label | `--fs-label` | 10.5px | 500, uppercase, `letter-spacing: .1em` | `h2`, `.navsec`, `table.t th`, `.kpi .l`, `.state` |
+| Page heading | `--fs-page` | 24px (21 / 26; 19px on phone) | 600 | `.head h1` |
+| Section heading | `--fs-section` | 16px (15 / 18) | 600 | `h2`, modal `h3`, chat title |
+| Panel title | `--fs-panel` | 14.5px (13.5 / 15.5) | 500 | `.apanel .an`, `.prow .nm`, `.empty b` |
+| Body | `--fs-body` | 14px (13 / 15) | 400 | Default text, buttons, inputs, tables |
+| Navigation | `--fs-nav` | 13.5px (13 / 14) | 400, 500 when selected | Sidebar items |
+| Metadata | `--fs-meta` | 12.5px (12 / 13) | 400 | Descriptions, timestamps, hints, small buttons |
+| Status label | `--fs-label` | 11px (11 / 11.5) | 500, uppercase, `letter-spacing: .1em` | `.navsec`, `table.t th`, `.kpi .l`, `.state` |
+| Counter | `--fs-micro` | 11px (11 / 11.5) | 500 mono | `.pill`, `kbd` |
 | Terminal | `--fs-term` | 12.5px | 400 mono | Code blocks, terminal |
-| Metric | `--fs-metric` | 24px | 400 mono, tabular | `.kpi .v` |
+| Metric | `--fs-metric` | 26px (23 / 30) | 400 mono, tabular | `.kpi .v` |
+
+Sizes are for Standard density, with (Compact / Comfortable) in brackets.
 
 Rules:
 
 - **Sentence case** everywhere ("New agent", not "New Agent"). Uppercase only for section labels and status labels, which the CSS applies; write the source text in sentence case.
-- Headings stay small. A page has one `h1` at `--fs-page`. Section headings inside a page are `h2` section labels, not big type.
+- A page has one `h1` at `--fs-page`. Sections inside it are `h2` at `--fs-section` in sentence case and primary text. Uppercase labels are for status, table headers and the sidebar groups, not for headings.
 - A few one-off sizes exist in `style.css` (9.5px micro labels in `.amet`, `.strip .sl`, `.je .jw`; 14px reading text in `.ma` and composers; 18–22px readouts in `.prow .pv`, `.station .sh b`). Do not add more; use a token, or add a token and document it here.
 
 ---
@@ -307,7 +312,7 @@ Requirements for every screen:
 
 1. **Contrast.** Body and small text meet WCAG AA, 4.5:1. Large text (18.66px bold or 24px regular and up) and essential non-text graphics (status marks, focus indicators, control boundaries) meet 3:1.
 2. **Never colour alone.** Every status has a text label, an icon, or both. Tooltips alone are not enough for critical states (approval, failed, disconnected).
-3. **Keyboard.** Every action is reachable by keyboard. Focus is visible: `:focus-visible` draws a 1px `--accent-hover` outline. Do not remove it. Custom controls built with `all: unset` must still be `<button>` or `<a>` elements.
+3. **Keyboard.** Every action is reachable by keyboard. Focus is visible: `:focus-visible` draws a 2px `--focus-ring` outline; fields also change their border. Do not remove it. Custom controls built with `all: unset` must still be `<button>` or `<a>` elements.
 4. **Labels.** Icon-only buttons have `title` and `aria-label`. Inputs have a visible `<label>`. The toast is `role="status" aria-live="polite"`.
 5. **Reduced motion** as in §8.
 6. **Text size.** Do not go below 10.5px for anything that must be read. 9.5px is for short uppercase micro labels only.
@@ -317,24 +322,25 @@ Requirements for every screen:
 
 Computed with the WCAG 2.x relative luminance formula from the hex values in `tokens.css` (default theme). **Bold** marks ratios below 4.5:1.
 
-| Foreground | on recessed `#0B0C0B` | on primary `#101110` | on secondary `#161816` | on surface `#202320` | on hover `#272B26` |
-|---|---|---|---|---|---|
-| `--text-primary` `#E2E0D8` | 14.83 | 14.32 | 13.51 | 12.01 | 10.88 |
-| `--text-secondary` `#A5A99F` | 8.19 | 7.91 | 7.46 | 6.63 | 6.01 |
-| `--text-tertiary` `#858B81` | 5.61 | 5.41 | 5.11 | 4.54 | **4.12** |
-| `--text-disabled` `#555B53` | 2.81 | 2.71 | 2.56 | 2.27 | 2.06 |
-| `--accent-text` `#E8826D` | 7.32 | 7.07 | 6.67 | 5.93 | 5.37 |
-| `--accent-primary` `#BD503B` | **4.08** | **3.94** | **3.72** | **3.31** | **3.00** |
-| `--status-success` `#72967C` | 5.94 | 5.74 | 5.41 | 4.82 | **4.36** |
-| `--status-working` `#B89A5A` | 7.29 | 7.04 | 6.64 | 5.90 | 5.35 |
-| `--status-attention` `#D1A24A` | 8.38 | 8.09 | 7.63 | 6.79 | 6.15 |
-| `--status-blocked` `#B87950` | 5.50 | 5.31 | 5.01 | **4.45** | **4.03** |
-| `--status-info` `#748D9F` | 5.65 | 5.45 | 5.15 | 4.58 | **4.15** |
-| `--status-verified` `#6E9291` | 5.77 | 5.57 | 5.26 | 4.67 | **4.24** |
-| `--status-error` `#C45555` (fills, large text) | **4.46** | **4.31** | **4.06** | **3.61** | **3.27** |
-| `--status-error-text` `#D46A66` | 5.65 | 5.45 | 5.15 | 4.58 | **4.15** |
-| `--status-blocked-text` `#C4845B` | 6.34 | 6.13 | 5.78 | 5.14 | 4.66 |
-| `--status-idle` `#626962` | **3.47** | **3.35** | **3.16** | **2.81** | **2.55** |
+| Foreground | on recessed `#0B0C0B` | on primary `#101210` | on secondary `#191C18` | on surface `#242923` | on hover `#2D332C` | on selected `#30372F` |
+|---|---|---|---|---|---|---|
+| `--text-primary` `#ECECE3` | 16.49 | 15.84 | 14.48 | 12.48 | 10.90 | 10.32 |
+| `--text-secondary` `#B4BAAE` | 9.87 | 9.48 | 8.66 | 7.47 | 6.52 | 6.17 |
+| `--text-tertiary` `#959C90` | 6.94 | 6.66 | 6.09 | 5.25 | 4.59 | **4.34** |
+| `--text-disabled` `#666D63` | **3.67** | **3.52** | **3.22** | **2.78** | **2.43** | **2.30** |
+| `--accent-text` `#EE8F7B` | 8.26 | 7.93 | 7.25 | 6.25 | 5.46 | 5.17 |
+| `--accent-primary` `#BD503B` | **4.08** | **3.92** | **3.58** | **3.09** | **2.70** | **2.55** |
+| `--status-success` `#7FA58A` | 7.14 | 6.86 | 6.27 | 5.40 | 4.72 | **4.47** |
+| `--status-working` `#C2A462` | 8.19 | 7.87 | 7.19 | 6.20 | 5.42 | 5.13 |
+| `--status-attention` `#DBAC52` | 9.36 | 8.99 | 8.22 | 7.08 | 6.19 | 5.86 |
+| `--status-blocked` `#C4845B` | 6.34 | 6.09 | 5.57 | 4.80 | **4.19** | **3.97** |
+| `--status-info` `#86A0B2` | 7.17 | 6.89 | 6.30 | 5.43 | 4.74 | **4.49** |
+| `--status-verified` `#7DA3A2` | 7.12 | 6.84 | 6.25 | 5.39 | 4.71 | **4.46** |
+| `--status-error` `#CB5C5A` | 4.87 | 4.68 | **4.27** | **3.68** | **3.22** | **3.05** |
+| `--status-error-text` `#E07F7A` | 6.99 | 6.71 | 6.13 | 5.29 | 4.62 | **4.37** |
+| `--status-blocked-text` `#D29670` | 7.78 | 7.47 | 6.83 | 5.89 | 5.14 | 4.87 |
+| `--status-idle` `#7C847B` | 5.08 | 4.88 | **4.46** | **3.84** | **3.36** | **3.18** |
+| `--border-control` `#737B6F` | **4.47** | **4.29** | **3.93** | **3.38** | **2.96** | **2.80** |
 
 | Text on fill | Ratio |
 |---|---|
@@ -345,9 +351,9 @@ Computed with the WCAG 2.x relative luminance formula from the hex values in `to
 | `--on-accent` on `accent-low` `#9E4A39` / hover `#B0563F` | 5.64 / 4.64 |
 | `--bg-recessed` on `--status-attention` (`.necktag`) | 8.38 |
 
-Graphite theme surfaces give near-identical ratios (text-secondary 5.77 on primary, 5.44 on secondary; text-tertiary 4.10 and 3.86).
+Graphite theme surfaces give near-identical ratios (text-tertiary is lowest at 4.46 on selected).
 
-Non-text: `--border-default` is 1.49:1 against `--bg-primary` and `--border-strong` is 2.14:1. Input and button boundaries rely on the fill step as well as the border, but neither reaches 3:1.
+Non-text: `--border-default` is 1.90:1 against `--bg-primary` and `--border-strong` is 2.97:1. Fields, switches and checkboxes use `--border-control`, which reaches 3:1 on recessed, primary, secondary and surface backgrounds. Panel and button edges are below 3:1 and rely on the fill step as well.
 
 ### Contrast decisions (December 2026)
 
@@ -362,7 +368,9 @@ Non-text: `--border-default` is 1.49:1 against `--bg-primary` and `--border-stro
 | `--status-idle` | Graphic only, always paired with a text label. |
 | Borders below 3:1 | Accepted: controls are also distinguished by fill and focus ring; revisit if a control relies on its border alone. |
 
-When a pair changes, recompute it and update both tables in the same change.
+| D25 pass (22 December 2026) | Canvas, panel, raised and selected surfaces moved further apart; text, status and border colours lifted a step; focus ring 2px in `--accent-text`; progress bars `--bar-h` (4 / 5 / 6px) on a `--track` that differs from the panel. |
+
+The rows above keep the values that applied when each decision was made; the table is current. When a pair changes, recompute it and update both tables in the same change.
 
 ---
 
@@ -393,7 +401,9 @@ Settings → Appearance stores choices in `localStorage.db_appearance`. An inlin
 | Class | Effect |
 |---|---|
 | `nav-collapsed` | Sidebar shows icons only (`--sidebar-w-collapsed`); labels, counts, gauges hidden |
-| `density-compact` | `--control-h` 26px, `--control-h-sm` 22px, `--fs-body` and `--fs-nav` 12.5px |
+| `density-compact` | Smaller type, controls (26/22px), spacing and bars (see §3) |
+| `density-comfortable` | Larger type, controls (34/28px), spacing and bars. No density hides content |
+| `--sidebar-w` (inline) | Sidebar width dragged by the user, 200 to 420px (`a.sidebar`; 0 = default) |
 | `reduce-motion` | All `--dur-*` become 0ms |
 | `accent-low` | Dimmer vermilion: `#9E4A39`, hover `#B0563F`, text `#D27A66` |
 | `theme-graphite` | Neutral grey surfaces and borders in place of the green-black iron |
@@ -427,7 +437,10 @@ To add a preference: add a key to the `db_appearance` object, apply it in the `i
 - `body` is a two-column grid: sidebar (`auto`) and view (`minmax(0, 1fr)`); rows are the top bar and the view.
 - **Top bar** (`#topbar`): breadcrumbs, the command palette trigger, and the IDE badge when IDE mode is on. In the desktop app it doubles as the draggable title bar; interactive children set `-webkit-app-region: no-drag`.
 - **Sidebar** (`#nav`) is an index, not a menu: main views, then Projects (`.projnav`: identity square, name, count, thin progress line), then Agents (`.agentnav`: LED, name, last activity or a `.pill` when it needs the user). The footer holds usage gauges, the New agent button (`.launch`, the one vermilion fill in the sidebar), connection status (`.live`) and settings.
-- Selected nav item: `--bg-selected` plus a 2px vermilion bar on the left. No pill backgrounds.
+- Selected nav item: `--bg-selected`, a full-height 3px vermilion bar, and primary text at weight 500. No pill backgrounds.
+- **Sidebar tools.** `.navfilter` filters projects and agents (Esc clears, Enter opens the first). Projects: pinned first, then named groups (`meta.group`, set in project settings) as `.navgrp` disclosures, then the rest. Agents: pinned, then running, then **Asleep** and **Stopped** groups that start closed. The button beside "Agents" nests running agents under their projects (`.navnest`). `#navResize` is a focusable separator: drag, arrow keys, Home or double-click to reset. The Usage footer folds on its own and then shows the highest figure. Open groups are kept in `db_navopen`, nesting in `db_navnest`, on this device.
+- **LED shapes** repeat the state: solid = active, outline = idle, dash = asleep or stopped. A `shield-alert` icon marks an agent without permission checks. A stopped agent is only ever called Stopped: the host cannot tell a finished agent from a failed one, so the interface does not guess.
+- **Breadcrumbs** are links except the last, which is where you are. "Settings" is for all of Dandori; a project's are "Project settings".
 - **View** scrolls independently. Each page starts with `.head` (one `h1`, a mono `.sub`, actions on the right).
 - Overlays: `#modal` (dialogs), `#drawer` (right side panel, 560px), `#palette` (command palette), `#toast`.
 
@@ -461,7 +474,7 @@ In rail profiles the bottom tabs become a vertical rail on the right edge (`--ra
 ### Phone shell (below 840px)
 
 - **Top bar** `#mbar` (52px plus safe area): Back (`#mBack`, hidden on the five top-level pages), the title (the wordmark on top-level pages, otherwise the page, project or agent name), an offline marker `#mConn` when the server can't be reached, Assistant, and New agent.
-- **Bottom tabs** `#tabbar` (58px plus safe area): Overview, Agents, Projects, History, More. Each tab remembers where it was left (page and scroll); tapping the current tab goes to its top level, or scrolls to the top if already there. Badges: attention count on Overview, agents awaiting you on Agents, `!` on More when Setup needs attention. The selected tab has a 2px vermilion top rule and primary text.
+- **Bottom tabs** `#tabbar` (58px plus safe area): Overview, Agents, Projects, History, More. Each tab remembers where it was left (page and scroll); tapping the current tab goes to its top level, or scrolls to the top if already there. Badges: attention count on Overview, agents awaiting you on Agents, `!` on More when Integrations needs attention. The selected tab has a 2px vermilion top rule and primary text.
 - **Back** goes up within the current tab (each tab keeps its own trail); the system back gesture follows browser history.
 - **Full-screen tasks** (a conversation, the IDE) set `body.immersive`, which hides the tabs.
 - The sidebar is not used; **More** (`#/more`) lists what it offered: Assistant, Pipeline, Workspace (IDE mode only), plan usage, Settings, Setup. **Projects** (`#/projects`) lists projects.
@@ -536,10 +549,11 @@ All examples use real classes from `style.css`. Pass dynamic colours through the
 | `.btn.pri` | The primary action of a view or dialog. At most one per view |
 | `.btn.ghost` | Low-emphasis actions, toolbars, filters |
 | `.btn.sm` | 24px height, metadata size |
-| `.btn.danger` | Destructive (red text; confirm before acting) |
-| `.btn.warnb` | Action that needs attention (attention colour) |
+| `.btn.danger` | Opens a destructive action (red text; always confirms) |
+| `.btn.destroy` | The confirm step of something that cannot be undone (filled red). `confirmBox(..., true)` uses it |
+| `.btn.warnb` | Interrupts something but can be recovered from: a new connector address, resetting the layout (attention colour) |
 | `.btn.on` | Toggled on |
-| `[disabled]` / `.btn.disabled` | 40% opacity, no pointer events |
+| `[disabled]` / `.btn.disabled` | 55% opacity, no pointer events |
 | `.iconbtn` (`.gear`, `.mini`) | 24px icon-only button. Needs `title` and `aria-label`. `.iconbtn.danger` turns red on hover |
 | `.seg` | Segmented control: a row of `.btn` inside one border; `.btn.on` marks the choice |
 
@@ -604,6 +618,17 @@ Empty states name what is missing and the next step. `.empty.small` for inside p
 ```
 
 `.state` and `.badge` are the same component: uppercase mono label, 2px radius, tinted border and fill from `--c`. Use them for status, not for decoration. Do not add a badge where plain text works.
+
+### Permission modes and secrets
+
+- Names come from `PERM_MODE` in `app.js`; do not write a mode's raw id in the interface. `permFlag(agent)` returns the `.riskflag` for an agent that runs without permission checks (`permFlag(agent, true)` is the short form for tiles). Show it wherever an agent's state is shown. `.riskbadge` in the top bar counts them and links to Settings → Permissions and security.
+- A secret (the connector address) is masked by default. The server's status never contains it; Reveal and Copy fetch it on purpose, it is hidden again after a minute, on leaving the page and when the window is hidden, and it never goes into a toast, log or diagnostics. Say plainly that a revealed secret shows up in screenshots.
+
+### Settings pages
+
+`.setwrap` is `.setnav` (search and categories, a `select` on phones) beside `.settings` (at most 760px wide). Categories are `SET_CATS` in `app.js`, one shown at a time at `#/settings/<id>`. Add a setting as an `srow` in the right entry of `secs` in `viewSettings`; search picks it up by its text.
+
+Project settings keep edits as a draft (`S.projDraft`) with an "Unsaved changes" note, Discard and Save. A field's problem is a `.fielderr` under it plus `aria-invalid`. Removing a project sits in its own `.danger-zone` panel, away from Save, and asks for the project's name.
 
 ### Metric strip
 
@@ -837,13 +862,41 @@ For phones and sheets: `.csform` holds `.ff` fields (label `.fl` above a full-wi
 
 The conversation header is a single line: project, folder and model (the name only on rail layouts, which have no top bar), the role and state tags, More actions, and an icon-only **Configure** whose tooltip carries the settings summary (`.csum`: permissions · effort · read-only · ultracode). Reply suggestions sit in one sideways-scrolling row, and the usage budget strip keeps to one line. **Configure** opens the settings as a vertical form in a sheet: model, permissions, effort, read-only, ultracode, automatic prompting, working directory and extra folders. The wide control strip (`.strip`) is hidden below 840px. Rename, Fresh session and Shut down move into the header's More actions sheet.
 
+### Record views: Directives, Systems, Commits, Activity
+
+Code in `public/records.js`, styles in `public/records.css`. These views use `data-r` (actions, table `RACT`) and `data-rf` (filter fields, `RFIELD`) and redraw with `recRender()`, which keeps focus and scroll; an element with `data-keep` keeps its own scroll position.
+
+- **Filter bar** (`.recbar`): search (`.recq`), selects, dates (`.recd`). On phones the filters sit behind a Filters button (`.recf`).
+- **Rows and links**: `.linkl` with `.lrow` for a list of linked items, `.lnkb` for a text button, `.hash` for a commit id that copies on click, `.rech` for a small sentence-case heading.
+- **Directives** (`.dirs`): the tree on the left, one document on the right with Document, Requirements, Linked work and Versions. Below 900px one pane shows at a time. Coverage lists requirements and work with nothing linked; it reports links, not quality.
+- **System graph** (`.sgwrap`, `.sgraph`): one meaning for arrows at a time, written in the legend. Selecting a system shows what it needs (`--status-info`) and what depends on it (`--status-verified`), each node also says so in words. Blocked links are dashed. The critical path is always labelled estimated.
+- **Commits** (`.crow2`): merges and rebased copies are listed, tagged and not counted. The author is the git identity; the agent filter uses the linked task's assignee and says so.
+- **Activity** (`.ev`): the timeline shows short titles by category; the audit log has the exact records. Times are in the viewer's time zone.
+- **Diff** (`.diffv`): added and removed lines carry a + or - as well as a tint.
+
+### Organisation view and session details
+
+Code in `public/crew.js`.
+
+- **Organisation** (`.orgt`, `.orgtree`, `.onode`): a lead and the agents it started, only from recorded lead and team data. An agent marked as a lead with no team record, and agents without a lead, get their own flat groups. Never infer a relationship from a name.
+- **Session details** (`.insp`): docked beside the conversation from 1180px, a bottom sheet below that. Rows are `.ir`; an unknown value is `—` or says why. CPU is measured for all agents together and labelled so.
+- **Senders** (`.je.user.from-lead`, `.from-sys`): messages from the lead or from Dandori itself are never labelled as yours. A message not delivered yet is `.pending.queued`, a failed one `.pending.failed` with the reason and a Dismiss button (its text goes back to the composer when that is empty).
+
+### Workspace scope and worktree guard
+
+- `.ws-scope` in the workspace bar names the copy being edited and opens the worktree list (`.ws-wt`), grouped into the main folder, worktrees with a running agent, and the rest.
+- A file inside a worktree where an agent is running opens read only, with a banner naming the agent and an Allow editing button (kept until the workspace closes).
+
 ### History and analytics
 
 The History page (`viewHistory()` in `app.js`, section "History and analytics" in `style.css`). Rules that apply to any chart added later:
 
 - **One filter row above everything it scopes** (`.hfilters`: range `.seg` with 7 days / 30 days / 90 days / All time, then the project select). Every metric, chart and list below uses the same slice. The heat map is the one exception and says its own span in its label ("last 31 weeks").
-- **Metrics first**: a `.kpis` strip (sessions, prompts, commits, recorded spend). Unknown values print `—` with the reason in the sub line ("no git data").
-- **Spend is only what was recorded.** Claude Code's cost record per session, labelled "Recorded spend" everywhere, with coverage ("recorded for 19 of 73"). A session without a record shows `—`; nothing is estimated. A note at the foot of the page says so.
+- **Metrics first**: a `.kpis` strip (sessions, prompts, commits, estimated cost). Unknown values print `—` with the reason in the sub line ("no git data").
+- **Cost is not money paid.** Claude Code's cost record per session is what the work would cost at API prices, so it is labelled "Estimated cost", with coverage ("for 19 of 73 sessions"). Keep it apart from subscription allowance (Plan usage) and from what a pay-per-use provider reports it charged (shown with that account). Money paid is unknown and never shown. A session without a record shows `—`.
+- **Days are local days** of the computer Dandori runs on, named in the page head. Use `h.today` and each commit's `day`; `hDay(t)` turns a moment into a day. Never bucket by UTC.
+- **Partial data is said first** (`.covw`, above the metrics): missing git data, the commit window, sessions without a cost record, sessions still being re-read.
+- **Output and effort** (`.effg`, `lib/efficiency.js`): every figure has a tag, Measured, Estimate or Not known, and a sentence with its sample. A figure without a sound record is `—` with the reason, never zero.
 - **Column chart** (`.hchart`): one measure at a time (`.seg` Prompts / Tool calls / Commits), one y axis (`.hy`, top and middle ticks, hairline grid `.hg`), x labels counted back from the newest bin (`.hx`). Bins are days, weeks or months, whichever keeps a column at least 10px wide. Stacks by project with the project's identity colour, at most six named projects and one "Other" series, 2px surface gap between segments, 4px rounded top, columns capped at 24px. A `.legend` names the series when there are two or more.
 - **Exact values on tap, not hover.** Each column is a `<button class="hcol">` (one tab stop; arrow keys, Home, End move); the readout under the chart (`.hread`, `aria-live`) shows the value, the other measures and the per-project split. A Table toggle swaps the chart for `table.t` with every bin.
 - **Heat map** (`.hheat`): weeks are columns, Monday first; it shows as many weeks as fit the width (up to 53) and redraws when the width changes. Five steps of `--accent-primary` mixed into `--bg-surface` (`.l0`–`.l4`, square-root scale), with a key giving each step's range (`.hkey`). Tap a day for its value (`.hday`).

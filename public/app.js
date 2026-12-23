@@ -8,6 +8,11 @@ const STAGE_LABEL = { todo: 'To do', in_progress: 'In progress', implemented: 'I
 // background: the turn is over but a background task it started (a build, a test run, a long command) is still running
 const STATE = { working: ['Working', 'var(--status-working)'], background: ['In background', 'var(--status-info)'], waiting: ['Awaiting input', 'var(--status-attention)'], idle: ['Idle', 'var(--status-idle)'], asleep: ['Asleep', 'var(--status-idle)'], stopped: ['Stopped', 'var(--text-disabled)'] };
 const stateOf = a => (a.permRequests || []).length ? ['Awaiting approval', 'var(--status-attention)'] : STATE[a.state] || STATE.idle;
+// permission modes: [short label, what it means]. Only bypassPermissions runs every action unasked; it is flagged wherever an agent is shown.
+const PERM_MODE = { bypassPermissions: ['No permission checks', 'Runs every action without asking'], auto: ['Auto', 'Approves safe actions, asks about the rest'], acceptEdits: ['Edit files', 'Edits files freely, asks before commands'], plan: ['Plan only', 'Reads and plans, changes nothing'], default: ['Asks first', 'Asks before edits and commands'] };
+const permLabel = m => m ? (PERM_MODE[m] || [m])[0] : 'Unknown';
+const isBypass = a => !!a && a.permissionMode === 'bypassPermissions';
+const permFlag = (a, short) => isBypass(a) ? `<span class="riskflag" title="${a.readOnly ? 'Runs every action without asking; file-editing tools are off' : 'This agent runs every action without asking'}">${ic('shield-alert', 12)}${short ? 'No checks' : 'No permission checks'}</span>` : '';
 const S = { expanded: new Set(), state: null, proj: {}, route: { view: 'overview' }, compact: localStorage.db_compact === '1', agentFilter: ({ waiting: 'attention' })[localStorage.db_af] || (['all', 'attention', 'working', 'idle', 'asleep'].includes(localStorage.db_af) ? localStorage.db_af : 'all'), histProject: '' };
 
 // ---------------- utils ----------------
@@ -58,6 +63,8 @@ function parseRoute() {
   if (h[0] === 'run' && h[1]) return { view: 'run', id: h[1] };
   if (h[0] === 'assistant') return { view: 'assistant', sid: h[1] || null };
   if (h[0] === 'workspace') return { view: 'workspace', id: h[1] || null };
+  if (h[0] === 'settings') return { view: 'settings', cat: h[1] || null };
+  if (h[0] === 'integrations') return { view: 'setup' };
   return { view: h[0] || 'overview' };
 }
 // ---------------- app shell: one scroller, a navigation stack and remembered scroll positions ----------------
@@ -153,7 +160,7 @@ function renderBudgetBar() {
   document.body.classList.add('budgetpaused');
   const names = paused.map(p => esc(p.label)).join(', ');
   const msg = `Usage budget: ${names} paused until ${esc(fmtWhen(Math.max(...paused.map(a => a.liftAt || 0))))}.`;
-  const html = `${ic('pause', 14)}<span title="${msg}">${msg}</span><a class="btn sm" href="#/settings">Details</a>`;
+  const html = `${ic('pause', 14)}<span title="${msg}">${msg}</span><a class="btn sm" href="#/settings/usage">Details</a>`;
   if (el.innerHTML !== html) el.innerHTML = html;
 }
 function renderStale() {
@@ -225,11 +232,12 @@ function renderWorkspace() {
 function unmountWorkspace() { try { window.WS && WS.unmount(); } catch {} wsMounted = null; $('#view').classList.remove('ws-full'); $('#view').innerHTML = ''; lastHtml = ''; }
 
 // ---------------- shell ----------------
-const APPEAR_DEFAULT = { collapsed: false, density: 'normal', motion: 'system', accent: 'normal', theme: 'iron', grid: 'normal', scale: 100, board: 'expanded' };
+const APPEAR_DEFAULT = { collapsed: false, density: 'normal', motion: 'system', accent: 'normal', theme: 'iron', grid: 'normal', scale: 100, board: 'expanded', sidebar: 0 };
 const appearance = () => ({ ...APPEAR_DEFAULT, ...(JSON.parse(localStorage.db_appearance || '{}')) });
 function setAppearance(patch) {
   const a = { ...appearance(), ...patch }; localStorage.db_appearance = JSON.stringify(a); const h = document.documentElement;
-  h.classList.toggle('nav-collapsed', !!a.collapsed); h.classList.toggle('density-compact', a.density === 'compact');
+  h.classList.toggle('nav-collapsed', !!a.collapsed); h.classList.toggle('density-compact', a.density === 'compact'); h.classList.toggle('density-comfortable', a.density === 'comfortable');
+  if (a.sidebar) h.style.setProperty('--sidebar-w', a.sidebar + 'px'); else h.style.removeProperty('--sidebar-w');
   h.classList.toggle('reduce-motion', a.motion === 'reduce'); h.classList.toggle('accent-low', a.accent === 'low'); h.classList.toggle('theme-graphite', a.theme === 'graphite');
   h.classList.remove('grid-dense', 'grid-wide'); if (a.grid !== 'normal') h.classList.add('grid-' + a.grid);
   h.style.zoom = a.scale && a.scale !== 100 ? a.scale / 100 : ''; h.style.setProperty('--zoom', (a.scale || 100) / 100);
@@ -253,11 +261,17 @@ function initShell() {
   setCollapseIcon(); window.refreshCollapseIcon = setCollapseIcon;
   $('#collapseBtn').addEventListener('click', () => { setAppearance({ collapsed: !appearance().collapsed }); setCollapseIcon(); });
   for (const sec of $$('.navsec[data-sec]')) {
-    sec.insertAdjacentHTML('afterbegin', ic('chevron-down', 12, 'chev'));
-    const apply = () => { const closed = !!navClosed()[sec.dataset.sec]; sec.classList.toggle('closed', closed); sec.nextElementSibling.hidden = closed; };
+    const btn = sec.querySelector('.nst'); btn.insertAdjacentHTML('afterbegin', ic('chevron-down', 12, 'chev'));
+    const apply = () => { const closed = !!navClosed()[sec.dataset.sec]; btn.setAttribute('aria-expanded', !closed); sec.classList.toggle('closed', closed); sec.nextElementSibling.hidden = closed; };
     apply();
-    sec.addEventListener('click', e => { if (e.target.closest('button')) return; const n = navClosed(); n[sec.dataset.sec] = !n[sec.dataset.sec]; localStorage.db_navsec = JSON.stringify(n); apply(); });
+    sec.addEventListener('click', e => { if (e.target.closest('button:not(.nst)')) return; const n = navClosed(); n[sec.dataset.sec] = !n[sec.dataset.sec]; localStorage.db_navsec = JSON.stringify(n); apply(); });
   }
+  $('#navFilterBox').insertAdjacentHTML('afterbegin', ic('search', 14));
+  $('#navFilter').addEventListener('input', () => S.state && renderNav());
+  $('#navFilter').addEventListener('keydown', e => { if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); e.target.value = ''; renderNav(); } else if (e.key === 'Enter') { const a = $('#projNav a, #agentNav a'); if (a) location.hash = a.getAttribute('href'); } });
+  $('#nestBtn').addEventListener('click', () => { localStorage.db_navnest = navNested() ? '0' : '1'; renderNav(); });
+  $('#usageHd').addEventListener('click', () => { const n = navClosed(); n.usage = !n.usage; localStorage.db_navsec = JSON.stringify(n); renderUsageNav(); });
+  initNavResize();
   $('#cmdk').addEventListener('click', () => window.PALETTE && PALETTE.open());
   for (const a of $$('#tabbar a[data-ic]')) { a.insertAdjacentHTML('afterbegin', ic(a.dataset.ic, 20)); a.addEventListener('click', e => { e.preventDefault(); tabGo(a.dataset.tab); }); }
   $('#mBack').innerHTML = ic('arrow-left', 22); $('#mBack').addEventListener('click', goBack);
@@ -265,6 +279,25 @@ function initShell() {
   $('#rBack').innerHTML = ic('arrow-left', 20); $('#rBack').addEventListener('click', goBack);
   $('#rAssist').innerHTML = ic('message-square-text', 20); $('#rLaunch').innerHTML = ic('plus', 20); $('#rLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
   $('#mLaunch').innerHTML = ic('plus', 22); $('#mLaunch').addEventListener('click', () => ACT.launch && ACT.launch({ dataset: {} }));
+}
+// the sidebar's right edge: drag, or arrow keys when focused; the width is kept on this device
+function initNavResize() {
+  const el = $('#navResize'), root = document.documentElement; const clamp = w => Math.round(Math.max(200, Math.min(420, w)));
+  const width = () => Math.round(parseFloat(getComputedStyle(root).getPropertyValue('--sidebar-w')) || 248);
+  const show = w => { root.style.setProperty('--sidebar-w', w + 'px'); el.setAttribute('aria-valuenow', w); };
+  el.setAttribute('aria-valuenow', width());
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); const x0 = e.clientX, w0 = width(), z = (appearance().scale || 100) / 100; let w = w0;
+    root.classList.add('nav-resizing'); el.classList.add('on');
+    const move = ev => { w = clamp(w0 + (ev.clientX - x0) / z); show(w); };
+    const up = () => { el.removeEventListener('pointermove', move); root.classList.remove('nav-resizing'); el.classList.remove('on'); if (w !== w0) setAppearance({ sidebar: w }); };
+    el.addEventListener('pointermove', move); el.addEventListener('lostpointercapture', up, { once: true });
+  });
+  el.addEventListener('dblclick', () => { setAppearance({ sidebar: 0 }); el.setAttribute('aria-valuenow', width()); });
+  el.addEventListener('keydown', e => {
+    const d = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (!d && e.key !== 'Home') return; e.preventDefault();
+    if (e.key === 'Home') setAppearance({ sidebar: 0 }); else setAppearance({ sidebar: clamp(width() + d) }); el.setAttribute('aria-valuenow', width());
+  });
 }
 // ---------- agents peek (phones): a tab on the left edge slides out the sidebar's agent list ----------
 function renderPeek(ah, list) {
@@ -276,13 +309,13 @@ function renderPeek(ah, list) {
   // the same control as a dedicated button in the edge rail (rail profiles)
   const rb = $('#rPeek'); if (rb) { if (rb.innerHTML !== bh) rb.innerHTML = bh; rb.title = btn.title; rb.setAttribute('aria-label', btn.title); }
   btn.title = `Agents: ${work} working${need ? `, ${need} need you` : ''}`; btn.setAttribute('aria-label', btn.title);
-  const box = $('#peek .peekl'); if (box && box.innerHTML !== ah) box.innerHTML = ah;
+  S.peekHtml = ah; const box = $('#peek .peekl'); if (box && box.innerHTML !== ah) box.innerHTML = ah;
 }
 function openPeek() {
   const el = $('#peek');
   el.innerHTML = `<div class="pbk" data-peek-close></div><aside class="ppanel" role="dialog" aria-modal="true" aria-label="Agents">
     <div class="phead"><b>Agents</b><a class="btn sm ghost" href="#/agents">All agents</a><button type="button" class="iconbtn" data-peek-close title="Close" aria-label="Close">${ic('x', 18)}</button></div>
-    <nav class="agentnav peekl">${$('#agentNav').innerHTML}</nav></aside>`;
+    <nav class="agentnav peekl">${S.peekHtml || ''}</nav></aside>`;
   el.hidden = false; document.body.classList.add('peekopen');
   if (!history.state || !history.state.peek) history.pushState({ peek: 1 }, '');
   requestAnimationFrame(() => el.classList.add('on'));
@@ -321,7 +354,7 @@ function renderMobileShell() {
   const su = st.setup; const setupBad = !su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin;
   $('#tAttn').textContent = high || ''; $('#tAttn').title = high ? `${high} urgent, not acknowledged` : '';
   $('#tAgents').textContent = waiting || ''; $('#tAgents').title = waiting ? `${waiting} awaiting you` : '';
-  $('#tMore').textContent = setupBad ? '!' : ''; $('#tMore').title = setupBad ? 'Setup needs attention' : '';
+  $('#tMore').textContent = setupBad ? '!' : ''; $('#tMore').title = setupBad ? 'Integrations need attention' : '';
   // full-screen tasks (a conversation, the IDE) hide the tabs to give the screen to the work
   document.body.classList.toggle('immersive', r.view === 'chat' || r.view === 'run' || r.view === 'workspace' || (r.view === 'assistant' && !!asTarget()));
 }
@@ -341,15 +374,20 @@ function renderUpdateBar() {
   if (el.innerHTML !== html) el.innerHTML = html;
   el.hidden = !html;
 }
-const CRUMB = { attention: 'Attention', validation: 'Validation', device: 'Device info', projects: 'Projects', more: 'More', overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Setup', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
+const CRUMB = { attention: 'Attention', validation: 'Validation', device: 'Device info', projects: 'Projects', more: 'More', overview: 'Overview', assistant: 'Assistant', agents: 'Agents', pipeline: 'Pipeline', history: 'History', setup: 'Integrations', settings: 'Settings', workspace: 'Workspace', chat: 'Agents', run: 'Agents' };
 function renderCrumbs() {
-  const r = S.route; const parts = ['dandori'];
-  if (r.view === 'project') { const p = projById(r.id); parts.push(p ? p.name : r.id, (TABS.find(t => t[0] === r.tab) || [0, 'Overview'])[1]); }
-  else if (r.view === 'chat') { const a = S.state.agents.find(x => x.sessionId === r.sid); parts.push('Agents', a ? a.name : 'Conversation'); }
-  else parts.push(CRUMB[r.view] || r.view);
-  const html = parts.map((p, i) => i === parts.length - 1 ? `<b>${esc(p)}</b>` : esc(p)).join(ic('chevron-right', 12));
+  // [label, link]; the last one is where you are
+  const r = S.route; const parts = [['dandori', '#/']];
+  if (r.view === 'project') { const p = projById(r.id); parts.push([p ? p.name : r.id, `#/p/${r.id}`], [r.tab === 'settings' ? 'Project settings' : (TABS.find(t => t[0] === r.tab) || [0, 'Overview'])[1]]); }
+  else if (r.view === 'chat') { const a = S.state.agents.find(x => x.sessionId === r.sid), p = a && projById(a.projectId); parts.push(['Agents', '#/agents']); if (p) parts.push([p.name, `#/p/${p.id}`]); parts.push([a ? a.name : (S.state.labels || {})[r.sid] || 'Conversation']); }
+  else if (r.view === 'settings') { const c = SET_CATS.find(x => x[0] === r.cat); parts.push(['Settings', '#/settings']); if (c) parts.push([c[1]]); }
+  else parts.push([CRUMB[r.view] || r.view]);
+  const html = parts.map(([p, h], i) => i === parts.length - 1 ? `<b title="${esc(p)}">${esc(p)}</b>` : `<a href="${esc(h)}">${esc(p)}</a>`).join(ic('chevron-right', 12));
   if ($('#crumbs').innerHTML !== html) $('#crumbs').innerHTML = html;
 }
+// which sidebar groups are open, kept on this device
+const navOpen = (key, dflt) => { const v = JSON.parse(localStorage.db_navopen || '{}')[key]; return v === undefined ? dflt : v; };
+const navNested = () => localStorage.db_navnest === '1';
 function renderNav() {
   const st = S.state;
   const navV = S.route.view === 'chat' && (st.assistant || []).includes(S.route.sid) ? 'assistant' : S.route.view;
@@ -360,13 +398,15 @@ function renderNav() {
   renderUsageNav(); renderCrumbs(); renderUpdateBar(); renderMobileShell(); renderBudgetBar();
   const high = st.attention.filter(a => a.level === 'high').length;
   $('#navAttn').textContent = high || ''; $('#navAttn').title = high ? `${high} urgent, not acknowledged` : '';
+  const risky = st.agents.filter(isBypass); const rb = $('#riskbadge'); rb.hidden = !risky.length;
+  if (risky.length) { const h = ic('shield-alert', 14) + `${risky.length} without permission checks`; if (rb.innerHTML !== h) rb.innerHTML = h; rb.title = 'Runs every action without asking: ' + risky.map(a => a.name).join(', '); }
   const busy = st.agents.filter(a => a.state === 'working').length; const waiting = st.agents.filter(a => a.state === 'waiting').length;
   $('#navBusy').textContent = busy || ''; $('#navBusy').title = `${busy} working, ${waiting} awaiting input`;
   const su = st.setup; $('#navSetup').textContent = (!su.hookInstalled || !su.mcpInstalled || su.claude.auth.ok === false || !su.claude.bin) ? '!' : '';
-  const html = st.projects.map(p => `<a href="#/p/${p.id}" class="${S.route.view === 'project' && S.route.id === p.id ? 'on' : ''}" style="--c:${p.color}" title="${esc(p.name)} · ${pct(p.metrics.completion)} complete"><i class="sq"></i><span class="nm">${esc(p.name)}</span><span class="pc">${pct(p.metrics.completion)}</span><span class="pbar"><i style="width:${Math.round(p.metrics.completion * 100)}%"></i></span></a>`).join('')
-    || `<div class="navempty">No projects yet</div>`;
-  if ($('#projNav').innerHTML !== html) $('#projNav').innerHTML = html;
-  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, work: a.work, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role }));
+  const q = ($('#navFilter').value || '').trim().toLowerCase(), hit = t => !q || String(t || '').toLowerCase().includes(q); const nest = navNested();
+  const grpBtn = (key, label, n, dflt) => `<button type="button" class="navgrp" data-act="navGroup" data-key="${esc(key)}" data-open="${q || navOpen(key, dflt) ? 1 : 0}" aria-expanded="${!!(q || navOpen(key, dflt))}">${ic('chevron-down', 12, 'chev')}<span class="nm">${esc(label)}</span><span class="cnt">${n}</span></button>`;
+  const projRow = p => `<a href="#/p/${p.id}" class="proj ${S.route.view === 'project' && S.route.id === p.id ? 'on' : ''}" style="--c:${p.color}" title="${esc(p.name)} · ${pct(p.metrics.completion)} complete"><i class="sq"></i><span class="nm">${esc(p.name)}</span><span class="pinb ${p.pinned ? 'on' : ''}" role="button" tabindex="0" data-act="pinProject" data-id="${p.id}" title="${p.pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${p.pinned ? 'Unpin' : 'Pin to the top'} ${esc(p.name)}">${ic('pin', 12)}</span><span class="pc">${pct(p.metrics.completion)}</span><span class="pbar"><i style="width:${Math.round(p.metrics.completion * 100)}%"></i></span></a>`;
+  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, work: a.work, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role, bypass: isBypass(a) }));
   const seen = new Set(live.map(x => x.sid));
   const stopped = (st.runs || []).filter(r => !r.alive && r.sessionId && !seen.has(r.sessionId) && (seen.add(r.sessionId) || true))
     .map(r => ({ sid: r.sessionId, name: (st.labels || {})[r.sessionId] || r.name, state: 'stopped', at: r.endedAt || r.startedAt || 0, pc: r.projectId }));
@@ -375,12 +415,31 @@ function renderNav() {
   // pinned agents keep a fixed place at the top, in the order they were pinned; the rest sort by what needs you
   const pins = st.pins || {};
   const list = live.concat(stopped).sort((x, y) => (pins[x.sid] ? 0 : 1) - (pins[y.sid] ? 0 : 1) || (pins[x.sid] && pins[y.sid] ? pins[x.sid] - pins[y.sid] : rank(x) - rank(y) || y.at - x.at));
-  const nPinned = list.filter(x => pins[x.sid]).length;
-  const ah = list.map((x, i) => `${i === nPinned && nPinned ? '<div class="navsep" role="separator"></div>' : ''}<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
-      <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span><span class="pinb ${pins[x.sid] ? 'on' : ''}" role="button" tabindex="0" data-act="pinAgent" data-sid="${x.sid}" title="${pins[x.sid] ? 'Unpin' : 'Pin to the top'}" aria-label="${pins[x.sid] ? 'Unpin' : 'Pin to the top'} ${esc(x.name)}">${ic(pins[x.sid] ? 'pin' : 'pin', 12)}</span>${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`).join('')
-    || '<div class="navempty">No agents</div>';
+  const agentRow = x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
+      <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span><span class="pinb ${pins[x.sid] ? 'on' : ''}" role="button" tabindex="0" data-act="pinAgent" data-sid="${x.sid}" title="${pins[x.sid] ? 'Unpin' : 'Pin to the top'}" aria-label="${pins[x.sid] ? 'Unpin' : 'Pin to the top'} ${esc(x.name)}">${ic('pin', 12)}</span>${x.bypass ? `<span class="navrisk" role="img" title="No permission checks: runs every action without asking" aria-label="No permission checks">${ic('shield-alert', 13)}</span>` : ''}${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`;
+  // pinned, then everything that is running, then two groups that start closed: asleep and stopped
+  const pname = x => projById(x.pc)?.name || '';
+  const agentList = (l, empty) => {
+    const pin = l.filter(x => pins[x.sid]), rest = l.filter(x => !pins[x.sid]); const quiet = x => !x.perm && (x.state === 'asleep' || x.state === 'stopped');
+    const grp = (k, label) => { const g = rest.filter(x => quiet(x) && x.state === k); return g.length ? grpBtn(k, label, g.length, false) + (q || navOpen(k, false) ? g.map(agentRow).join('') : '') : ''; };
+    const main = rest.filter(x => !quiet(x)).map(agentRow).join('') + grp('asleep', 'Asleep') + grp('stopped', 'Stopped');
+    return (pin.map(agentRow).join('') + (pin.length && main ? '<div class="navsep" role="separator"></div>' : '') + main) || `<div class="navempty">${empty}</div>`;
+  };
+  const shown = list.filter(x => hit(x.name) || hit(pname(x)));
+  const nested = x => nest && x.pc && projById(x.pc) && !pins[x.sid] && x.state !== 'stopped';
+  const kids = p => shown.filter(x => nested(x) && x.pc === p.id);
+  const projBlock = p => { const k = kids(p); return projRow(p) + (k.length ? grpBtn('p:' + p.id, 'Agents', k.length, true) + (q || navOpen('p:' + p.id, true) ? `<div class="navnest">${k.map(agentRow).join('')}</div>` : '') : ''); };
+  const ps = st.projects.filter(p => hit(p.name) || hit(p.group) || kids(p).length);
+  const pinnedP = ps.filter(p => p.pinned).sort((x, y) => x.pinned - y.pinned), restP = ps.filter(p => !p.pinned);
+  const groups = [...new Set(restP.map(p => p.group).filter(Boolean))].sort((x, y) => x.localeCompare(y)), loose = restP.filter(p => !p.group);
+  const html = (pinnedP.map(projBlock).join('') + (pinnedP.length && restP.length ? '<div class="navsep" role="separator"></div>' : '')
+    + groups.map(g => { const m = restP.filter(p => p.group === g); return grpBtn('g:' + g, g, m.length, true) + (q || navOpen('g:' + g, true) ? m.map(projBlock).join('') : ''); }).join('')
+    + (groups.length && loose.length ? '<div class="navsep" role="separator"></div>' : '') + loose.map(projBlock).join('')) || `<div class="navempty">${st.projects.length ? 'No projects match' : 'No projects yet'}</div>`;
+  if ($('#projNav').innerHTML !== html) $('#projNav').innerHTML = html;
+  const ah = agentList(shown.filter(x => !nested(x)), q ? 'No agents match' : nest && list.length ? 'All agents are under their projects' : 'No agents');
   if ($('#agentNav').innerHTML !== ah) $('#agentNav').innerHTML = ah;
-  renderPeek(ah, list);
+  const nb = $('#nestBtn'); nb.setAttribute('aria-pressed', nest); nb.title = nest ? 'List agents separately' : 'Show agents under their projects'; nb.setAttribute('aria-label', nb.title); const ni = ic(nest ? 'rows-3' : 'workflow', 14); if (nb.innerHTML !== ni) nb.innerHTML = ni;
+  renderPeek(nest || q ? list.map(agentRow).join('') || '<div class="navempty">No agents</div>' : ah, list);
   document.title = (busy ? `(${busy}) ` : '') + 'Dandori';
 }
 
@@ -403,7 +462,7 @@ function agentTile(a) {
   return `<div class="tile ${a.state}" style="--c:${color};--pc:${a.projectId ? pcolor(a.projectId) : 'transparent'}" data-href="#/chat/${a.sessionId}" title="${esc(a.name)}: ${label}. Click to open the conversation">
     <i class="pcol"></i><div class="tn"><span>${esc(a.name)}</span><span class="state" style="--c:${color}">${label}</span></div>
     <div class="td">${esc(nowText(a))}</div>
-    <div class="tb"><span title="Context in use (estimated against a 1M-token window)">Ctx</span><span class="tl2"><b style="width:${Math.round(ctx * 100)}%;background:${ctx > .5 ? 'var(--status-error)' : ctx > .25 ? 'var(--status-attention)' : 'var(--text-tertiary)'}"></b></span><span>${a.context ? K(a.context) : '—'}</span></div>
+    <div class="tb"><span title="Context in use (estimated against a 1M-token window)">Ctx</span><span class="tl2"><b style="width:${Math.round(ctx * 100)}%;background:${ctx > .5 ? 'var(--status-error)' : ctx > .25 ? 'var(--status-attention)' : 'var(--text-tertiary)'}"></b></span><span>${a.context ? K(a.context) : '—'}</span></div>${permFlag(a, true)}
   </div>`;
 }
 // ================= PROJECTS (phone tab; also reachable on desktop) =================
@@ -434,38 +493,12 @@ function viewMore() {
   <div class="mlist">
     ${row('#/settings', 'settings', 'Settings', 'Appearance, notifications, phone access, usage')}
     ${row('#/device', 'smartphone', 'Device info', 'Screen, layout and fold measurements')}
-    ${row('#/setup', 'plug', 'Setup', setupBad ? 'Needs attention' : 'Claude Code, hook and board tools', setupBad ? '<b class="pill warn">!</b>' : '')}
+    ${st.agents.some(isBypass) ? row('#/settings/security', 'shield-alert', 'Permissions', `${st.agents.filter(isBypass).length} without permission checks`, '<b class="pill warn">!</b>') : ''}
+    ${row('#/setup', 'plug', 'Integrations', setupBad ? 'Needs attention' : 'Claude Code, hook and board tools', setupBad ? '<b class="pill warn">!</b>' : '')}
   </div>`;
 }
 
 // ================= AGENTS: monitoring =================
-function viewAgents() {
-  const ag = S.state.agents; const f = S.agentFilter; const ap = appearance();
-  const match = a => f === 'all' || (f === 'attention' ? agentRank(a) === 0 : f === 'working' ? a.state === 'working' || a.state === 'background' : a.state === f);
-  const list = ag.filter(match).sort((x, y) => agentRank(x) - agentRank(y) || (y.lastActivity || 0) - (x.lastActivity || 0));
-  const active = ag.filter(a => a.state === 'working' || a.state === 'waiting').length;
-  const byProject = localStorage.db_groupAgents !== '0';
-  const idx = new Map(ag.slice().sort((x, y) => (x.startedAt || 0) - (y.startedAt || 0)).map((a, i) => [a.sessionId, i + 1]));
-  const panels = arr => `<div class="mongrid ${S.compact ? 'compact' : ''}">${arr.map(a => agentCard(a, idx.get(a.sessionId))).join('')}</div>`;
-  let body;
-  if (!list.length) body = `<div class="empty"><b>${ag.length ? 'Nothing here' : 'No agents running'}</b>${ag.length ? 'No agents match this filter.' : 'Start one with New agent, or open a session in the Claude app.'}</div>`;
-  else if (byProject) {
-    const groups = new Map(); for (const a of list) { const k = a.projectId || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
-    const order = [...S.state.projects.map(p => p.id).filter(id => groups.has(id)), ...(groups.has('') ? [''] : [])];
-    body = order.map(k => { const p = projById(k); return `<div class="group"><div class="gh"><i class="sq" style="--c:${p ? p.color : 'var(--text-tertiary)'}"></i>${p ? `<a href="#/p/${p.id}">${esc(p.name)}</a>` : 'Not in a project'}<span class="cnt">${groups.get(k).length}</span></div>${panels(groups.get(k))}</div>`; }).join('');
-  } else body = panels(list);
-  const filters = [['all', 'All'], ['attention', 'Need you'], ['working', 'Working'], ['idle', 'Idle'], ['asleep', 'Asleep']];
-  return `<div class="head"><div><h1>Agents</h1><div class="sub caps">${active} active / ${ag.length} total</div></div></div>
-  <div class="monhead">
-    <div class="seg" role="group" aria-label="Filter by status">${filters.map(([k, l]) => `<button class="btn sm ${f === k ? 'on' : ''}" data-act="agentFilter" data-f="${k}">${l}${k !== 'all' ? ` <span class="num faint">${ag.filter(a => k === 'attention' ? agentRank(a) === 0 : a.state === k).length}</span>` : ''}</button>`).join('')}</div>
-    <div class="grow"></div>
-    <label class="chk"><input type="checkbox" data-act-change="groupAgents" ${byProject ? 'checked' : ''}> Group by project</label>
-    <div class="seg" role="group" aria-label="Panel density" title="Panel density">${[['dense', 'rows-3', 'Dense'], ['normal', 'layout-grid', 'Normal'], ['wide', 'columns-2', 'Wide']].map(([k, i, l]) => `<button class="btn sm ${ap.grid === k ? 'on' : ''}" data-act="gridDensity" data-g="${k}" title="${l} panels">${ic(i, 14)}</button>`).join('')}</div>
-    <button class="btn sm ghost" data-act="compact" title="Show or hide messages, plans and details">${S.compact ? 'Show details' : 'Hide details'}</button>
-  </div>
-  ${body}${stoppedRuns()}`;
-}
-
 // Auto-prod control: checkbox + interval (minutes). Only dashboard-launched agents can be woken.
 function prodControl(sid, managed) {
   const pr = (S.state.prods || {})[sid] || { enabled: false, minutes: 30 };
@@ -474,13 +507,6 @@ function prodControl(sid, managed) {
     : 'When this agent has been idle this long, nudge it to check the board for work it can do.';
   return `<label class="prod ${pr.enabled ? 'on' : ''} ${pr.pausedAt ? 'paused' : ''}" title="${esc(tip)}"><input type="checkbox" data-prod="${sid}" ${pr.enabled ? 'checked' : ''} ${managed ? '' : 'disabled'}>
     Auto-prod <input type="number" min="1" max="1440" value="${pr.minutes || 30}" data-prodmin="${sid}" ${managed ? '' : 'disabled'}>m${pr.pausedAt ? ' · paused' : pr.enabled && pr.count ? ` · ${pr.count}×` : ''}</label>`;
-}
-function stoppedRuns() {
-  const runs = (S.state.runs || []).filter(r => !r.alive && r.sessionId).sort((a, b) => (b.endedAt || 0) - (a.endedAt || 0)).slice(0, 12);
-  if (!runs.length) return '';
-  return `<h2>Stopped Dandori agents <span class="note2">message one to resume its conversation</span></h2>
-    <div class="attn">${runs.map(r => `<div class="it" style="cursor:pointer" data-href="#/chat/${r.sessionId}"><span class="lv" style="color:var(--text-tertiary)">Stopped</span><div class="tx"><b style="font-weight:500">${esc((S.state.labels || {})[r.sessionId] || r.name)}</b>
-      <span class="faint mono" style="margin-left:8px">${r.projectId ? esc(projById(r.projectId)?.name || r.projectId) + ' · ' : ''}${ago(r.endedAt)} ago${r.cost != null ? ' · $' + r.cost.toFixed(2) : ''}</span></div><div class="acts"><span class="btn sm">Open chat</span><button class="btn sm ghost danger" data-act="forgetRun" data-run="${r.id}" data-name="${esc(r.name)}" title="Remove from Dandori (the conversation stays on disk)">${ic('x', 14)}</button></div></div>`).join('')}</div>`;
 }
 // Control-room panel for one agent: identity, state, objective, current action, measurements, flags, actions.
 function agentCard(a, n) {
@@ -506,7 +532,10 @@ function agentCard(a, n) {
   }
   const ctx = Math.min(1, (a.context || 0) / 1e6); const ctxCls = a.context > 500000 ? 'high' : a.context > 250000 ? 'med' : '';
   const chips = [];
+  if (isBypass(a)) chips.push(permFlag(a)); else if (a.readOnly) chips.push(`<span class="hchip" title="File-editing tools are off for this agent">${ic('eye', 12)}Read-only</span>`);
   if (a.role === 'lead') chips.push(`<span class="hchip info" title="Project lead: assigns work and manages other agents">${ic('user-cog', 12)}Lead</span>`);
+  if (a.permissionMode === 'bypassPermissions') chips.push(`<span class="riskflag" title="This agent runs every action without asking">${ic('shield-alert', 12)}No permission checks</span>`);
+  { const r = runOf(a.sessionId); if (r && (S.state.budget?.paused || []).includes(r.accountId || 'claude')) chips.push(`<span class="hchip med" title="Its account is over the usage budget">${ic('pause', 12)}Budget pause</span>`); }
   if (a.compactions) chips.push(`<span class="hchip ${a.compactions >= 3 ? 'med' : ''}" title="Times the conversation was compacted">compacted ${a.compactions}×</span>`);
   if (a.recentErrors >= 6) chips.push(`<span class="hchip med">${a.recentErrors}/20 tool errors</span>`);
   if (a.subagents) chips.push(`<span class="hchip">${a.subagents} subagent${a.subagents > 1 ? 's' : ''}</span>`);
@@ -533,7 +562,7 @@ function agentCard(a, n) {
     ${chips.length ? `<div class="health">${chips.join('')}</div>` : ''}
     ${perm}${fresh}
     </div></div>
-    <div class="afoot">${a.cost != null ? `<span>$${a.cost.toFixed(2)}</span>` : ''}${a.linesAdded || a.linesRemoved ? `<span><span class="add">+${a.linesAdded}</span> <span class="rem">-${a.linesRemoved}</span></span>` : ''}
+    <div class="afoot">${a.cost != null ? `<span title="Estimated at API prices, as recorded by its client. Not billed on a subscription">est. $${a.cost.toFixed(2)}</span>` : ''}${a.linesAdded || a.linesRemoved ? `<span><span class="add">+${a.linesAdded}</span> <span class="rem">-${a.linesRemoved}</span></span>` : ''}
       <span>${a.turns} prompt${a.turns === 1 ? '' : 's'}</span>${a.managed ? '<span title="Run by Dandori">managed</span>' : '<span title="Running in the Claude app">app</span>'}
       ${prodControl(a.sessionId, a.managed)}
       <span class="acts"><button class="iconbtn" data-act="message" data-sid="${a.sessionId}" title="Send a message">${ic('mail', 15)}</button>
@@ -572,96 +601,54 @@ function sysRow(s, m) {
     ${stageBar(x.counts)}<span class="pv">${pct(x.completion)}</span></div>`;
 }
 
-function pDirectives(d, meta) {
-  const b = d.board; const masters = b.directives.filter(x => !x.parentId);
-  const orphans = b.directives.filter(x => x.parentId && !b.directives.some(y => y.id === x.parentId));
-  return `<div class="row" style="margin-bottom:14px"><span class="muted">Master directives set the goals; subdirectives break them down. Systems link to the directive they serve.</span><div class="grow" style="flex:1"></div>
-    <button class="btn" data-act="import">Import from docs</button><button class="btn pri" data-act="newItem" data-kind="directive">${ic('plus', 14)}Master directive</button></div>
-  ${masters.length ? `<div class="dtree">${masters.concat(orphans).map(x => {
-    const subs = b.directives.filter(y => y.parentId === x.id);
-    const sys = b.systems.filter(s => s.directiveId === x.id || subs.some(y => y.id === s.directiveId));
-    const comp = sys.length ? sys.reduce((a, s) => a + d.metrics.systems[s.id].completion, 0) / sys.length : null;
-    return `<div class="dir"><div class="dh" data-act="toggleDir" data-id="${x.id}"><span class="id">${x.id}</span><span class="t">${esc(x.title)}</span>
-      ${comp != null ? `<span class="small muted">${pct(comp)} · ${sys.length} system${sys.length > 1 ? 's' : ''}</span>` : ''}<span class="tag">${esc(x.status)}</span>
-      <button class="btn sm ghost" data-act="newItem" data-kind="directive" data-parent="${x.id}" title="Add a subdirective">${ic('plus', 13)}Sub</button><button class="btn sm ghost" data-act="editItem" data-id="${x.id}">Edit</button></div>
-      ${openDirs.has(x.id) && x.body ? `<div class="body">${esc(x.body)}</div>` : ''}
-      ${subs.length ? `<div class="subs">${subs.map(y => `<div class="sub" data-act="editItem" data-id="${y.id}"><span class="id">${y.id}</span><span class="t">${esc(y.title)}</span>
-        <span class="small faint">${b.systems.filter(s => s.directiveId === y.id).length || ''}</span><span class="tag">${esc(y.status)}</span></div>`).join('')}</div>` : ''}</div>`;
-  }).join('')}</div>` : emptyBoard(meta)}`;
-}
-const openDirs = new Set();
-
-function pSystems(d, meta) {
-  const b = d.board; const m = d.metrics;
-  if (!b.systems.length) return emptyBoard(meta);
-  return `<div class="row" style="margin-bottom:12px"><span class="muted">Arrows point from a system to what it depends on. Copper = blocked by an unfinished dependency.</span><div style="flex:1"></div><button class="btn pri" data-act="newItem" data-kind="system">${ic('plus', 14)}System</button></div>
-  <div class="graph">${depGraph(b, m)}</div>
-  <h2>All systems</h2>
-  <div class="panel" style="padding:4px 8px"><table class="t"><tr><th>System</th><th>Directive</th><th style="width:170px">Progress</th><th>Left</th><th>Depends on</th><th>Bugs / debt</th><th>Agents</th></tr>
-  ${b.systems.map(s => { const x = m.systems[s.id]; const dir = b.directives.find(y => y.id === s.directiveId);
-    const ags = d.agents.filter(a => b.tasks.some(t => t.systemId === s.id && t.assignee === a.sessionId));
-    return `<tr class="click" data-act="editItem" data-id="${s.id}"><td><span class="id">${s.id}</span> <b>${esc(s.name)}</b>${x.blockedBy.length ? ' <span class="tag c" style="--c:var(--status-blocked)">blocked</span>' : ''}<div class="faint small">${esc(s.description || '').slice(0, 120)}</div></td>
-    <td class="small muted">${dir ? esc(dir.title) : '—'}</td><td>${stageBar(x.counts)}<div class="small faint" style="margin-top:4px">${pct(x.completion)} · ${x.taskCount} tasks</div></td><td class="small">${hrs(x.remaining)}</td>
-    <td class="small">${(s.dependsOn || []).map(dd => `<span class="tag" style="${x.blockedBy.includes(dd) ? 'color:var(--status-blocked)' : ''}">${esc(b.systems.find(y => y.id === dd)?.name || dd)}</span>`).join(' ') || '—'}</td>
-    <td class="small">${x.openBugs ? `<span style="color:var(--err)">${x.openBugs}</span>` : 0} / ${x.openDebt}</td><td class="small">${ags.map(a => esc(a.name)).join(', ') || '—'}</td></tr>`; }).join('')}</table></div>`;
-}
-function depGraph(b, m) {
-  const sys = b.systems; const byId = Object.fromEntries(sys.map(s => [s.id, s]));
-  const layer = {}; const visiting = new Set();
-  const L = id => { if (layer[id] != null) return layer[id]; if (visiting.has(id)) return 0; visiting.add(id);
-    const deps = (byId[id].dependsOn || []).filter(x => byId[x]); layer[id] = deps.length ? Math.max(...deps.map(L)) + 1 : 0; visiting.delete(id); return layer[id]; };
-  sys.forEach(s => L(s.id));
-  const cols = []; sys.forEach(s => (cols[layer[s.id]] ||= []).push(s));
-  const W = 200, H = 58, GX = 80, GY = 18, P = 20; const pos = {};
-  cols.forEach((c, i) => c.forEach((s, j) => pos[s.id] = { x: P + i * (W + GX), y: P + j * (H + GY) }));
-  const width = P * 2 + cols.length * (W + GX) - GX, height = P * 2 + Math.max(...cols.map(c => c.length)) * (H + GY) - GY;
-  let edges = '', nodes = '';
-  for (const s of sys) for (const dd of s.dependsOn || []) {
-    if (!pos[dd]) continue; const a = pos[s.id], z = pos[dd]; const blocked = m.systems[s.id].blockedBy.includes(dd);
-    const x1 = a.x, y1 = a.y + H / 2, x2 = z.x + W, y2 = z.y + H / 2, mx = (x1 + x2) / 2;
-    edges += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" style="stroke:${blocked ? 'var(--status-blocked)' : 'var(--border-strong)'}" stroke-width="1.25" marker-end="url(#arr${blocked ? 'b' : ''})"/>`;
-  }
-  for (const s of sys) {
-    const p = pos[s.id]; const x = m.systems[s.id]; const blocked = x.blockedBy.length; const c = x.completion;
-    const col = c >= .999 ? 'var(--s-validated)' : c >= .6 ? 'var(--s-implemented)' : c > 0 ? 'var(--s-in_progress)' : 'var(--border-strong)';
-    nodes += `<g class="gnode" data-act="editItem" data-id="${s.id}" transform="translate(${p.x},${p.y})"><rect class="bg" width="${W}" height="${H}" rx="2" style="fill:var(--bg-secondary);stroke:${blocked ? 'var(--status-blocked)' : 'var(--border-default)'}" stroke-width="1"/>
-      <text x="12" y="22" style="fill:var(--text-primary)" font-size="13" font-weight="500">${esc(s.name.length > 24 ? s.name.slice(0, 23) + '…' : s.name)}</text>
-      <text x="${W - 12}" y="22" style="fill:var(--text-secondary);font-family:var(--font-mono)" font-size="11" text-anchor="end">${pct(c)}</text>
-      <rect x="12" y="34" width="${W - 24}" height="3" style="fill:var(--border-subtle)"/><rect x="12" y="34" width="${(W - 24) * c}" height="3" style="fill:${col}"/>
-      <text x="12" y="52" style="fill:var(--text-tertiary);font-family:var(--font-mono)" font-size="10">${s.id} · ${x.taskCount} tasks${x.openBugs ? ` · ${x.openBugs} bugs` : ''}</text></g>`;
-  }
-  return `<svg width="${width}" height="${height}"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--border-strong)"/></marker>
-    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--status-blocked)"/></marker></defs>${edges}${nodes}</svg>`;
-}
-
-function pCommits(d, meta) {
-  const g = d.git; if (!g || g.error) return `<div class="empty">${esc(g?.error || 'No git data')}</div>`;
-  const b = d.board; const tt = id => b.tasks.find(t => t.id === id);
-  const linked = Object.entries(d.commitsByTask).filter(([id]) => tt(id));
-  return `<div class="split"><div><h2>Recent commits <span class="faint" style="text-transform:none;letter-spacing:0;font-weight:400">all branches</span></h2>
-    <div class="panel" style="padding:4px 8px"><table class="t">${g.commits.slice(0, 150).map(c => `<tr><td class="mono faint" style="width:70px;white-space:nowrap">${esc(c.short)}</td><td>${esc(c.subject)}${c.refs ? ` <span class="tag">${esc(c.refs.replace('HEAD -> ', '').split(',')[0])}</span>` : ''}
-      ${c.tasks.filter(tt).map(t => `<span class="tag c" style="--c:var(--info);cursor:pointer" data-act="editItem" data-id="${t}">${t}</span>`).join(' ')}</td><td class="small faint" style="white-space:nowrap">${esc(c.author)}<br>${ago(c.at)} ago</td></tr>`).join('')}</table></div></div>
-  <div><h2>Commits by task</h2>${linked.length ? `<div class="col">${linked.map(([id, cs]) => { const t = tt(id); return `<div class="panel"><div class="row" style="cursor:pointer" data-act="editItem" data-id="${id}"><span class="id">${id}</span><b style="flex:1">${esc(t.title)}</b>${stageTag(t.stage)}</div>
-    <div class="mono small muted" style="margin-top:6px">${cs.slice(0, 8).map(c => `${esc(c.short)} ${esc(c.subject.slice(0, 70))}`).join('<br>')}</div></div>`; }).join('')}</div>`
-    : `<div class="empty small">No commits linked yet. Commits whose message mentions a task id (like <span class="mono">T4: …</span>) link automatically; agents can also link hashes with the update_task tool.</div>`}</div></div>`;
-}
+// The Directives, Systems, Commits and Activity tabs are in public/records.js, the Agents page in public/crew.js,
+// the overview, Tasks, Bugs, Pipeline and Worktrees views in public/ops.js.
 
 function timeline(events) {
   const color = k => /bug|issue|fail/i.test(k) ? 'var(--err)' : /stage|tests/.test(k) ? 'var(--s-implemented)' : /agent/.test(k) ? 'var(--busy)' : 'var(--faint)';
   return events.length ? `<div class="tl">${events.map(e => `<div class="e"><span class="w">${fmtDate(e.at)}</span><span class="k"><i style="background:${color(e.kind)}"></i></span><span style="flex:1">${esc(e.text)}</span><span class="faint small">${esc(e.by)}</span></div>`).join('')}</div>` : `<div class="faint small">Nothing yet.</div>`;
 }
-function pActivity(d) { return `<div class="panel">${timeline(d.board.events.slice().reverse().slice(0, 300))}</div>`; }
 
+// Edits are kept as a draft until saved or discarded, so a refresh or a look at another tab never loses them.
+S.projDraft = {}; S.projCheck = {};
+const projValues = m => ({ name: m.name || '', root: m.root || '', extraRoots: (m.extraRoots || []).join('\n'), baseBranch: m.baseBranch || '', color: m.color || '', group: m.group || '', testCommand: m.testCommand || '' });
+function projDirty(meta) { const d = S.projDraft[meta.id], v = projValues(meta); return !!d && Object.keys(v).some(k => d[k] !== undefined && d[k] !== v[k]); }
+function folderNote(id) {
+  const c = S.projCheck[id]; if (!c) return '<span class="fieldok">Checking the folder…</span>';
+  return ['ok', 'none', 'notgit'].includes(c.status) ? `<span class="fieldok">${ic(c.status === 'ok' ? 'check' : 'circle-alert', 13)}${esc(c.message)}</span>` : `<span class="fielderr" role="alert">${ic('circle-alert', 13)}${esc(c.message)}</span>`;
+}
+function checkFolder(id, v) {
+  const key = v.root + '|' + v.baseBranch; const cur = S.projCheck[id]; if (cur && cur.key === key || S.projChecking === id + key) return; S.projChecking = id + key;
+  api('POST', '/api/check-folder', { root: v.root, baseBranch: v.baseBranch }).then(r => ({ ...r, key }), e => ({ status: 'error', message: 'Could not check this folder: ' + e.message, key })).then(r => {
+    if (S.projChecking !== id + key) return; S.projChecking = null; S.projCheck[id] = r;
+    const n = $('#folderNote'); if (n && curProject() === id) { n.innerHTML = folderNote(id); projMarks(id); }
+  });
+}
+function projMarks(id) {
+  const f = $('form[data-form=projectSettings]'); const meta = projById(id); if (!f || !meta) return; const c = S.projCheck[id] || {};
+  f.root.setAttribute('aria-invalid', ['missing', 'denied', 'file', 'relative'].includes(c.status)); f.baseBranch.setAttribute('aria-invalid', c.status === 'nobranch'); f.name.setAttribute('aria-invalid', !f.name.value.trim());
+  const dirty = projDirty(meta); $('#unsaved').hidden = !dirty; $('#discardBtn').hidden = !dirty; f.querySelector('.btn.pri').disabled = !dirty;
+}
+document.addEventListener('input', e => { const f = e.target.closest && e.target.closest('form[data-form=projectSettings]'); if (!f) return; const id = curProject(); S.projDraft[id] = formData(f); projMarks(id); });
+document.addEventListener('change', e => { if (e.target.closest && e.target.closest('form[data-form=projectSettings]') && /^(root|baseBranch)$/.test(e.target.name)) { const id = curProject(); checkFolder(id, S.projDraft[id] || projValues(projById(id))); } });
+window.addEventListener('beforeunload', e => { if (S.state && S.state.projects.some(projDirty)) e.preventDefault(); });
 function pSettings(d, meta) {
-  return `<div class="panel" style="max-width:720px"><form class="form" data-form="projectSettings">
-    <label>Name<input name="name" value="${esc(meta.name)}"></label>
-    <label>Repository folder<input name="root" value="${esc(meta.root || '')}" placeholder="D:\\My Project"></label>
-    <label>Other folders that belong to this project <span class="hint">one per line — agents working there are grouped here (e.g. a game install the code targets)</span><textarea name="extraRoots" style="min-height:60px">${esc((meta.extraRoots || []).join('\n'))}</textarea></label>
-    <div class="two"><label>Base branch <span class="hint">blank = auto (main/master)</span><input name="baseBranch" value="${esc(meta.baseBranch || '')}"></label>
-    <label>Colour<input name="color" type="color" value="${esc(meta.color)}" style="height:38px;padding:3px"></label></div>
-    <label>Test command <span class="hint">run from the dashboard in any worktree, e.g. <span class="mono">cargo test</span> or <span class="mono">dotnet test</span></span><input name="testCommand" value="${esc(meta.testCommand || '')}"></label>
-    <div class="acts"><button type="button" class="btn danger left" data-act="deleteProject">Remove project</button><button type="button" class="btn" data-act="import">Import docs</button><button class="btn pri">Save</button></div>
-  </form></div>`;
+  const v = { ...projValues(meta), ...(S.projDraft[meta.id] || {}) }, dirty = projDirty(meta); checkFolder(meta.id, v);
+  const groups = [...new Set(S.state.projects.map(p => p.group).filter(Boolean))];
+  const running = S.state.agents.filter(a => a.projectId === meta.id).length;
+  return `<div style="max-width:720px"><p class="setdesc">These apply to ${esc(meta.name)} only. Settings for all of Dandori are under <a href="#/settings">Settings</a>.</p><div class="panel"><form class="form" data-form="projectSettings" novalidate>
+    <label>Name<input name="name" value="${esc(v.name)}" required></label>
+    <label>Repository folder <span class="hint">the main checkout; its worktrees are found automatically</span><input name="root" value="${esc(v.root)}" placeholder="D:\\My Project" spellcheck="false" aria-describedby="folderNote"></label>
+    <div id="folderNote" aria-live="polite">${folderNote(meta.id)}</div>
+    <label>Base branch <span class="hint">what worktrees are compared with; blank means Dandori detects it (main, master, trunk or develop, then the current branch)</span><input name="baseBranch" value="${esc(v.baseBranch)}" placeholder="${esc((S.projCheck[meta.id] || {}).auto || 'detected automatically')}" spellcheck="false" aria-describedby="folderNote"></label>
+    <label>Other folders that belong to this project <span class="hint">one per line; agents working there are grouped here (e.g. a game install the code targets)</span><textarea name="extraRoots" style="min-height:60px" spellcheck="false">${esc(v.extraRoots)}</textarea></label>
+    <div class="two"><label>Sidebar group <span class="hint">optional; projects with the same group are listed together</span><input name="group" list="projGroups" maxlength="40" value="${esc(v.group)}"><datalist id="projGroups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
+    <label>Colour <span class="hint">identifies the project everywhere</span><input name="color" type="color" value="${esc(v.color)}"></label></div>
+    <label>Test command <span class="hint">run from the dashboard in any worktree, e.g. <span class="mono">cargo test</span> or <span class="mono">dotnet test</span></span><input name="testCommand" value="${esc(v.testCommand)}" spellcheck="false"></label>
+    <div class="acts"><span class="unsaved" id="unsaved" role="status" ${dirty ? '' : 'hidden'}>${ic('circle-alert', 13)}Unsaved changes</span><button type="button" class="btn ghost" id="discardBtn" data-act="projDiscard" ${dirty ? '' : 'hidden'}>Discard</button><button class="btn pri" ${dirty ? '' : 'disabled'}>Save</button></div>
+  </form></div>
+  <h2>Documents</h2><div class="panel row"><div class="grow muted">Turn Markdown files from the repository into directives, systems and tasks.</div><button type="button" class="btn" data-act="import">Import docs</button></div>
+  <h2>Remove from Dandori</h2><div class="panel danger-zone row wrap"><div class="grow" style="flex:1 1 300px"><div class="muted">Takes ${esc(meta.name)} and its board out of Dandori. The board is kept as an archived file in the data folder, but there is no button to bring it back. Your repository, branches and worktrees are not touched.${running ? ` <b>${running} running agent${running === 1 ? ' keeps' : 's keep'} running</b>, no longer in a project.` : ''}</div></div><button type="button" class="btn danger" data-act="deleteProject">${ic('circle-alert', 14)}Remove project</button></div></div>`;
 }
 
 // ================= CHAT =================
@@ -707,6 +694,10 @@ function md(src) {
   return out.join('').replace(/\u0000(\d+)\u0000/g, (_, k) => blocks[k]);
 }
 
+// Who a message in the conversation is from: the project lead's and Dandori's own messages carry a prefix.
+function senderOf(text) {
+  const m = /^\s*\[(Lead|Dandori(?: auto-prod)?)\]\s*/.exec(text || ''); return !m ? ['YOU', ''] : m[1] === 'Lead' ? ['LEAD', 'from-lead'] : ['DANDORI', 'from-sys'];
+}
 function viewChat() {
   // static shell: the conversation is filled in by the chat poller so ticking timers don't rebuild it
   return `<div class="chat"><div class="chead" id="chead"></div>
@@ -715,7 +706,7 @@ function viewChat() {
     <div class="cfoot"><div id="cperms"></div><div id="cplan"></div><div class="cstatus" id="cstatus"></div><div class="csug" id="csug"></div>
       <form class="cin" data-form="chat"><div class="catt" id="catt"></div><textarea name="text" rows="1" placeholder="Enter instruction…" aria-label="Instruction"></textarea>
       <input type="file" id="cfile" accept="image/*" multiple hidden>
-      <div class="cbtns" id="cbtns"></div></form><div class="cnote" id="cnote"></div></div></div>`;
+      <div class="cbtns" id="cbtns"></div></form><div class="cnote" id="cnote"></div></div></div>${S.route.view === 'chat' ? '<aside class="insp" id="insp" aria-label="Session details" hidden></aside>' : ''}`;
 }
 
 // Unsent text survives leaving the page, switching conversations and restarting (per conversation, this device).
@@ -743,7 +734,7 @@ async function chatFetch(initial) {
     let changed = initial;
     for (const it of d.items) { if (it.kind === 'result') C.results[it.id] = it; else C.items.push(it); changed = true; }
     // a pending message is done once it shows up in the transcript (or the inbox empties)
-    C.pending = C.pending.filter(p => !(p.how !== 'inbox' && d.items.some(it => it.kind === 'user' && (p.text ? it.text.trim().startsWith(p.text.trim()) : (it.images || []).length))) && !(p.how === 'inbox' && !d.inbox && (p.delivered = true) && Date.now() - p.at > 8000));
+    C.pending = C.pending.filter(p => p.failed || !(p.how !== 'inbox' && d.items.some(it => it.kind === 'user' && (p.text ? it.text.trim().startsWith(p.text.trim()) : (it.images || []).length))) && !(p.how === 'inbox' && !d.inbox && (p.delivered = true) && Date.now() - p.at > 8000));
     if (changed) drawChatLog(initial);
     drawChatChrome();
   } catch (e) {
@@ -803,12 +794,15 @@ function drawChatLog(scrollToEnd) {
     if (it.kind === 'tool') { group.push(it); continue; }
     if (it.kind === 'plan') continue;
     flush();
-    if (it.kind === 'user') html.push(`<div class="je user"><div class="jm"><span class="jw">YOU</span><span class="jt">${hms(it.at)}</span></div><div>${it.text ? `<div class="jb">${esc(it.text)}</div>` : ''}${imgs(it.images)}</div></div>`);
+    if (it.kind === 'user') { const [w, cl] = senderOf(it.text); html.push(`<div class="je user ${cl}"><div class="jm"><span class="jw">${w}</span><span class="jt">${hms(it.at)}</span></div><div>${it.text ? `<div class="jb">${esc(it.text)}</div>` : ''}${imgs(it.images)}</div></div>`); }
     else if (it.kind === 'assistant') html.push(`<div class="je"><div class="jm"><span class="jw">${who}</span><span class="jt">${hms(it.at)}</span></div><div class="ma">${md(it.text)}${imgs(it.images)}</div></div>`);
-    else if (it.kind === 'divider') html.push(`<div class="cdiv"><span>${esc(it.text)}</span></div>`);
+    else if (it.kind === 'divider') html.push(`<div class="cdiv"><span>${ic('info', 12)}${esc(it.text)}${it.at ? ` <time>${hms(it.at)}</time>` : ''}</span></div>`);
   }
   flush();
-  for (const p of C.pending) html.push(`<div class="je user pending"><div class="jm"><span class="jw">YOU</span><span class="jt">${p.how === 'inbox' ? (p.delivered ? 'delivered' : 'queued') : p.queued ? 'queued' : 'sending'}</span></div><div>${p.text ? `<div class="jb">${esc(p.text)}</div>` : ''}${imgs(p.images)}${p.how === 'inbox' && !p.delivered ? '<div class="faint small" style="margin-top:4px">Queued: delivered at its next step</div>' : ''}</div></div>`);
+  for (const p of C.pending) {
+    const [cl, lbl, note] = p.failed ? ['failed', 'not sent', esc(p.failed)] : p.how === 'inbox' ? (p.delivered ? ['', 'delivered', ''] : ['queued', 'queued', 'Queued: delivered at its next step']) : p.queued ? ['queued', 'queued', 'Queued: delivered when the current step finishes'] : ['', p.sent ? 'delivering' : 'sending', ''];
+    html.push(`<div class="je user pending ${cl}"><div class="jm"><span class="jw">YOU</span><span class="jt">${lbl}</span></div><div>${p.text ? `<div class="jb">${esc(p.text)}</div>` : ''}${imgs(p.images)}${note ? `<div class="pnote">${ic(p.failed ? 'circle-alert' : 'clock', 12)}<span>${note}</span>${p.failed ? `<button type="button" class="btn sm ghost" data-act="dropFailed" data-id="${p.id}">Dismiss</button>` : ''}</div>` : ''}</div></div>`);
+  }
   if (!C.items.length && !C.pending.length) html.push(`<div class="empty small"><b>No entries yet</b>Send an instruction to begin.</div>`);
   const before = log.childElementCount;
   log.innerHTML = html.join('');
@@ -851,19 +845,19 @@ function drawChatChrome() {
   const row = isAs ? `<div class="crow"><span class="aicon">${ic('message-square-text', 15)}</span><div class="ct"><b>Assistant</b><span>${meta}</span></div><span class="state" style="--c:${col}">${lbl}</span>
       <select id="ashist" title="Earlier conversations"><option value="">History…</option>${(asList || []).map(c => `<option value="${c.sessionId}" ${c.sessionId === C.sid ? 'disabled' : ''}>${esc(c.title)} · ${ago(c.lastActivity)}</option>`).join('')}</select>
       <button type="button" class="btn sm pri" data-act="asNew">${ic('plus', 13)}New chat</button></div>`
-    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button>${refillBtn(C.sid)}${(() => { const p = !!(S.state.pins || {})[C.sid]; return `<button type="button" class="iconbtn sec ${p ? 'on' : ''}" data-act="pinAgent" data-sid="${C.sid}" aria-pressed="${p}" data-label="${p ? 'Unpin from the agents list' : 'Pin to the agents list'}" title="${p ? 'Unpin from the top of the agents list' : 'Pin to the top of the agents list'}">${ic(p ? 'pin-off' : 'pin', 14)}</button>`; })()}
+    : `<div class="crow"><a class="iconbtn" href="#/agents" title="Back to agents">${ic('arrow-left', 16)}</a><div class="ct"><b>${esc(name)}</b><span>${meta}</span></div><button type="button" class="iconbtn sec" data-act="renameAgent" data-sid="${C.sid}" title="Rename">${ic('pencil', 14)}</button><button type="button" class="iconbtn sec ${inspDocked() && inspOn() ? 'on' : ''}" data-act="inspect" data-label="Session details" title="${inspDocked() && inspOn() ? 'Hide' : 'Show'} session details">${ic('panel-right', 14)}</button>${refillBtn(C.sid)}${(() => { const p = !!(S.state.pins || {})[C.sid]; return `<button type="button" class="iconbtn sec ${p ? 'on' : ''}" data-act="pinAgent" data-sid="${C.sid}" aria-pressed="${p}" data-label="${p ? 'Unpin from the agents list' : 'Pin to the agents list'}" title="${p ? 'Unpin from the top of the agents list' : 'Pin to the top of the agents list'}">${ic(p ? 'pin-off' : 'pin', 14)}</button>`; })()}
       ${a && a.role === 'lead' ? `<span class="tag c" style="--c:var(--status-info)">${ic('user-cog', 12)}Lead</span>` : ''}<span class="state" style="--c:${col}">${lbl}</span>
       ${a && a.health.suggestFresh ? `<button class="btn sm sec" data-act="handoff" data-sid="${C.sid}" title="Start a fresh session from a handover brief">${ic('rotate-ccw', 13)}Fresh session</button>` : ''}
       ${a ? `<button class="iconbtn danger sec" data-act="shutdown" data-sid="${C.sid}" title="Shut down this agent">${ic('power', 16)}</button>` : managed && !run.alive ? `<button class="btn sm ghost danger sec" data-act="forgetRun" data-run="${run.id}" data-name="${esc(run.name)}" title="Remove from Dandori">${ic('x', 13)}Forget</button>` : ''}${managed && run.alive ? `<button type="button" class="btn danger msec" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 14)}Stop the agent</button>` : ''}${moreBtn('Agent actions')}</div>`;
-  const PERM = { acceptEdits: 'Edit files', auto: 'Auto', plan: 'Plan only', bypassPermissions: 'Bypass all checks' };
+  const PERM = Object.fromEntries(Object.entries(PERM_MODE).map(([k, v]) => [k, v[0]]));
   const strip = managed ? `<div class="strip">
-      ${!isAs ? `<span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
+      ${!isAs ? `<span class="sg"><span class="sl">Permissions</span><select id="cperm" class="${run.permissionMode === 'bypassPermissions' ? 'danger-mode' : ''}" title="Changing permissions restarts the agent; the conversation is kept">${['acceptEdits', 'auto', 'plan', 'bypassPermissions'].map(m => `<option value="${m}" ${run.permissionMode === m ? 'selected' : ''}>${PERM[m]}</option>`).join('')}</select>
       ${run.permissionMode === 'bypassPermissions' ? `<span class="riskflag" title="This agent runs every action without asking">${ic('shield-alert', 12)}No permission checks</span>` : ''}
-      <label class="chk" title="Can read and use board tools, but file-editing tools are disabled"><input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}>Read-only</label><span class="sep"></span>` : ''}
-      <span class="sl">Model</span><select id="cmodel" title="${esc(provLabel(run.provider))} model; applies from the next message">${modelOpts(modelsCached(run.accountId), run.model || '')}</select>
+      <label class="chk" title="Can read and use board tools, but file-editing tools are disabled"><input type="checkbox" id="cro" ${run.readOnly ? 'checked' : ''}>Read-only</label></span>` : ''}
+      <span class="sg"><span class="sl">Model</span><select id="cmodel" title="${esc(provLabel(run.provider))} model; applies from the next message">${modelOpts(modelsCached(run.accountId), run.model || '')}</select>
       <span class="sl">Effort</span><select id="ceffort" title="Reasoning effort for this model">${effortOptsFor(modelsCached(run.accountId), run.model, run.effort)}</select>
-      <label class="chk" ${run.provider && run.provider !== 'claude' && run.provider !== 'openrouter' ? 'hidden' : ''} title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>Ultracode</label>
-      ${!isAs ? `<span class="sep"></span>${prodControl(C.sid, managed)}<button class="btn sm ghost" data-act="addFolder" title="${esc((run.addDirs || []).length ? 'Extra folders: ' + run.addDirs.join(', ') : 'Give this agent access to another folder')}">${ic('folder-plus', 13)}Folder${(run.addDirs || []).length ? ` (${run.addDirs.length})` : ''}</button>` : ''}
+      <label class="chk" ${run.provider && run.provider !== 'claude' && run.provider !== 'openrouter' ? 'hidden' : ''} title="${esc(run.applied && !run.applied.ultracodeAvailable ? 'Ultracode is not available on this model.' : ULTRA_HINT)}"><input type="checkbox" id="cultra" ${run.ultracode ? 'checked' : ''} ${run.applied && !run.applied.ultracodeAvailable && !run.ultracode ? 'disabled' : ''}>Ultracode</label></span>
+      ${!isAs ? `<span class="sg"><span class="sl">Automation</span>${prodControl(C.sid, managed)}<button class="btn sm ghost" data-act="addFolder" title="${esc((run.addDirs || []).length ? 'Extra folders: ' + run.addDirs.join(', ') : 'Give this agent access to another folder')}">${ic('folder-plus', 13)}Folder${(run.addDirs || []).length ? ` (${run.addDirs.length})` : ''}</button></span>` : ''}
     </div>` : (!isAs && a ? `<div class="strip"><span class="sl">Claude app session</span><span class="faint small">Settings are controlled in the Claude app.</span><span class="sep"></span>${prodControl(C.sid, false)}</div>` : '');
   // phones: a one-line summary of the settings opens them in a sheet (the strip is for wide screens)
   const sumBits = managed ? [run.provider && run.provider !== 'claude' ? provLabel(run.provider) : '', a?.model || run.model ? modelName(a?.model || run.model) : '', !isAs ? PERM[run.permissionMode] || run.permissionMode : '', run.effort ? (EFFORT_LABEL[run.effort] || run.effort) + ' effort' : 'Default effort', run.readOnly && !isAs ? 'Read-only' : '', run.ultracode ? 'Ultracode' : ''].filter(Boolean) : ['Settings in the Claude app'];
@@ -912,7 +906,8 @@ function drawChatChrome() {
   const btns = `<span class="lead"><button type="button" class="iconbtn" data-act="chatAttach" title="Attach images (or paste / drop them)">${ic('paperclip', 15)}</button><button type="button" class="iconbtn" data-act="chatExpand" title="Expand the composer for long instructions">${ic('maximize-2', 14)}</button></span><span class="hint kbdhint">Enter to send · Shift+Enter new line</span>${managed && run.alive && run.busy ? `<button type="button" class="btn sm warnb" data-act="chatInterrupt" title="Stop the current step; the agent waits for your next instruction">${ic('pause', 13)}Interrupt</button>` : ''}${managed && run.alive ? `<button type="button" class="btn sm ghost danger cstop" data-act="chatStop" title="End the agent's process (the conversation is kept)">${ic('square', 12)}Stop</button>` : ''}<button type="button" class="iconbtn cmic" data-act="voiceToggle" title="Speak instead of typing" aria-label="Speak instead of typing">${ic('mic', 16)}</button><button class="btn sm pri csend" id="csend">${ic('send', 13)}Send</button>`;
   if ($('#cbtns').innerHTML !== btns) $('#cbtns').innerHTML = btns;
   syncSendBtn();
-  $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Setup so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
+  if (!isAs) drawInspector();
+  $('#cnote').innerHTML = managed ? '' : !a ? 'Not running anywhere. Send a message to continue this conversation here; it runs in the Dandori agent host with its original folder and permission mode.' : `Claude app session — ${d.hookInstalled ? (state === 'working' ? 'messages reach it at its next step.' : 'messages wait until it next runs; prompt it in the Claude app to wake it.') : 'install the message hook in Integrations so messages reach it.'}${d.inbox ? ` <b>${d.inbox} waiting.</b>` : ''}${state !== 'working' ? ` <button type="button" class="btn sm" data-act="takeOver" title="Continue this conversation in Dandori instead of the Claude app">Move to Dandori${d.inbox ? ' and deliver' : ''}</button>` : ''}`;
 }
 
 // The agent's settings as a vertical form (phones open it in a sheet). Same control ids as the wide strip;
@@ -920,7 +915,7 @@ function drawChatChrome() {
 function chatSettingsForm() {
   const d = C.data; if (!d) return '';
   const a = d.agent, run = d.run, managed = !!run, isAs = S.route.view === 'assistant';
-  const PERM = { acceptEdits: 'Edit files: asks before commands', auto: 'Auto: approves safe actions', plan: 'Plan only: no changes', bypassPermissions: 'Bypass all checks' };
+  const PERM = { acceptEdits: 'Edit files: asks before commands', auto: 'Auto: approves safe actions', plan: 'Plan only: no changes', bypassPermissions: 'No permission checks: runs everything' };
   const f = (label, control, help = '') => `<div class="ff"><span class="fl">${label}</span>${control}${help ? `<span class="fh">${help}</span>` : ''}</div>`;
   const tg = (label, control, help) => `<label class="ft">${control}<span><b>${label}</b>${help ? `<span class="fh">${help}</span>` : ''}</span></label>`;
   const cwd = a?.cwd || run?.cwd || '';
@@ -957,7 +952,7 @@ function chatQueues() {
   return !!d.agent && d.agent.state === 'working';
 }
 // ---------- voice input: speak into the composer ----------
-// Two engines, chosen per device (Settings > Voice input, or tap the engine name while recording):
+// Two engines, chosen per device (Settings > Agent behaviour > Voice input, or tap the engine name while recording):
 //   browser: the browser's own speech recognition (Safari on iPhone, Chrome, Edge); live words as you speak
 //   local:   recorded here, transcribed on the PC by whisper.cpp (lib/voice.js); works everywhere, incl. the desktop app
 // The waveform comes from the microphone stream in both cases. Text lands at the cursor, never sent automatically.
@@ -1046,14 +1041,15 @@ async function voiceDoneNow() {
   const wav = voiceWav(chunks, V.rate || 48000); let bin = ''; for (let i = 0; i < wav.length; i += 0x8000) bin += String.fromCharCode.apply(null, wav.subarray(i, i + 0x8000));
   toast('Transcribing on the PC…');
   try { const r = await api('POST', '/api/transcribe', { audio: btoa(bin) }); if (r.text) voiceInsert(r.text); else toast('Nothing was heard', true); }
-  catch (e) { fail(/not set up/.test(e.message) ? new Error('Transcription on the PC is not set up yet. Settings > Voice input > Set up.') : e); }
+  catch (e) { fail(/not set up/.test(e.message) ? new Error('Transcription on the PC is not set up yet. Settings > Agent behaviour > Voice input > Set up.') : e); }
 }
 
 async function chatSend(text, images = []) {
   const d = C.data; const managed = !!d?.run;
   if (C.sending) return; C.sending = true; syncSendBtn();
   const clientId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  C.pending.push({ text, images: images.map(i => i.url), at: Date.now(), how: managed || !d?.agent ? 'run' : 'inbox', queued: chatQueues() }); drawChatLog(true);
+  C.pending = C.pending.filter(p => !p.failed);
+  C.pending.push({ id: clientId, text, images: images.map(i => i.url), at: Date.now(), how: managed || !d?.agent ? 'run' : 'inbox', queued: chatQueues() }); drawChatLog(true);
   // one retry on a dropped connection; the client id lets the server ignore the copy if the first got through
   const body = { text, clientId, images: images.map(({ name, type, data }) => ({ name, type, data })) };
   try {
@@ -1062,10 +1058,11 @@ async function chatSend(text, images = []) {
       catch (e) { if (!isBudgetErr(e)) throw e; if (!await overBudgetOk(e)) throw new Error('Not sent: the account is over its usage budget. Your text is back in the box.'); body.overBudget = true; await api('POST', `/api/sessions/${C.sid}/message`, body); }
     }
     catch (e) { if (!/fetch|network|Failed/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500)); await api('POST', `/api/sessions/${C.sid}/message`, body); }
+    const pm = C.pending.find(p => p.id === clientId); if (pm) { pm.sent = true; drawChatLog(); }
     setTimeout(() => chatFetch(false), 600);
   }
   catch (e) {
-    C.pending = C.pending.filter(p => p.text !== text); drawChatLog(); fail(e);
+    const pm = C.pending.find(p => p.id === clientId); if (pm) pm.failed = (e.message || 'Unknown error').replace(/^Not sent: /, ''); drawChatLog(); fail(e);
     // give the text back so nothing is lost
     const ta = $('form[data-form=chat] textarea'); if (ta && !ta.value && text) { ta.value = text; draftSet(C.sid, text); }
   }
@@ -1179,8 +1176,10 @@ function viewRun() {
 }
 
 // ================= HISTORY =================
-// One filter row (range, project) scopes everything on the page. Spend is only what Claude Code
-// recorded for a session (its cost record); a session without one shows "—" and is never estimated.
+// One filter row (range, project) scopes everything on the page. Cost is only what Claude Code recorded for a
+// session (API-equivalent, not money paid); a session without a record shows "—" and Dandori adds no guess.
+// Days are calendar days on the computer Dandori runs on. Inside this page a day is the UTC midnight of its date,
+// so day arithmetic never meets a clock change; hDay turns a moment into that day.
 // Interactions here use their own data-h* attributes and listeners, so they stay out of ACT.
 let histCache = null, histAt = 0, histErr = null;
 const DAY = 86400000;
@@ -1188,9 +1187,12 @@ const HS = { range: ['7', '30', '90', 'all'].includes(localStorage.db_histRange)
   sort: ['spend', 'activity', 'commits', 'sessions'].includes(localStorage.db_histSort) ? localStorage.db_histSort : 'activity',
   measure: 'turns', ssort: 'recent', q: '', group: localStorage.db_histGroup !== '0', table: false, open: new Set(), sel: null, day: null, limit: 40 };
 const H_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All time']];
-const H_SORTS = [['activity', 'Activity'], ['spend', 'Spend'], ['commits', 'Commits'], ['sessions', 'Sessions']];
+const H_SORTS = [['activity', 'Activity'], ['spend', 'Est. cost'], ['commits', 'Commits'], ['sessions', 'Sessions']];
 const H_MEASURES = { turns: ['Prompts', 'prompt', 'prompts'], tools: ['Tool calls', 'tool call', 'tool calls'], commits: ['Commits', 'commit', 'commits'] };
-const hDay = t => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); };
+const hFmt = {};
+const hDay = t => { const tz = histCache?.tz || ''; let f = hFmt[tz]; if (!f) { const o = { year: 'numeric', month: '2-digit', day: '2-digit' }; try { f = new Intl.DateTimeFormat('en-CA', { ...o, ...(tz ? { timeZone: tz } : {}) }); } catch { f = new Intl.DateTimeFormat('en-CA', o); } hFmt[tz] = f; }
+  const p = Object.fromEntries(f.formatToParts(new Date(t)).map(x => [x.type, Number(x.value)])); return Date.UTC(p.year, p.month - 1, p.day); };
+const hAt = k => Date.parse(k + 'T00:00:00Z');
 const hKey = t => new Date(t).toISOString().slice(0, 10);
 const hDate = (t, y) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...(y ? { year: 'numeric' } : {}) });
 const hNum = n => n == null ? '—' : Math.round(n).toLocaleString();
@@ -1211,15 +1213,15 @@ function histCheckWidth() { if (S.route.view === 'history' && histCache && Math.
 // Everything the page shows, for the current range and project, computed once per render.
 function histModel(h) {
   const pf = S.histProject; const inP = pid => !pf || (pf === '-' ? !pid : pid === pf);
-  const today = hDay(Date.now()); const end = today + DAY;
+  const today = h.today ? hAt(h.today) : hDay(Date.now()); const end = today + DAY; const cDay = c => c.day ? hAt(c.day) : hDay(c.at);
   let start;
   if (HS.range === 'all') { let first = today; for (const s of h.sessions) if (inP(s.projectId) && s.firstAt) first = Math.min(first, hDay(s.firstAt));
-    for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) first = Math.min(first, hDay(c.at)); start = first; }
+    for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) first = Math.min(first, cDay(c)); start = first; }
   else start = today - (Number(HS.range) - 1) * DAY;
   const sk = hKey(start);
   const sessions = [];
   for (const s of h.sessions) {
-    if (!inP(s.projectId) || !s.lastAt || s.lastAt < start) continue;
+    if (!inP(s.projectId) || !s.lastAt || hDay(s.lastAt) < start) continue;
     let turns = 0, tools = 0; const days = {};
     for (const [k, v] of Object.entries(s.days || {})) if (k >= sk) { turns += v.turns; tools += v.tools; days[k] = v; }
     sessions.push({ ...s, pid: s.projectId || '-', rTurns: turns, rTools: tools, rDays: days });
@@ -1227,7 +1229,7 @@ function histModel(h) {
   // commits: git reads a limited window, so a project without a snapshot is unknown, not zero
   const gitKnown = pid => pid !== '-' && !!(h.commits && h.commits[pid]);
   const commits = [];
-  for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) if (c.at >= start && c.at < end) commits.push({ ...c, pid });
+  for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const t = cDay(c); if (t >= start && t < end) commits.push({ ...c, day: hKey(t), pid }); }
   const commitsKnown = pf ? gitKnown(pf) : Object.keys(h.commits || {}).length > 0;
   const commitWindow = h.commitDays || 120;
   const commitsPartial = commitsKnown && (end - start) / DAY > commitWindow;
@@ -1235,7 +1237,7 @@ function histModel(h) {
   const daily = {};
   const dayOf = k => daily[k] ||= { turns: {}, tools: {}, commits: {}, sessions: new Set() };
   for (const s of sessions) for (const [k, v] of Object.entries(s.rDays)) { const d = dayOf(k); d.turns[s.pid] = (d.turns[s.pid] || 0) + v.turns; d.tools[s.pid] = (d.tools[s.pid] || 0) + v.tools; d.sessions.add(s.sessionId); }
-  for (const c of commits) { const d = dayOf(hKey(c.at)); d.commits[c.pid] = (d.commits[c.pid] || 0) + 1; }
+  for (const c of commits) { const d = dayOf(c.day); d.commits[c.pid] = (d.commits[c.pid] || 0) + 1; }
   // per project
   const proj = {};
   const P = pid => proj[pid] ||= { pid, sessions: 0, turns: 0, tools: 0, cost: 0, costN: 0, commits: gitKnown(pid) ? 0 : null, lastAt: 0, names: {} };
@@ -1272,6 +1274,41 @@ const hSum = o => Object.values(o).reduce((a, v) => a + v, 0);
 const hNice = v => { if (v <= 10) return Math.max(2, Math.ceil(v / 2) * 2); const p = 10 ** Math.floor(Math.log10(v)); const f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 4 ? 4 : f <= 5 ? 5 : f <= 6 ? 6 : f <= 8 ? 8 : 10) * p; };
 const hAxis = n => n >= 10000 ? Math.round(n / 1000) + 'K' : n.toLocaleString();
 
+// What the figures below leave out, said once and above them.
+function histCoverage(h, m) {
+  const out = [];
+  if (h.redating) out.push(`${hNum(h.redating)} older ${h.redating === 1 ? 'session is' : 'sessions are'} still being re-read to place activity on local days; until then ${h.redating === 1 ? 'its' : 'their'} days follow UTC.`);
+  if (m.commitsPartial) out.push(`Commits are read for the last ${m.commitWindow} days only, so earlier days show none.`);
+  const miss = m.pf ? 0 : h.projects.filter(p => !(h.commits || {})[p.id]).length;
+  if (miss) out.push(`No git data for ${miss} of ${h.projects.length} projects, so their commits are missing here.`);
+  if (m.sessions.length && m.costN < m.sessions.length) out.push(`${m.sessions.length - m.costN} of ${m.sessions.length} sessions have no cost record.`);
+  return out.length ? `<div class="note covw" role="note">${ic('info', 15)}<div><b>Partial data.</b> ${out.join(' ')}</div></div>` : '';
+}
+
+// ---- output against effort (GET /api/efficiency): every value says how it was obtained ----
+const HE = { key: '', at: 0, data: null, err: null };
+function histEff(m) {
+  const title = `<h2 id="histeff">Output and effort <span class="note2">from the board, git and session records${HS.range === 'all' && HE.data ? `, since ${fmtDay(HE.data.from)}` : ''}</span></h2>`;
+  if (m.pf === '-') return title + '<div class="empty small"><b>Not available outside projects</b>Validated tasks belong to a project. Choose a project or all projects.</div>';
+  const key = [hKey(m.start), hKey(m.today), m.pf || '', HS.range].join('|');
+  if (HE.key !== key || Date.now() - HE.at > 5 * 60000) {
+    if (HE.key !== key) { HE.data = null; HE.err = null; } HE.key = key; HE.at = Date.now();
+    api('GET', `/api/efficiency?from=${hKey(m.start)}&to=${hKey(m.today)}&project=${encodeURIComponent(m.pf || '')}${HS.range === 'all' ? '&all=1' : ''}`).then(d => { if (HE.key !== key) return; HE.data = d; HE.err = null; render(true); }).catch(e => { if (HE.key !== key) return; HE.err = e.message || String(e); if (!HE.data) render(true); });
+  }
+  if (HE.err && !HE.data) return title + `<div class="empty small"><b>Couldn't work this out</b>${esc(HE.err)}</div>`;
+  if (!HE.data) return title + '<div class="empty small"><b>Working it out</b></div>';
+  const num = (v, d = 1) => v >= 100 ? hNum(v) : (Math.round(v * 10 ** d) / 10 ** d).toLocaleString();
+  const span = ms => ms >= 2 * DAY ? num(ms / DAY) + ' days' : ms >= 3600000 ? num(ms / 3600000) + ' h' : Math.max(1, Math.round(ms / 60000)) + ' min';
+  const val = x => x.unit === 'usd' ? hMoney(x.value) : x.unit === 'ms' ? span(x.value) : x.unit === 'tasks' ? num(x.value, 2) : x.id === 'leadOverhead' ? num(x.value, 2) : num(x.value * 100) + '%';
+  const BASIS = { measured: 'Measured', estimate: 'Estimate', unknown: 'Not known' };
+  const cards = HE.data.metrics.map(x => `<div class="effc"><div class="el">${esc(x.label)}</div><div class="evn ${x.value == null ? 'none' : ''}">${x.value == null ? '—' : val(x)}</div>
+    <p><span class="tag">${BASIS[x.value == null && x.basis !== 'unknown' ? 'unknown' : x.basis]}</span> ${esc(x.detail)}${x.coverage && x.value != null ? ` Cost recorded for ${x.coverage[0]} of ${x.coverage[1]} sessions.` : ''}${x.pending && x.pending.n ? ` ${x.pending.n} waiting now, median ${span(x.pending.median)}.` : ''}</p></div>`).join('');
+  const t = HE.data.trend, max = Math.max(0, ...t.map(w => w.per1k || 0)); const day = ms => fmtDay(ms);
+  const trend = `<h3 class="rech">By week <span class="faint small">eight weeks ending ${esc(hDate(m.today))}</span></h3><div class="panel hpad0"><table class="t"><tr><th>Week</th><th class="n">Validated tasks</th><th class="n">Tool calls</th><th class="n">Validated per 1,000 tool calls</th></tr>
+    ${t.slice().reverse().map(w => `<tr><td>${esc(day(w.from))} – ${esc(day(w.to - 1))}</td><td class="n num">${hNum(w.validated)}</td><td class="n num">${hNum(w.tools)}</td><td class="n num">${w.per1k == null ? '—' : num(w.per1k, 2)}${w.per1k != null && max ? `<span class="effb" aria-hidden="true"><i style="width:${w.per1k / max * 100}%"></i></span>` : ''}</td></tr>`).join('')}</table></div>`;
+  return title + `<div class="effg">${cards}</div>${trend}`;
+}
+
 function viewHistory() {
   // refresh once a minute; after a failure wait 15 s, so an error screen never turns into a request loop
   if ((!histCache && !histErr) || Date.now() - histAt > (histErr ? 15000 : 60000)) {
@@ -1291,22 +1328,24 @@ function viewHistory() {
     <div class="kpi"><div class="l">Sessions</div><div class="v">${hNum(m.sessions.length)}</div><div class="s">${m.activeDays} active ${m.activeDays === 1 ? 'day' : 'days'}</div></div>
     <div class="kpi"><div class="l">Prompts</div><div class="v">${hNum(m.turns)}</div><div class="s">${hNum(m.tools)} tool calls</div></div>
     <div class="kpi"><div class="l">Commits</div><div class="v">${m.commitsKnown ? hNum(m.commits.length) : '—'}</div><div class="s">${!m.commitsKnown ? (pf === '-' ? 'not tracked outside projects' : 'no git data') : m.commitsPartial ? `last ${m.commitWindow} days only` : 'all branches'}</div></div>
-    <div class="kpi"><div class="l">Recorded spend</div><div class="v">${hMoney(m.cost)}</div><div class="s">${m.sessions.length ? `recorded for ${m.costN} of ${m.sessions.length}` : 'no sessions'}</div></div></div>`;
+    <div class="kpi"><div class="l">Estimated cost</div><div class="v">${hMoney(m.cost)}</div><div class="s">${m.sessions.length ? `at API prices, for ${m.costN} of ${m.sessions.length} sessions` : 'no sessions'}</div></div></div>`;
+  const cover = histCoverage(h, m);
   const rangeTxt = `${hDate(m.start, true)} – ${hDate(m.today, true)}`;
   if (!m.sessions.length && !m.commits.length) return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
     <div class="empty" style="margin-top:var(--s6)"><b>No activity in this range</b>${HS.range === 'all' ? 'No sessions have been recorded for this filter.' : 'Try a longer range or another project.'}</div>`;
   const sessHtml = histSessions(m);
-  return `${head(`${rangeTxt} · ${esc(pfName)}`)}${filters}${kpis}
+  return `${head(`${rangeTxt} · ${esc(pfName)} · days in ${esc(h.tz || 'local time')}`)}${filters}${cover}${kpis}
     ${histChart(m)}
+    ${histEff(m)}
     ${histUsage(m)}
     ${histHeat(h, m)}
     ${histProjects(m)}
     <h2>Sessions <span class="cnt" id="hscnt">${histSessions.cnt}</span></h2>
     <div class="hsbar"><input type="search" data-hq value="${esc(HS.q)}" placeholder="Filter by name, prompt or folder" aria-label="Filter sessions">
-      <select data-hss aria-label="Sort sessions">${[['recent', 'Most recent'], ['spend', 'Recorded spend'], ['turns', 'Most prompts']].map(([k, l]) => `<option value="${k}" ${HS.ssort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select data-hss aria-label="Sort sessions">${[['recent', 'Most recent'], ['spend', 'Estimated cost'], ['turns', 'Most prompts']].map(([k, l]) => `<option value="${k}" ${HS.ssort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label class="chk"><input type="checkbox" data-hgroup ${HS.group ? 'checked' : ''}> Group repeated names</label></div>
     <div class="panel hsess" id="hsess">${sessHtml}</div>
-    <div class="note hnote">Spend is the cost Claude Code recorded in each session's transcript, counted in full for every session active in the range. Sessions without a cost record show — and are not estimated. Commits come from git (all branches, last ${m.commitWindow} days).</div>`;
+    <div class="note hnote"><b>Estimated cost</b> is what the work would cost at API prices, as Claude Code recorded it in each transcript, counted in full for every session active in the range. It is not money paid: work on a subscription uses its allowance instead (see Plan usage), and Dandori does not know your invoices. What a pay-per-use key was charged is shown with that account, as its provider reports it. Sessions without a cost record show —. Commits come from git (all branches, last ${m.commitWindow} days).</div>`;
 }
 
 // ---- plan usage per account: share of the weekly limit used each day, and each week's peak (T61) ----
@@ -1324,7 +1363,9 @@ function histUsage(m) {
   const d = HU.data, share = d.settings ? d.settings.daily : 100 / 7;
   const rows = (d.rows || []).filter(r => r.weeks.length);
   if (!rows.length) return title + `<div class="empty small"><b>No usage recorded yet</b>Dandori records each account's limits every 5 minutes from now on; charts fill in as it does.</div>`;
-  const dayList = []; for (let t = m.start; t <= m.today; t += 86400000) { const dt = new Date(t); dayList.push(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`); }
+  const dayList = []; for (let t = m.start; t <= m.today; t += DAY) { dayList.push(hKey(t)); }
+  // days before the first sample hold no data: leave them out instead of drawing empty bars (at least two weeks stay)
+  const firstKey = d.since ? hKey(hDay(d.since)) : null; const cut = firstKey ? dayList.filter(k => k < firstKey).length : 0; if (cut) dayList.splice(0, Math.max(0, Math.min(cut, dayList.length - 14)));
   const shown = dayList.slice(-Math.min(dayList.length, 90));
   const body = rows.map(r => {
     const by = Object.fromEntries(r.days.map(x => [x.day, x.used]));
@@ -1332,11 +1373,11 @@ function histUsage(m) {
     const bars = shown.map(k => { const v = by[k]; const id = r.row + '|' + k; const on = HU.sel === id;
       return `<button type="button" class="hub ${v > share ? 'over' : ''} ${on ? 'on' : ''}" data-husel="${esc(id)}" aria-label="${esc(r.label)}, ${k}: ${v == null ? 'nothing recorded' : v + '% of the week'}" style="--h:${v ? Math.max(2, v / top * 100) : 0}%"></button>`; }).join('');
     const sel = HU.sel && HU.sel.startsWith(r.row + '|') ? HU.sel.split('|')[1] : null;
-    const read = sel ? `<b>${esc(sel)}</b>: ${by[sel] == null ? 'nothing recorded' : by[sel] + '% of the weekly limit'} (pace ${Math.round(share * 10) / 10}% a day)` : `Recorded since ${d.since ? fmtDate(d.since) : '—'}. Tap a day for its value.`;
+    const read = sel ? `<b>${esc(sel)}</b>: ${by[sel] == null ? 'nothing recorded' : by[sel] + '% of the weekly limit'} (pace ${Math.round(share * 10) / 10}% a day)` : `First recorded ${d.since ? fmtDate(d.since) : '—'}${cut ? ', later than the chosen range starts' : ''}. Days are when use was recorded. Select a day for its value.`;
     const weeks = r.weeks.slice(-6).map(w => `<span class="huw" title="Week ending ${w.end ? fmtDate(w.end) : 'unknown'}: peak ${w.peak}%"><span class="hut"><i style="width:${Math.min(100, w.peak)}%"></i></span><b>${w.peak}%</b><em>${w.end ? fmtDay(w.end - 1) : '—'}</em></span>`).join('');
     return `<div class="hurow"><div class="hun">${esc(r.label)}</div>
       <div class="hubars" style="--pace:${share / top * 100}%">${bars}<i class="hupace" title="Daily pace: ${Math.round(share * 10) / 10}% of the week"></i></div>
-      <div class="hured" aria-live="polite">${read}</div><div class="huweeks"><span class="huwl">Weekly peak</span>${weeks}</div></div>`;
+      <div class="hured" aria-live="polite">${read}</div><div class="huweeks"><span class="huwl">Highest point of each limit week, by last day before reset</span>${weeks}</div></div>`;
   }).join('');
   return title + `<div class="panel hus">${body}</div>`;
 }
@@ -1398,7 +1439,7 @@ function histHeat(h, m) {
   const pf = m.pf; const inP = pid => !pf || (pf === '-' ? !pid : pid === pf);
   // the heat map covers its own span (not the range), so it reads the raw data
   const val = {};
-  if (me === 'commits') { for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const k = hKey(c.at); val[k] = (val[k] || 0) + 1; } }
+  if (me === 'commits') { for (const [pid, cs] of Object.entries(h.commits || {})) if (inP(pid)) for (const c of cs) { const k = c.day || hKey(hDay(c.at)); val[k] = (val[k] || 0) + 1; } }
   else for (const s of h.sessions) if (inP(s.projectId)) for (const [k, v] of Object.entries(s.days || {})) val[k] = (val[k] || 0) + v[me];
   const wd = (new Date(m.today).getUTCDay() + 6) % 7; // Monday = 0
   const first = m.today - (wd + 7 * (weeks - 1)) * DAY;
@@ -1440,11 +1481,11 @@ function histProjects(m) {
     const meta = projById(p.pid);
     return `<div class="hprow ${open ? 'open' : ''}"><button type="button" class="hph" data-hopen="p:${esc(p.pid)}" aria-expanded="${open}">
       <span class="sq" style="--c:${hPcolor(p.pid)}"></span><span class="hpn">${esc(hPname(p.pid))}</span>
-      ${cell('activity', 'Prompts', hNum(p.turns))}${cell('sessions', 'Sessions', hNum(p.sessions))}${cell('commits', 'Commits', hNum(p.commits))}${cell('spend', 'Spend', p.costN ? hMoney(p.cost) : '—')}
+      ${cell('activity', 'Prompts', hNum(p.turns))}${cell('sessions', 'Sessions', hNum(p.sessions))}${cell('commits', 'Commits', hNum(p.commits))}${cell('spend', 'Est. cost', p.costN ? hMoney(p.cost) : '—')}
       ${ic('chevron-down', 16)}</button>
       ${open ? `<div class="hpd"><dl class="hdl">
         <div><dt>Sessions</dt><dd>${hNum(p.sessions)}</dd></div><div><dt>Prompts</dt><dd>${hNum(p.turns)}</dd></div><div><dt>Tool calls</dt><dd>${hNum(p.tools)}</dd></div>
-        <div><dt>Commits</dt><dd>${hNum(p.commits)}</dd></div><div><dt>Recorded spend</dt><dd>${p.costN ? hMoney(p.cost) : '—'}</dd></div><div><dt>Cost records</dt><dd>${p.costN} of ${p.sessions}</dd></div>
+        <div><dt>Commits</dt><dd>${hNum(p.commits)}</dd></div><div><dt>Estimated cost</dt><dd>${p.costN ? hMoney(p.cost) : '—'}</dd></div><div><dt>Cost records</dt><dd>${p.costN} of ${p.sessions}</dd></div>
         <div><dt>Last active</dt><dd>${p.lastAt ? fmtDate(p.lastAt) : '—'}</dd></div></dl>
         ${names.length ? `<div class="hpnames"><span class="faint">Most used session names</span> ${names.map(([n, c]) => `<span class="tag">${esc(n)}${c > 1 ? ` <span class="num">×${c}</span>` : ''}</span>`).join(' ')}</div>` : ''}
         <div class="hpacts">${meta ? `<a class="btn sm" href="#/p/${esc(p.pid)}">${ic('folder-open', 14)}Open project</a>` : ''}<button type="button" class="btn sm ghost" data-hfocus="${esc(p.pid)}">${ic('filter', 14)}Show only this</button></div></div>` : ''}</div>`;
@@ -1471,7 +1512,7 @@ function histSessions(m) {
   const sub = s => `${s.cwd ? `<span class="mono">${esc(s.cwd.split(/[\\/]/).filter(Boolean).pop())}</span> · ` : ''}${fmtDate(s.firstAt)} – ${fmtDate(s.lastAt)}`;
   const one = (s, inner) => `<a class="hsr ${inner ? 'in' : ''}" href="#/chat/${esc(s.sessionId)}">
       <span class="hst">${inner ? '' : `<span class="sq" style="--c:${hPcolor(s.pid)}"></span>`}<b>${esc(s.title || clipTxt(s.firstPrompt, 70) || s.sessionId.slice(0, 8))}</b></span>
-      <span class="hsv"><span>${hUnit('turns', s.rTurns)}</span><span class="hcost" ${s.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(s.cost)}</span></span>
+      <span class="hsv"><span>${hUnit('turns', s.rTurns)}</span><span class="hcost" ${s.cost == null ? 'title="No cost record"' : ''}><span class="hcl">est. </span>${hMoney(s.cost)}</span></span>
       <span class="hss">${inner ? '' : `${esc(hPname(s.pid))} · `}${sub(s)}</span>
       ${s.title && s.firstPrompt && !inner ? `<span class="hsp">${esc(clipTxt(s.firstPrompt, 160))}</span>` : ''}</a>`;
   return shown.map(r => {
@@ -1483,7 +1524,7 @@ function histSessions(m) {
     const s0 = r.items[0]; const open = HS.open.has('s:' + r.key);
     return `${day}<div class="hsg ${open ? 'open' : ''}"><button type="button" class="hsr" data-hopen="s:${esc(r.key)}" aria-expanded="${open}">
       <span class="hst"><span class="sq" style="--c:${hPcolor(s0.pid)}"></span><b>${esc(s0.title)}</b><span class="tag">${r.items.length} sessions</span></span>
-      <span class="hsv"><span>${hUnit('turns', r.turns)}</span><span class="hcost" ${r.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(r.cost)}</span>${ic('chevron-down', 16)}</span>
+      <span class="hsv"><span>${hUnit('turns', r.turns)}</span><span class="hcost" ${r.cost == null ? 'title="No cost record"' : ''}><span class="hcl">est. </span>${hMoney(r.cost)}</span>${ic('chevron-down', 16)}</span>
       <span class="hss">${esc(hPname(s0.pid))} · ${fmtDate(r.firstAt)} – ${fmtDate(r.lastAt)}${r.cost != null && r.costN < r.items.length ? ` · cost recorded for ${r.costN} of ${r.items.length}` : ''}</span></button>
       ${open ? `<div class="hsgi">${r.items.map(s => one(s, true)).join('')}</div>` : ''}</div>`;
   }).join('') + (rows.length > shown.length ? `<div class="hsmore"><button type="button" class="btn" data-hmore>Show ${Math.min(40, rows.length - shown.length)} more <span class="faint">of ${rows.length - shown.length}</span></button></div>` : '');
@@ -1544,7 +1585,7 @@ function phoneSetup() {
   // the phone's own steps can't be seen from here; a phone on this Tailscale network (or a paired one) proves them
   const phoneOn = known && (paired > 0 || (t.peers || []).some(p => /ios|android/i.test(p.os || '')));
   const tick = (ok, n, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : `<b class="stn">${n}</b>`}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
-  const settingsLink = '<a class="btn sm" href="#/settings">Open Settings</a>';
+  const settingsLink = '<a class="btn sm" href="#/settings/remote">Open Settings</a>';
   return `<h2>Use Dandori on your phone <span class="note2">about 10 minutes, once</span></h2>
   <div class="panel setup">
     <div class="muted small" style="margin-bottom:var(--s2)">Your phone becomes a remote control for this computer. It uses <b>Tailscale</b>, a free app that links your own devices together privately. Nobody else can see Dandori.</div>
@@ -1567,20 +1608,20 @@ function providerSetup() {
   const signedIn = p => accts(p).some(a => { const c = S.acctStatus[a.id]; if (!c) loadAcctStatus(a.id); return c && c.r && c.r.loggedIn; });
   const step = (ok, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : ic('circle-alert', 12)}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
   const acctLine = p => accts(p).length ? accts(p).map(a => `${esc(a.label)}: ${signInText(a)}`).join('<br>') : 'No account added yet.';
-  const add = `<a class="btn sm" href="#/settings" data-act="acctAdd">Add account</a>`;
+  const add = `<a class="btn sm" href="#/settings/providers" data-act="acctAdd">Add account</a>`;
   const remote = !!S.state.client?.remote;
   const cx = P('codex'), ag = P('antigravity');
   return `<h2>Other providers <span class="note2">optional: run agents on Codex, Antigravity or OpenRouter, or a second Claude account</span></h2><div class="panel setup">
     ${step(cx.installed !== false && signedIn('codex'), 'OpenAI Codex', `1. Install the Codex app from OpenAI (Dandori finds its command-line tool inside it), or put <span class="mono">codex</span> on your PATH. ${cx.installed === false ? '<b>Not found on this PC.</b>' : cx.installed ? 'Found.' : ''}<br>
-      2. Add an account: Settings > Accounts > Add account > OpenAI Codex, folder <span class="mono">C:\\Users\\you\\.codex</span> (your existing Codex sign-in lives there; a new folder means a separate sign-in).<br>
+      2. Add an account: Settings > Model providers > Add account > OpenAI Codex, folder <span class="mono">C:\\Users\\you\\.codex</span> (your existing Codex sign-in lives there; a new folder means a separate sign-in).<br>
       3. Press <b>Sign in</b> on the account: a PowerShell window runs <span class="mono">codex login</span> and a browser page opens to sign in with ChatGPT. Then press <b>Check</b>.<br>${acctLine('codex')}<div class="row" style="margin-top:6px">${add}</div>`)}
     ${step(ag.installed !== false && signedIn('antigravity'), 'Google Antigravity', `1. Install Google's command-line tool, <span class="mono">agy</span>: open PowerShell and run this command (it downloads and runs Google's installer):<pre class="cmdline">irm https://antigravity.google/cli/install.ps1 | iex${copyBtn()}</pre>${remote ? '' : '<button type="button" class="btn sm" data-act="agyInstall">Open PowerShell and run it</button> '}${ag.installed ? '<b>Found on this PC.</b>' : ag.installed === false ? '<b>Not found on this PC yet.</b>' : ''} Then open a new PowerShell window so <span class="mono">agy</span> is on the path.<br>
-      2. Add an account: Settings > Accounts > Add account > Antigravity (one per PC).<br>
+      2. Add an account: Settings > Model providers > Add account > Antigravity (one per PC).<br>
       3. Press <b>Sign in</b>: a PowerShell window runs <span class="mono">agy login</span> and a browser page opens to sign in with Google. Then press <b>Check</b>.<br>
       Antigravity can't ask for approvals while it works, so its agents start with fixed permissions (edits inside their folders and commands allowed by default).<br>${acctLine('antigravity')}<div class="row" style="margin-top:6px">${add}</div>`)}
     ${step(accts('openrouter').some(a => a.hasKey), 'OpenRouter', `1. Create a key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> (pay per use; no plan limits).<br>
-      2. Settings > Accounts > Add account > OpenRouter, and paste the key (on the PC only; it is stored encrypted and never shown again). Agents on it run through Claude Code.<br>${acctLine('openrouter')}<div class="row" style="margin-top:6px">${add}</div>`)}
-    ${step(accts('claude').length > 1 && accts('claude').filter(a => !a.builtIn).every(a => { const c = S.acctStatus[a.id]; return c && c.r && c.r.loggedIn; }), 'Another Claude account', `For example a business account next to your own. Settings > Accounts > Add account > Claude, with its own folder (for example <span class="mono">C:\\Users\\you\\.claude-work</span>), then <b>Sign in</b> runs <span class="mono">claude auth login</span> for that folder.<br>${accts('claude').filter(a => !a.builtIn).map(a => `${esc(a.label)}: ${signInText(a)}`).join('<br>') || 'No second Claude account.'}<div class="row" style="margin-top:6px">${add}</div>`)}
+      2. Settings > Model providers > Add account > OpenRouter, and paste the key (on the PC only; it is stored encrypted and never shown again). Agents on it run through Claude Code.<br>${acctLine('openrouter')}<div class="row" style="margin-top:6px">${add}</div>`)}
+    ${step(accts('claude').length > 1 && accts('claude').filter(a => !a.builtIn).every(a => { const c = S.acctStatus[a.id]; return c && c.r && c.r.loggedIn; }), 'Another Claude account', `For example a business account next to your own. Settings > Model providers > Add account > Claude, with its own folder (for example <span class="mono">C:\\Users\\you\\.claude-work</span>), then <b>Sign in</b> runs <span class="mono">claude auth login</span> for that folder.<br>${accts('claude').filter(a => !a.builtIn).map(a => `${esc(a.label)}: ${signInText(a)}`).join('<br>') || 'No second Claude account.'}<div class="row" style="margin-top:6px">${add}</div>`)}
     <div class="muted small" style="margin-top:var(--s2)">Dandori does not support Grok or xAI models.</div></div>`;
 }
 
@@ -1588,7 +1629,7 @@ function viewSetup() {
   const su = S.state.setup; const bin = su.claude.bin; const q = s => `"${s}"`;
   const hookCfg = JSON.stringify({ hooks: Object.fromEntries(['PostToolUse', 'UserPromptSubmit', 'Stop'].map(e => [e, [{ hooks: [{ type: 'command', command: su.hookCommand || `"${su.node}" "${su.hookPath}"` }] }]])) }, null, 2);
   const step = (ok, title, body) => `<div class="step"><div class="st ${ok ? 'ok' : 'no'}">${ok ? ic('check', 12) : ic('circle-alert', 12)}</div><div style="flex:1"><b>${title}</b><div class="muted small" style="margin-top:4px">${body}</div></div></div>`;
-  return `<div class="head"><div><h1>Setup</h1><div class="sub">Optional integrations. The dashboard works without them; each one unlocks more control.</div></div></div>
+  return `<div class="head"><div><h1>Integrations</h1><div class="sub">Claude Code, your phone and other model providers. Each one is optional and unlocks more control.</div></div></div>
   <div class="panel setup">
   ${step(!!bin && su.claude.auth.ok !== false, 'Launch agents from the dashboard', bin ? `Using the Claude Code CLI at <span class="mono">${esc(bin)}</span>.
      ${su.claude.auth.ok === false ? `<br><b style="color:var(--warn)">It isn't logged in yet.</b> Run it once in a terminal and use <span class="mono">/login</span>:<pre>& ${esc(q(bin))}</pre>` : su.claude.auth.ok ? ' Logged in and working.' : ' Login is checked the first time you launch an agent. If it says "Not logged in", run it once in a terminal and use /login.'}`
@@ -1705,7 +1746,7 @@ async function loadAcctUsage() {
   catch (e) { S.acct = { ...S.acct, err: e.message }; }
 }
 loadAcctUsage(); setInterval(loadAcctUsage, 60000);
-// accounts and providers (Settings > Accounts, the New agent account picker)
+// accounts and providers (Settings > Model providers, the New agent account picker)
 S.accounts = null;
 async function loadAccounts() { try { S.accounts = await api('GET', '/api/accounts'); } catch (e) { S.accounts = { error: e.message, accounts: [], providers: [] }; } return S.accounts; }
 loadAccounts();
@@ -1748,8 +1789,13 @@ const mainLimits = u => (u?.limits || []).filter(l => l.group === 'session' || l
 // compact rectangular gauge: label · bar · measured percent, reset time beneath
 const gauge = l => `<div class="gauge ${l.level}" title="${esc(l.label)}: ${Math.round(l.percent)}% used (measured by Anthropic)${l.resetsAt ? ' · resets ' + fmtDate(l.resetsAt) : ''}"><span>${esc(l.label)}</span><span class="gt"><i style="width:${Math.min(100, l.percent)}%"></i></span><span class="gv">${Math.round(l.percent)}%</span>${l.resetsAt ? `<span class="gr">${resetIn(l.resetsAt)}</span>` : ''}</div>`;
 function renderUsageNav() {
-  const el = $('#usage'); const st = S.state; const u = st.usage;
-  if (!st.app?.usage.show || !u) { el.hidden = true; return; }
+  const el = $('#usage'); const st = S.state; const u = st.usage; const hd = $('#usageHd'), closed = !!navClosed().usage;
+  hd.hidden = !st.app?.usage.show || !u; hd.setAttribute('aria-expanded', !closed);
+  if (hd.hidden) { el.hidden = true; return; }
+  // closed: the highest figure stays in view
+  const top = Math.max(...(S.acct.rows || []).flatMap(r => (r.limits || []).map(l => l.percent)).concat((u.limits || []).map(l => l.percent)).filter(p => p != null), -1);
+  const hh = `${ic('chevron-down', 12, 'chev')}<span>Usage</span>${closed ? `<span class="cnt" title="The highest limit in use">${top < 0 ? '—' : `highest ${Math.round(top)}%`}</span>` : ''}`; if (hd.innerHTML !== hh) hd.innerHTML = hh;
+  if (closed) { el.hidden = true; return; }
   if (S.acct.rows && S.acct.rows.length) { const h = usageMeter(); if (el.innerHTML !== h) el.innerHTML = h; el.hidden = false; return; }
   const ls = mainLimits(u);
   const html = ls.length ? ls.map(gauge).join('') + (u.stale ? `<div class="uerr" title="${esc(u.stale)}">Last refresh failed; showing earlier figures</div>` : '')
@@ -1775,7 +1821,7 @@ function launchModelSync() {
   const n = f.querySelector('[data-hostnote]'); if (n) n.innerHTML = hostNote(acct);
 }
 document.addEventListener('dandori:models', () => { launchModelSync(); refreshChatSettings(); });
-// ---------- Settings > Voice input ----------
+// ---------- Settings > Agent behaviour > Voice input ----------
 S.voice = null; let voiceTimer = null;
 function loadVoice() { return api('GET', '/api/voice').then(v => { S.voice = v; return v; }).catch(e => { S.voice = { error: e.message }; }); }
 function voicePoll() { clearInterval(voiceTimer); voiceTimer = setInterval(async () => { const v = await loadVoice(); render(true); if (!v || !v.installing || v.installing.done || v.installing.error) clearInterval(voiceTimer); }, 1500); }
@@ -1877,6 +1923,79 @@ function budgetPanel() {
 const isBudgetErr = e => /^Usage budget:/.test(e && e.message || '');
 async function overBudgetOk(e) { return confirmBox('Over the usage budget', esc(e.message) + '<br><br>Go ahead anyway, just this once?', 'Go ahead'); }
 
+// Settings categories: [id, label, what is in it]. The route is #/settings/<id>.
+const SET_CATS = [
+  ['general', 'General and appearance', 'How Dandori looks on this device, how the desktop app starts, and updates.'],
+  ['agents', 'Agent behaviour', 'What new agents start with, and how you talk to them.'],
+  ['providers', 'Model providers', 'The accounts agents can run on.'],
+  ['usage', 'Usage and budgets', 'Plan usage, and pausing agents that use it too fast.'],
+  ['hardware', 'Hardware and performance', 'How much of this PC agents may use.'],
+  ['security', 'Permissions and security', 'What agents may do without asking, and what can reach Dandori.'],
+  ['remote', 'Phone and remote access', 'Use Dandori from your phone, and manage paired devices.'],
+  ['connectors', 'Integrations and connectors', 'Other apps that can use Dandori.'],
+  ['notifications', 'Notifications', 'What Dandori tells you about, and when.'],
+  ['data', 'Data management', 'Where boards and preferences are kept.'],
+  ['diagnostics', 'Diagnostics', 'Versions and connections, for finding out what is wrong.'],
+];
+const settingsCat = () => SET_CATS.some(x => x[0] === S.route.cat) ? S.route.cat : 'general';
+// Search works on the rendered rows, so it covers whatever each panel shows; it runs again after every render.
+function filterSettings() {
+  const box = $('.settings'); if (!box) return; const q = (S.setQ || '').trim().toLowerCase(), cat = settingsCat(); let any = false;
+  for (const s of $$('.setsec', box)) {
+    const title = $('h2', s).textContent.toLowerCase().includes(q), rows = $$('.srow', s); let n = 0;
+    for (const r of rows) { const ok = !q || title || r.textContent.toLowerCase().includes(q); r.hidden = !ok; if (ok) n++; }
+    s.hidden = q ? !(title || n || (!rows.length && s.textContent.toLowerCase().includes(q))) : s.dataset.cat !== cat; if (!s.hidden) any = true;
+  }
+  for (const n of $$('.note[data-cat]', box)) n.hidden = !!q || n.dataset.cat !== cat;
+  $('.setdesc', box).hidden = !!q; $('#setNone').hidden = !q || any;
+}
+document.addEventListener('input', e => { if (e.target.id === 'setSearch') { S.setQ = e.target.value; filterSettings(); } });
+window.addEventListener('hashchange', () => { S.setQ = ''; });
+function permissionsPanel() {
+  const ag = S.state.agents; const order = ['bypassPermissions', 'auto', 'acceptEdits', 'default', 'plan'];
+  const rank = a => { const i = order.indexOf(a.permissionMode); return i < 0 ? 9 : i; };
+  return `<div class="panel"><div class="srow"><div class="lbl"><b>${ag.filter(isBypass).length ? `${ag.filter(isBypass).length} of ${ag.length} agents run without permission checks` : ag.length ? 'Every running agent has permission checks' : 'No agents running'}</b>
+      <div>Change an agent's permissions from its chat page. Changing them restarts the agent and keeps its conversation.</div></div></div>
+    ${ag.slice().sort((x, y) => rank(x) - rank(y)).map(a => `<div class="permrow"><a href="#/chat/${a.sessionId}">${esc(a.name)}</a>${isBypass(a) ? permFlag(a) : `<span class="tag" title="${esc((PERM_MODE[a.permissionMode] || [0, 'This session has not reported its permission mode'])[1])}">${esc(permLabel(a.permissionMode))}</span>`}${a.readOnly ? '<span class="tag">Read-only</span>' : ''}</div>`).join('')}</div>
+  <div class="panel" style="margin-top:var(--s3)">${order.map(k => srow(PERM_MODE[k][0], PERM_MODE[k][1] + '.', '')).join('')}${srow('Read-only', "An extra switch on any mode: the agent's file-editing tools are off. It can still run commands that its mode allows.", '')}</div>`;
+}
+function exposurePanel() {
+  if (S.state.client?.remote) return '<div class="panel"><div class="srow muted small">Shown on the PC only.</div></div>';
+  loadRemote(); loadConnector();
+  const st = (on, yes, no) => on == null ? '<span class="tag">Unknown</span>' : on ? `<span class="tag c" style="--c:var(--status-attention)">${yes}</span>` : `<span class="tag">${no}</span>`;
+  const n = rs && rs.devices ? rs.devices.length : null;
+  return `<div class="panel">
+    ${srow('This PC', 'Dandori itself only answers requests from this computer.', '<span class="tag">Always</span>')}
+    ${srow('Paired devices', `Your own phones and tablets over Tailscale. ${n == null ? 'Checking…' : `${n} paired.`} <a href="#/settings/remote">Manage devices</a>`, st(rs && !rs.error ? !!rs.enabled : null, 'On', 'Off'))}
+    ${srow('Claude connector', 'A secret internet address with a short list of tools. <a href="#/settings/connectors">Manage the connector</a>', st(cs && !cs.error ? !!cs.enabled : null, 'On', 'Off'))}</div>`;
+}
+function hostPanel() {
+  const h = S.state.setup.claude.host || {};
+  return `<div class="panel">${srow(h.up ? 'Running' : 'Not running', `Runs the agents you start here, separately from the dashboard, so restarting the dashboard doesn't interrupt them.${h.version && h.version < h.latest ? ' <b>An update is ready and takes effect when the host restarts.</b>' : ''}`, '<a class="btn sm" href="#/setup">Host controls</a>')}</div>`;
+}
+function dataPanel() {
+  return `<div class="panel">${srow('Data folder', `Boards, settings and logs. Everything stays on the PC. <span class="mono">${esc(S.state.setup.dataDir || '')}</span>`, '')}
+    ${srow('Repositories', 'Dandori reads your repositories where they are. It keeps no copy of them.', '')}
+    ${srow('Removed projects', "Removing a project keeps its board as an archived file in the data folder's <span class=\"mono\">projects</span> folder.", '')}</div>`;
+}
+function devicePanel() {
+  return `<div class="panel">${srow('Reset the layout of this device', 'Puts appearance, sidebar width, open groups and view choices back to their defaults here. Boards, agents, drafts and other devices are not affected.', `<button class="btn sm warnb" data-act="resetDevice">Reset layout</button>`)}</div>`;
+}
+// plain facts only: no addresses, tokens, paths or conversation text, so it is safe to paste into a bug report
+function diagText() {
+  const st = S.state, h = st.setup.claude.host || {}, u = st.update || {};
+  return [`Dandori ${st.version || 'unknown'} (${IS_APP ? 'desktop app' : 'browser'})`, `Agent host: ${h.up ? 'running' : 'not running'}, version ${h.version || 'unknown'} (latest ${h.latest || 'unknown'})`,
+    `Claude Code: ${st.setup.claude.bin ? 'found' : 'not found'}; board tools ${st.setup.mcpInstalled ? 'installed' : 'not installed'}; message hook ${st.setup.hookInstalled ? 'installed' : 'not installed'}`,
+    `Projects: ${st.projects.length}; agents: ${st.agents.length}; project folders with errors: ${st.projects.filter(p => p.git?.error && p.root).length}`,
+    `Update check: ${u.error ? 'failed' : u.checkedAt ? (u.available ? 'newer version available' : 'up to date') : 'not checked'}`,
+    `Screen: ${innerWidth}x${innerHeight}, scale ${appearance().scale}%, density ${appearance().density}, layout ${window.LAYOUT ? LAYOUT.current.profile : 'unknown'}`, `Page errors since it opened: ${(window.__errs || []).length}`].join('\n');
+}
+function diagPanel() {
+  return `<div class="panel">${diagText().split('\n').map(l => `<div class="srow"><div class="lbl">${esc(l)}</div></div>`).join('')}
+    ${srow('Copy these details', 'For a bug report. They contain no addresses, paths, names or conversation text.', `<button class="btn sm" data-act="copyDiag">${ic('copy', 13)}Copy</button>`)}
+    ${srow('Device info', 'Screen, layout and fold measurements for this device.', '<a class="btn sm" href="#/device">Open device info</a>')}</div>`;
+}
+
 function viewSettings() {
   const a = S.state.app; const n = a.notify; const u = S.state.usage;
   const appOnly = IS_APP ? '' : 'off';
@@ -1886,17 +2005,51 @@ function viewSettings() {
     : perm === 'denied' ? 'System notifications are blocked in this browser\'s settings; banners still appear while Dandori is open.'
     : perm === 'unsupported' ? 'This browser can\'t show system notifications, so banners appear while Dandori is open. On iPhone, add Dandori to the Home Screen first.'
     : 'Turning this on asks the browser for permission. Banners appear while Dandori is open either way.';
-  return `<div class="head"><div><h1>Settings</h1><div class="sub">How Dandori runs, what it tells you about, and your Claude plan usage.</div></div></div>
-  <div class="settings">
-  ${IS_APP ? '' : `<div class="note">You're viewing Dandori in a browser. Tray, startup and desktop notification options take effect in the Dandori desktop app (<span class="mono">Start Dandori App.cmd</span>); you can still change them here.</div>`}
-  <h2>Desktop app</h2><div class="panel">
+  // [category, title, html, note]. An empty html leaves the section out.
+  const secs = [
+    ['general', 'Appearance', `<div class="panel">
+    ${srow('Interface scale', 'Scales the whole interface. Your system display scaling still applies.', `<select data-appear="scale">${[85, 90, 100, 110, 125, 150].map(v => `<option value="${v}" ${appearance().scale === v ? 'selected' : ''}>${v}%</option>`).join('')}</select>`)}
+    ${srow('Density', 'Compact fits more on screen; Comfortable has larger text, controls and spacing. Nothing is hidden in any of them.', `<select data-appear="density"><option value="normal" ${appearance().density === 'normal' ? 'selected' : ''}>Standard</option><option value="compact" ${appearance().density === 'compact' ? 'selected' : ''}>Compact</option><option value="comfortable" ${appearance().density === 'comfortable' ? 'selected' : ''}>Comfortable</option></select>`)}
+    ${srow('Theme', 'Iron is the standard warm dark palette; Graphite is a cooler neutral variant.', `<select data-appear="theme"><option value="iron" ${appearance().theme !== 'graphite' ? 'selected' : ''}>Iron</option><option value="graphite" ${appearance().theme === 'graphite' ? 'selected' : ''}>Graphite</option></select>`)}
+    ${srow('Accent intensity', 'How strong the vermilion accent is.', `<select data-appear="accent"><option value="normal" ${appearance().accent !== 'low' ? 'selected' : ''}>Standard</option><option value="low" ${appearance().accent === 'low' ? 'selected' : ''}>Subdued</option></select>`)}
+    ${srow('Motion', 'Follow the system setting, or turn interface animation off.', `<select data-appear="motion"><option value="system" ${appearance().motion !== 'reduce' ? 'selected' : ''}>Follow system</option><option value="reduce" ${appearance().motion === 'reduce' ? 'selected' : ''}>Reduced</option></select>`)}
+    ${srow('Agent grid density', 'Panel size on the Agents page.', `<select data-appear="grid">${[['dense', 'Dense'], ['normal', 'Normal'], ['wide', 'Wide']].map(([k, l]) => `<option value="${k}" ${appearance().grid === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${srow('Board cards', 'Expanded cards show system, actions and flags; compact cards show title, agent and estimate.', `<select data-appear="board"><option value="expanded" ${appearance().board !== 'compact' ? 'selected' : ''}>Expanded</option><option value="compact" ${appearance().board === 'compact' ? 'selected' : ''}>Compact</option></select>`)}
+    ${srow('Sidebar', 'Collapse the sidebar to icons. Also available from the button beside the logo.', `<select data-appear="collapsed"><option value="0" ${!appearance().collapsed ? 'selected' : ''}>Expanded</option><option value="1" ${appearance().collapsed ? 'selected' : ''}>Icons only</option></select>`)}
+  </div>`, 'this device'],
+    ['general', 'Desktop app', `<div class="panel">
     ${srow('Keep running in the tray when closed', 'Closing the window hides Dandori to the system tray, so notifications keep arriving. Quit from the tray icon. When off, closing the window quits. Agents keep running either way.', sw('closeToTray', a.closeToTray), appOnly)}
     ${srow('Launch when Windows starts', 'Opens Dandori when you sign in to Windows.', sw('launchAtStartup', a.launchAtStartup), appOnly)}
     ${srow('Start in the tray', 'When launched at startup, start in the tray without opening a window.', sw('startHidden', a.startHidden), 'sub ' + (IS_APP && a.launchAtStartup ? '' : 'off'))}
-  </div>
-  <h2>Phone &amp; remote access</h2>${remotePanel()}
-  <h2>Claude connector</h2>${connectorPanel()}
-  <h2>Notifications</h2><div class="panel">
+  </div>`],
+    ['general', 'Updates', `<div class="panel">
+    ${srow('Check for updates', 'Looks for a newer Dandori release on GitHub at start-up and every 6 hours, and shows a banner at the top when one exists. Updates are never installed unless you press Update.', sw('updateCheck', a.updateCheck !== false))}
+    ${(() => { const u = S.state.update || {}; return srow(`Version ${esc(S.state.version || '')}`, u.error ? esc(u.error) : u.available ? `v${esc(u.latest.version)} is available.` : u.checkedAt ? `Up to date. Checked ${ago(u.checkedAt)} ago.` : 'Not checked yet.', `<button class="btn sm" data-act="updateCheckNow">Check now</button>${u.available && u.latest ? ` <a class="btn sm" href="${esc(u.latest.url)}" target="_blank" rel="noopener">What's new</a>` : ''}`); })()}
+  </div>`],
+    ['general', 'About', `<div class="panel"><div class="about">${BRAND.mark(28)}<div style="flex:1"><div style="font-weight:500;font-size:15px">Dandori <span class="num faint" style="font-size:12px">v${esc(S.state.version || '')}</span></div><div class="muted small">A control room for supervising a team of Claude Code agents.</div><div class="faint small" style="margin-top:4px">Free software under the GNU Affero General Public License v3.0 · <a href="https://github.com/Felstitch/Dandori" target="_blank" rel="noopener">source</a></div></div>${BRAND.kanji(26, 'var(--text-secondary)')}</div></div>`],
+    ['agents', 'New agents', `<div class="panel">
+    ${srow('Default effort', 'Reasoning effort that new agents and Assistant chats start with. Higher effort is more thorough and uses more of your plan. You can change it per agent from its chat page.', `<select data-set="agentDefaults.effort">${effortOpts(a.agentDefaults.effort)}</select>`)}
+    ${srow('Ultracode by default', esc(ULTRA_HINT), sw('agentDefaults.ultracode', a.agentDefaults.ultracode))}
+  </div>`],
+    ['agents', 'Chat', `<div class="panel">
+    ${srow('Reply suggestions', 'Clickable answers when an agent asks you something, and a Tab-to-fill prediction in the message box. Made by a quick Haiku call each time an agent finishes a turn (about $0.001 each).', sw('suggestions', S.state.settings?.suggestions !== false))}
+  </div>`],
+    ['agents', 'Workspace', `<div class="panel">
+    ${srow('IDE mode', 'Adds a Workspace: code editor (Monaco), file explorer with git status and agent presence, terminals, search and quick open, and sending code to an agent. Off by default; turning it off hides it again and changes nothing else.', sw('ideMode', !!a.ideMode))}
+  </div>`],
+    ['agents', 'Voice input', `${voicePanel()}`],
+    ['providers', 'Accounts', `${accountsPanel()}`],
+    ['providers', 'Provider set-up', `<div class="panel">${srow('Integrations page', 'Step-by-step set-up for Claude Code, Codex, Antigravity and OpenRouter.', '<a class="btn sm" href="#/setup">Open Integrations</a>')}</div>`],
+    ['usage', 'Usage budget', `${budgetPanel()}`],
+    ['usage', 'Claude usage', `<div class="panel">
+    ${srow('Show usage in the sidebar', 'Your 5-hour and weekly plan usage, read from the Claude account Claude Code is logged in with.', sw('usage.show', a.usage.show))}
+    ${srow('Refresh every', '', `<select data-set="usage.refreshMin" data-num="1" ${a.usage.show ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30].map(m => `<option value="${m}" ${a.usage.refreshMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select>`, 'sub ' + (a.usage.show ? '' : 'off'))}
+    ${a.usage.show ? `<div class="ubig">${u && u.limits.length ? u.limits.map(l => `<div class="gauge ${l.level}"><div class="top"><span>${esc(l.label)}</span><span class="gv">${Math.round(l.percent)}%</span></div><span class="gt"><i style="width:${Math.min(100, l.percent)}%"></i></span><span class="gr">${l.resetsAt ? resetIn(l.resetsAt) + ' · ' + fmtDate(l.resetsAt) : ''}</span></div>`).join('') : `<div class="muted small">${esc(u?.error || 'Loading…')}</div>`}</div>
+      <div class="srow"><div class="lbl faint small">${u ? `Updated ${ago(u.at)} ago${u.plan ? ' · ' + esc(u.plan) + ' plan' : ''}${u.stale ? ' · last refresh failed: ' + esc(u.stale) : ''}` : ''}</div><button class="btn sm" data-act="refreshUsage">Refresh now</button></div>` : ''}
+  </div>`],
+    ['remote', 'Phone &amp; remote access', `${remotePanel()}`],
+    ['connectors', 'Claude connector', `${connectorPanel()}`],
+    ['notifications', 'Notifications', `<div class="panel">
     ${IS_APP ? '' : srow('Notifications on this device', webDesc, `<label class="switch"><input type="checkbox" id="webnotify" ${webNotifyOn() ? 'checked' : ''}><i></i></label>`)}
     ${srow('Desktop notifications', 'Windows notifications from Dandori. Clicking one opens the agent or item it is about.', sw('notify.enabled', n.enabled), appOnly)}
     ${srow('An agent needs you', 'Permission prompts, questions, and agents waiting on your answer.', sw('notify.needsYou', n.needsYou), 'sub ' + nOff)}
@@ -1905,43 +2058,25 @@ function viewSettings() {
     ${srow('Usage warnings', `When the 5-hour or weekly usage passes ${u?.meter?.warning ?? 75}% and ${u?.meter?.critical ?? 90}%.`, sw('notify.usage', n.usage), 'sub ' + nOff)}
     ${srow('Only when Dandori is in the background', "Skip notifications while you're looking at the Dandori window. The taskbar button still flashes.", sw('notify.onlyWhenAway', n.onlyWhenAway), 'sub ' + nOff)}
     ${srow('Play a sound', '', sw('notify.sound', n.sound), 'sub ' + nOff)}
-  </div>
-  <h2>Voice input</h2>${voicePanel()}
-  <h2>Accounts</h2>${accountsPanel()}
-  <h2>Usage budget</h2>${budgetPanel()}
-  ${cpuPanel()}
-  <h2>Claude usage</h2><div class="panel">
-    ${srow('Show usage in the sidebar', 'Your 5-hour and weekly plan usage, read from the Claude account Claude Code is logged in with.', sw('usage.show', a.usage.show))}
-    ${srow('Refresh every', '', `<select data-set="usage.refreshMin" data-num="1" ${a.usage.show ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30].map(m => `<option value="${m}" ${a.usage.refreshMin === m ? 'selected' : ''}>${m} min</option>`).join('')}</select>`, 'sub ' + (a.usage.show ? '' : 'off'))}
-    ${a.usage.show ? `<div class="ubig">${u && u.limits.length ? u.limits.map(l => `<div class="gauge ${l.level}"><div class="top"><span>${esc(l.label)}</span><span class="gv">${Math.round(l.percent)}%</span></div><span class="gt"><i style="width:${Math.min(100, l.percent)}%"></i></span><span class="gr">${l.resetsAt ? resetIn(l.resetsAt) + ' · ' + fmtDate(l.resetsAt) : ''}</span></div>`).join('') : `<div class="muted small">${esc(u?.error || 'Loading…')}</div>`}</div>
-      <div class="srow"><div class="lbl faint small">${u ? `Updated ${ago(u.at)} ago${u.plan ? ' · ' + esc(u.plan) + ' plan' : ''}${u.stale ? ' · last refresh failed: ' + esc(u.stale) : ''}` : ''}</div><button class="btn sm" data-act="refreshUsage">Refresh now</button></div>` : ''}
-  </div>
-  <h2>New agents</h2><div class="panel">
-    ${srow('Default effort', 'Reasoning effort that new agents and Assistant chats start with. Higher effort is more thorough and uses more of your plan. You can change it per agent from its chat page.', `<select data-set="agentDefaults.effort">${effortOpts(a.agentDefaults.effort)}</select>`)}
-    ${srow('Ultracode by default', esc(ULTRA_HINT), sw('agentDefaults.ultracode', a.agentDefaults.ultracode))}
-  </div>
-  <h2>Workspace</h2><div class="panel">
-    ${srow('IDE mode', 'Adds a Workspace: code editor (Monaco), file explorer with git status and agent presence, terminals, search and quick open, and sending code to an agent. Off by default; turning it off hides it again and changes nothing else.', sw('ideMode', !!a.ideMode))}
-  </div>
-  <h2>Appearance <span class="note2">this device</span></h2><div class="panel">
-    ${srow('Interface scale', 'Scales the whole interface. Your system display scaling still applies.', `<select data-appear="scale">${[85, 90, 100, 110, 125, 150].map(v => `<option value="${v}" ${appearance().scale === v ? 'selected' : ''}>${v}%</option>`).join('')}</select>`)}
-    ${srow('Density', 'Compact uses slightly smaller controls and text to fit more on screen.', `<select data-appear="density"><option value="normal" ${appearance().density === 'normal' ? 'selected' : ''}>Normal</option><option value="compact" ${appearance().density === 'compact' ? 'selected' : ''}>Compact</option></select>`)}
-    ${srow('Theme', 'Iron is the standard warm dark palette; Graphite is a cooler neutral variant.', `<select data-appear="theme"><option value="iron" ${appearance().theme !== 'graphite' ? 'selected' : ''}>Iron</option><option value="graphite" ${appearance().theme === 'graphite' ? 'selected' : ''}>Graphite</option></select>`)}
-    ${srow('Accent intensity', 'How strong the vermilion accent is.', `<select data-appear="accent"><option value="normal" ${appearance().accent !== 'low' ? 'selected' : ''}>Standard</option><option value="low" ${appearance().accent === 'low' ? 'selected' : ''}>Subdued</option></select>`)}
-    ${srow('Motion', 'Follow the system setting, or turn interface animation off.', `<select data-appear="motion"><option value="system" ${appearance().motion !== 'reduce' ? 'selected' : ''}>Follow system</option><option value="reduce" ${appearance().motion === 'reduce' ? 'selected' : ''}>Reduced</option></select>`)}
-    ${srow('Agent grid density', 'Panel size on the Agents page.', `<select data-appear="grid">${[['dense', 'Dense'], ['normal', 'Normal'], ['wide', 'Wide']].map(([k, l]) => `<option value="${k}" ${appearance().grid === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${srow('Board cards', 'Expanded cards show system, actions and flags; compact cards show title, agent and estimate.', `<select data-appear="board"><option value="expanded" ${appearance().board !== 'compact' ? 'selected' : ''}>Expanded</option><option value="compact" ${appearance().board === 'compact' ? 'selected' : ''}>Compact</option></select>`)}
-    ${srow('Sidebar', 'Collapse the sidebar to icons. Also available from the button beside the logo.', `<select data-appear="collapsed"><option value="0" ${!appearance().collapsed ? 'selected' : ''}>Expanded</option><option value="1" ${appearance().collapsed ? 'selected' : ''}>Icons only</option></select>`)}
-  </div>
-  <h2>Chat</h2><div class="panel">
-    ${srow('Reply suggestions', 'Clickable answers when an agent asks you something, and a Tab-to-fill prediction in the message box. Made by a quick Haiku call each time an agent finishes a turn (about $0.001 each).', sw('suggestions', S.state.settings?.suggestions !== false))}
-  </div>
-  <h2>Updates</h2><div class="panel">
-    ${srow('Check for updates', 'Looks for a newer Dandori release on GitHub at start-up and every 6 hours, and shows a banner at the top when one exists. Updates are never installed unless you press Update.', sw('updateCheck', a.updateCheck !== false))}
-    ${(() => { const u = S.state.update || {}; return srow(`Version ${esc(S.state.version || '')}`, u.error ? esc(u.error) : u.available ? `v${esc(u.latest.version)} is available.` : u.checkedAt ? `Up to date. Checked ${ago(u.checkedAt)} ago.` : 'Not checked yet.', `<button class="btn sm" data-act="updateCheckNow">Check now</button>${u.available && u.latest ? ` <a class="btn sm" href="${esc(u.latest.url)}" target="_blank" rel="noopener">What's new</a>` : ''}`); })()}
-  </div>
-  <h2>About</h2><div class="panel"><div class="about">${BRAND.mark(28)}<div style="flex:1"><div style="font-weight:500;font-size:15px">Dandori <span class="num faint" style="font-size:12px">v${esc(S.state.version || '')}</span></div><div class="muted small">A control room for supervising a team of Claude Code agents.</div><div class="faint small" style="margin-top:4px">Free software under the GNU Affero General Public License v3.0 · <a href="https://github.com/Felstitch/Dandori" target="_blank" rel="noopener">source</a></div></div>${BRAND.kanji(26, 'var(--text-secondary)')}</div></div>
-  </div>`;
+  </div>`],
+    ['hardware', 'Agent CPU limit', cpuPanel()],
+    ['hardware', 'Agent host', hostPanel()],
+    ['security', 'Agents and their permissions', permissionsPanel()],
+    ['security', 'What can reach Dandori', exposurePanel()],
+    ['connectors', 'Other integrations', `<div class="panel">${srow('Board tools and message delivery', 'How Claude app sessions get the board tools and receive messages from Dandori.', '<a class="btn sm" href="#/setup">Open Integrations</a>')}</div>`],
+    ['data', 'Where your data is', dataPanel()],
+    ['data', 'This device', devicePanel()],
+    ['diagnostics', 'Diagnostics', diagPanel()],
+  ].filter(x => x[2]);
+  const cat = settingsCat(); const c = SET_CATS.find(x => x[0] === cat);
+  return `<div class="head"><div><h1>Settings</h1><div class="sub">For all of Dandori. A project's own settings are on its Settings tab.</div></div></div>
+  <div class="setwrap"><nav class="setnav" aria-label="Settings categories"><input id="setSearch" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" value="${esc(S.setQ || '')}">
+    ${isMobile() ? `<select id="setCat" aria-label="Settings category">${SET_CATS.map(x => `<option value="${x[0]}" ${x[0] === cat ? 'selected' : ''}>${x[1]}</option>`).join('')}</select>` : SET_CATS.map(x => `<a href="#/settings/${x[0]}" class="${x[0] === cat ? 'on' : ''}" ${x[0] === cat ? 'aria-current="page"' : ''}>${x[1]}</a>`).join('')}</nav>
+  <div class="settings"><p class="setdesc">${c[2]}</p>
+  ${IS_APP ? '' : `<div class="note" data-cat="general">You're viewing Dandori in a browser. Tray, startup and desktop notification options take effect in the Dandori desktop app (<span class="mono">Start Dandori App.cmd</span>); you can still change them here.</div>`}
+  ${secs.map(([k, t, html, note]) => `<section class="setsec" data-cat="${k}" ${k === cat ? '' : 'hidden'}><h2>${t}${note ? ` <span class="note2">${note}</span>` : ''}</h2>${html}</section>`).join('')}
+  <div class="empty" id="setNone" hidden><b>No settings match</b>Try another word, or clear the search.</div>
+  </div></div>`;
 }
 // ---------- phone & remote access (managed only from the PC) ----------
 let rs = null, rsAt = 0, rsBusy = false;
@@ -1968,7 +2103,7 @@ function remotePanel() {
     ${rs.serveNote ? `<div class="note">${rs.serveNote}</div>` : ''}
     ${t.loggedIn && rs.enabled && !t.serving ? `<div class="note">Tailscale isn't publishing Dandori yet. <button class="btn sm" data-act="remoteServe">Try again</button></div>` : ''}
     ${rs.enabled && t.serving ? srow('Pair a phone', 'Shows a QR code. Scan it with the phone (with Tailscale on), tap Pair, then use Share → Add to Home Screen to get the app icon. The code works once and expires in 10 minutes.', '<button class="btn pri" data-act="remotePair">Pair a phone</button>') : ''}
-    ${rs.devices.length ? `<div class="srow"><div class="lbl"><b>Paired devices</b>${rs.devices.map(d => `<div class="devrow"><span>${esc(d.name)}</span><span class="faint small">paired ${fmtDay(d.createdAt)} · last used ${ago(d.lastSeen)} ago</span><button class="btn sm ghost danger" data-act="remoteRevoke" data-id="${d.id}">Revoke</button></div>`).join('')}</div></div>` : ''}
+    ${rs.devices.length ? `<div class="srow"><div class="lbl"><b>Paired devices</b>${rs.devices.map(d => `<div class="devrow"><span>${esc(d.name)}</span><span class="faint small">paired ${fmtDate(d.createdAt)} · ${d.lastSeen ? `last used ${ago(d.lastSeen)} ago` : 'not used yet'} · id ${esc(String(d.id).slice(0, 6))}</span><button class="btn sm ghost danger" data-act="remoteRevoke" data-id="${d.id}">Revoke</button></div>`).join('')}</div></div>` : ''}
   </div>`;
 }
 // ---------- agent CPU limit (lib/cpulimit.js; Windows only, hidden elsewhere) ----------
@@ -1977,7 +2112,7 @@ function cpuPanel() {
   const now = c.inactive ? 'Not active in this copy of Dandori: only the main one (port 4317) limits agents.' : !c.on ? 'Off: agents and their tests can use the whole PC.'
     : c.cpu != null ? `Agents are using ${Math.round(c.cpu)}% of the PC now, across ${c.processes} process${c.processes === 1 ? '' : 'es'}.`
     : c.running ? 'Measuring…' : 'No agents running.';
-  return `<h2>Agent CPU limit</h2><div class="panel">
+  return `<div class="panel">
     ${srow('Limit agents\' CPU use', 'All agents together, with everything they start (tests, builds, game runs), get at most this share of the PC, and run at lower priority than your own programs. Windows enforces it, so a runaway test slows down instead of freezing the PC.', `<label class="switch"><input type="checkbox" data-act-change="cpuToggle" ${c.on ? 'checked' : ''} aria-label="Limit agents' CPU use"><i></i></label>`)}
     ${c.on ? srow(`Limit: <span class="num">${c.limit}%</span> of the PC`, esc(now) + (c.groups > 1 ? ' The limit is split between agents started by different programs, so the total stays under it.' : '') + (c.failed ? ` ${c.failed} process${c.failed === 1 ? '' : 'es'} could not be limited.` : ''),
       `<input type="range" min="10" max="90" step="5" value="${c.limit}" data-act-change="cpuLimit" aria-label="CPU limit in percent" style="width:180px">`) : srow('Now', esc(now), '')}
@@ -1985,7 +2120,10 @@ function cpuPanel() {
   </div>`;
 }
 // ---------- Claude connector: Claude chats and voice calls use Dandori (lib/connector.js; PC only) ----------
-let cs = null, csAt = 0, csBusy = false;
+// The status never contains the secret address. csUrl holds it only between Reveal and Hide (a minute at most).
+let cs = null, csAt = 0, csBusy = false, csUrl = null, csHide = null;
+function connectorHide() { clearTimeout(csHide); csHide = null; if (csUrl) { csUrl = null; if (S.route.view === 'settings') render(true); } }
+window.addEventListener('hashchange', connectorHide); document.addEventListener('visibilitychange', () => { if (document.hidden) connectorHide(); });
 function loadConnector(force) {
   if (S.state.client?.remote || csBusy || (!force && Date.now() - csAt < 8000)) return;
   csBusy = true; csAt = Date.now();
@@ -2004,9 +2142,10 @@ function connectorPanel() {
     ${!cs.tailscaleRunning ? '<div class="note">Tailscale isn\'t running on this PC. Set it up under Phone &amp; remote access first.</div>' : ''}
     ${cs.note ? `<div class="note">Tailscale said: <span class="mono small">${esc(cs.note)}</span>${cs.enableUrl ? `<br>Funnel has to be allowed for this PC once: <a href="${esc(cs.enableUrl)}" target="_blank" rel="noopener">allow it in Tailscale</a>, then turn this off and on again.` : ''}</div>` : ''}
     ${cs.enabled && !live && !cs.note ? '<div class="note">Not reachable yet: Tailscale Funnel is off for this address. Turn the switch off and on again.</div>' : ''}
-    ${cs.enabled && cs.url ? `<div class="srow"><div class="lbl"><b>Connector address</b><div class="muted small">Keep it private: anyone with it can use these tools. In Claude, open Settings → Connectors → Add custom connector, name it Dandori and paste this address. It then shows on your phone and in voice calls.</div>
-        <div class="mono small" style="margin-top:6px;overflow-wrap:anywhere;color:var(--text-primary)">${esc(cs.url)}</div></div>
-        <div style="display:flex;gap:var(--s2);flex:none"><button class="btn sm" data-act="connectorCopy">${ic('copy', 13)}Copy</button><button class="btn sm ghost" data-act="connectorRotate" title="Make a new address; the old one stops working">${ic('refresh-cw', 13)}New address</button></div></div>` : ''}
+    ${cs.enabled && cs.maskedUrl ? `<div class="srow"><div class="lbl"><b>Connector address</b><div>This is a secret, like a password: anyone who has the full address can use the tools below. In Claude, open Settings → Connectors → Add custom connector, name it Dandori and paste it.</div>
+        <div class="secret"><span class="small muted">Public host (not secret on its own): <span class="mono">${esc(cs.host)}</span></span><code ${csUrl ? '' : 'aria-label="Connector address, secret part hidden"'}>${esc(csUrl || cs.maskedUrl)}</code>${csUrl ? '<span class="small" style="color:var(--status-attention)">Visible on screen now, including in screenshots and screen sharing. It hides again after a minute.</span>' : ''}</div>
+        <div class="row wrap" style="margin-top:var(--s2)"><button class="btn sm" data-act="connectorCopy" title="Copy the full address without showing it">${ic('copy', 13)}Copy address</button><button class="btn sm ghost" data-act="connectorReveal" aria-pressed="${!!csUrl}">${ic('eye', 13)}${csUrl ? 'Hide' : 'Reveal'}</button></div></div></div>
+      ${srow('Replace the address', `Do this if the address was ever shown to someone, or appeared in a screenshot or a log. The current one stops working at once, and you paste the new one into Claude.${cs.rotatedAt ? ` Last replaced ${fmtDate(cs.rotatedAt)}.` : ''}`, `<button class="btn sm warnb" data-act="connectorRotate">${ic('refresh-cw', 13)}New address</button>`)}` : ''}
     ${cs.enabled ? srow('What Claude can do', esc(cs.tools.map(t => CONNECTOR_TOOL[t] || t).join(' · ')), '') : ''}
     ${cs.enabled || (cs.log || []).length ? `<div class="srow"><div class="lbl"><b>Recent calls</b>${(cs.log || []).length ? cs.log.map(l => `<div class="devrow"><span>${esc(CONNECTOR_TOOL[l.tool] || l.tool)}${l.project ? ' · ' + esc(l.project) : ''}${l.text ? ` <span class="faint">${esc(l.text.slice(0, 90))}</span>` : ''}</span>${l.ok ? '' : `<span class="state" style="--c:var(--status-error)" title="${esc(l.error || '')}">Failed</span>`}<span class="faint small">${ago(l.at)} ago</span></div>`).join('') : '<div class="muted small">None yet.</div>'}</div></div>` : ''}
   </div>`;
@@ -2025,9 +2164,10 @@ function modal(html, wide) { const m = $('#modal'); m.innerHTML = `<div class="b
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; S.openItem = null; }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#modal').hidden) closeModal(); else if (!$('#drawer').hidden) closeDrawer(); } });
+const permChangeText = b => `This restarts the agent with <b>${esc(permLabel(b.permissionMode))}${b.readOnly ? ', read-only' : ''}</b>. Its conversation is kept; anything it is doing right now stops.${b.permissionMode === 'bypassPermissions' ? '<br><br><b>It will run every command and edit without asking you.</b>' : ''}`;
 function confirmBox(title, text, okLabel = 'Confirm', danger) {
   return new Promise(res => {
-    modal(`<h3>${esc(title)}</h3><p class="muted">${text}</p><div class="form"><div class="acts"><button class="btn" id="cNo">Cancel</button><button class="btn ${danger ? 'danger' : 'pri'}" id="cYes">${esc(okLabel)}</button></div></div>`);
+    modal(`<h3>${esc(title)}</h3><p class="muted">${text}</p><div class="form"><div class="acts"><button class="btn" id="cNo">Cancel</button><button class="btn ${danger ? 'destroy' : 'pri'}" id="cYes">${esc(okLabel)}</button></div></div>`);
     $('#cNo').onclick = () => { closeModal(); res(false); }; $('#cYes').onclick = () => { closeModal(); res(true); };
   });
 }
@@ -2052,7 +2192,8 @@ function itemModal(kind, item, extra = {}) {
   if (kind === 'directive') f = `<label>Title<input name="title" value="${esc(item.title)}" required></label>
     <label>Parent <span class="hint">blank = master directive</span><select name="parentId">${opts(b.directives.filter(x => !x.parentId && x.id !== item.id), item.parentId, x => x.title)}</select></label>
     <label>Text<textarea name="body" style="min-height:160px">${esc(item.body)}</textarea></label>
-    <label>Status<select name="status">${['active', 'paused', 'done'].map(s => `<option ${item.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></label>`;
+    <label>Status<select name="status">${[['active', 'Active'], ['paused', 'Paused'], ['done', 'Done'], ['superseded', 'Superseded']].map(([s, l]) => `<option value="${s}" ${item.status === s ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    ${isNew ? '' : `<label>Superseded by <span class="hint">the directive that replaces this one, if any</span><select name="supersededBy">${opts(b.directives.filter(x => x.id !== item.id), item.supersededBy, x => x.title)}</select></label>`}`;
   if (kind === 'system') {
     const m = d.metrics.systems[item.id];
     f = `<label>Name<input name="name" value="${esc(item.name)}" required></label>
@@ -2152,11 +2293,13 @@ async function launchModal(opts = {}) {
     <label>${opts.handoffFrom ? 'Extra instructions' : 'Instructions'}<textarea name="prompt" placeholder="${opts.handoffFrom || opts.taskId ? 'Optional' : 'What should it do?'}"></textarea></label>
     ${accountPicker()}<div data-hostnote></div>
     <div class="two"><label>Model<select name="model"><option value="">Default</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="fable">Fable</option></select></label>
-    <label>Permissions<select name="permissionMode"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">Bypass all checks (risky)</option></select></label></div>
+    <label>Permissions<select name="permissionMode"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">No permission checks (risky)</option></select></label></div>
+    <div class="note" id="launchRisk" style="--c:var(--status-error);border-left-color:var(--status-error)" role="status" hidden><b>${ic('shield-alert', 13)} No permission checks.</b> This agent will run every command and edit without asking you. It is marked everywhere in Dandori while it runs.</div>
     <div class="two"><label>Effort<select name="effort">${effortOpts(agentDefaults().effort)}</select></label>
     <label class="chk" style="align-self:end;padding-bottom:8px" title="${esc(ULTRA_HINT)}"><input type="checkbox" name="ultracode" ${agentDefaults().ultracode ? 'checked' : ''}> Ultracode <span class="hint">multi-agent workflows on big tasks; uses much more usage</span></label></div>
     <label class="chk"><input type="checkbox" name="readOnly"> Read-only: can read the repo and use the board tools, but can't change files</label>
     <div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button class="btn pri">Launch</button></div></form>`, true);
+  setTimeout(() => { const n = $('#launchRisk'), s = $('#modal select[name=permissionMode]'); if (n && s) n.hidden = s.value !== 'bypassPermissions'; }, 0);
   $('#modal select[name=permissionMode]').value = ['auto', 'acceptEdits', 'plan', 'bypassPermissions'].includes(opts.permissionMode) ? opts.permissionMode : 'auto';
   launchModelSync();
 }
@@ -2190,7 +2333,7 @@ function importModal() {
 let drawerRun = null, drawerTimer = null;
 async function openDrawer(id) {
   drawerRun = id; $('#drawer').hidden = false;
-  $('#drawer').innerHTML = `<div class="dh"><span class="t">Agent</span><select id="dperm" title="Permissions — changing them restarts the agent; the conversation is kept"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">Bypass all checks (risky)</option></select>
+  $('#drawer').innerHTML = `<div class="dh"><span class="t">Agent</span><select id="dperm" title="Permissions — changing them restarts the agent; the conversation is kept"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">No permission checks (risky)</option></select>
     <label class="chk small" title="Can't change files"><input type="checkbox" id="dro"> read-only</label><button class="btn sm" data-act="interrupt">Interrupt</button><button class="btn sm danger" data-act="stopRun">Stop</button><button class="btn sm ghost" data-act="closeDrawer" title="Close" aria-label="Close">${ic('x', 14)}</button></div>
     <div class="log" id="dlog"></div><form class="send" data-form="runMsg"><textarea name="text" placeholder="Reply…"></textarea><button class="btn pri">Send</button></form>`;
   clearInterval(drawerTimer); await refreshDrawer(); drawerTimer = setInterval(refreshDrawer, 1500);
@@ -2251,6 +2394,11 @@ function headMore(el) {
 const moreBtn = (title = 'More actions') => `<button type="button" class="iconbtn moreb" data-act="headMore" data-title="${esc(title)}" title="${esc(title)}" aria-label="${esc(title)}">${ic('ellipsis', 18)}</button>`;
 
 const ACT = {
+  copyDiag() { navigator.clipboard.writeText(diagText()).then(() => toast('Details copied'), fail); },
+  async resetDevice() { if (!await confirmBox('Reset the layout of this device?', 'Appearance, sidebar and view choices go back to their defaults on this device. Nothing else changes.', 'Reset layout')) return; for (const k of ['db_navsec', 'db_navopen', 'db_navnest', 'db_groupAgents', 'db_af', 'db_compact', 'db_layout_prefs']) delete localStorage[k]; delete localStorage.db_appearance; setAppearance({}); location.reload(); },
+  projDiscard() { delete S.projDraft[curProject()]; render(true); },
+  navGroup(el) { const o = JSON.parse(localStorage.db_navopen || '{}'); o[el.dataset.key] = el.dataset.open !== '1'; localStorage.db_navopen = JSON.stringify(o); renderNav(); },
+  async pinProject(el, e) { if (e) { e.preventDefault(); e.stopPropagation(); } const p = projById(el.dataset.id); if (!p) return; try { const r = await api('PATCH', `/api/projects/${p.id}`, { pinned: !p.pinned }); p.pinned = r.pinned; renderNav(); } catch (err) { fail(err); } },
   // pin an agent to a fixed place at the top of the sidebar list (stored on the PC, so every device sees it)
   async pinAgent(el, e) { if (e) { e.preventDefault(); e.stopPropagation(); } const sid = el.dataset.sid; const on = !(S.state.pins || {})[sid];
     try { await api('POST', `/api/sessions/${sid}/meta`, { pinned: on ? Date.now() : null }); await poll(); toast(on ? 'Pinned to the top of the agents list' : 'Unpinned'); if (isChatView()) drawChatChrome(); } catch (err) { fail(err); } },
@@ -2321,8 +2469,9 @@ const ACT = {
   reloadItem() { const o = S.openItem; if (o && o.pending) itemModal(o.kind, o.pending); },
   async asNew() { S.state.assistantCurrent = null; await api('POST', '/api/assistant/current', { sessionId: null }).catch(() => {}); closeChat(); location.hash = '#/assistant/new'; },
   remoteRefresh() { loadRemote(true); },
-  connectorCopy() { if (cs && cs.url) navigator.clipboard.writeText(cs.url).then(() => toast('Address copied'), fail); },
-  async connectorRotate() { if (!await confirmBox('Make a new connector address?', 'The current address stops working at once. You will need to paste the new one into Claude\'s connector settings.', 'New address', true)) return; try { cs = { ...(await api('POST', '/api/remote/connector/rotate')), note: null }; toast('New address made'); render(true); } catch (e) { fail(e); } },
+  async connectorCopy() { try { await navigator.clipboard.writeText((await api('POST', '/api/remote/connector/reveal')).url); toast('Address copied. Paste it only into Claude.'); } catch (e) { fail(e); } },
+  async connectorReveal() { if (csUrl) return connectorHide(); try { csUrl = (await api('POST', '/api/remote/connector/reveal')).url; clearTimeout(csHide); csHide = setTimeout(connectorHide, 60000); render(true); } catch (e) { fail(e); } },
+  async connectorRotate() { if (!await confirmBox('Make a new connector address?', 'The current address stops working at once. You will need to paste the new one into Claude\'s connector settings.', 'New address', true)) return; try { const r = await api('POST', '/api/remote/connector/rotate'); if (!r.rotated) throw new Error('This Dandori version did not confirm the change.'); connectorHide(); cs = { ...r, note: null }; toast('New address made. The old one no longer works.'); render(true); } catch (e) { fail(new Error('The address was not replaced: ' + e.message)); } },
   async remoteServe() { try { const r = await api('POST', '/api/remote/enable', { on: true }); rs = { ...rs, enabled: r.enabled, tailscale: r.tailscale, serveNote: serveNote(r.serve) }; render(true); } catch (e) { fail(e); } },
   async remotePair() {
     try {
@@ -2379,6 +2528,8 @@ const ACT = {
   boardDensity(el) { setAppearance({ board: el.dataset.d }); render(true); },
   async enableIde() { await saveSetting('ideMode', true); wsMounted = null; render(true); },
   chatJump() { const log = $('#clog'); if (!log) return; C.unseen = 0; const pin = n => { log.scrollTop = log.scrollHeight; if (n) requestAnimationFrame(() => pin(n - 1)); else syncJump(); }; pin(6); },
+  inspect() { inspToggle(); },
+  dropFailed(el) { C.pending = C.pending.filter(p => p.id !== el.dataset.id); drawChatLog(); },
   chatExpand() { const f = $('.cin'); if (f) { f.classList.toggle('expanded'); f.querySelector('textarea').focus(); } },
   copyPre(el, e) { e.stopPropagation(); const pre = el.closest('pre'); const txt = [...pre.childNodes].filter(n => n !== el).map(n => n.textContent).join(''); navigator.clipboard.writeText(txt).then(() => toast('Copied'), fail); },
   compact() { S.compact = !S.compact; localStorage.db_compact = S.compact ? '1' : '0'; render(true); },
@@ -2387,7 +2538,6 @@ const ACT = {
     const d = S.proj[curProject()]; if (!d) return; const id = el.dataset.id;
     for (const [kind, coll] of [['directive', 'directives'], ['system', 'systems'], ['task', 'tasks'], ['issue', 'issues']]) { const it = d.board[coll].find(x => x.id === id); if (it) return itemModal(kind, it); }
   },
-  toggleDir(el, e) { if (e.target.closest('button')) return; const id = el.dataset.id; openDirs.has(id) ? openDirs.delete(id) : openDirs.add(id); render(true); },
   async deleteItem(el) { if (!await confirmBox('Delete ' + el.dataset.id + '?', 'This removes it from the board.', 'Delete', true)) return; await api('DELETE', `/api/projects/${curProject()}/items/${el.dataset.id}`).catch(fail); await refreshProject(); },
   async dispatch(el) { closeModal(); const t = el.dataset.task; const pid = curProject(); const { brief } = await api('GET', `/api/projects/${pid}/brief/${t}`);
     const task = S.proj[pid].board.tasks.find(x => x.id === t); launchModal({ projectId: pid, taskId: t, brief, name: `${t} ${task.title}`.slice(0, 40) }).catch(fail); },
@@ -2406,7 +2556,12 @@ const ACT = {
   async runTests(el) { try { await api('POST', `/api/projects/${el.dataset.project || activePid()}/tests`, { cwd: el.dataset.path }); toast('Tests started'); setTimeout(refreshProject, 1000); } catch (e) { fail(e); } },
   testOut(el) { const tr = S.proj[activePid()].tests[el.dataset.path]; modal(`<h3>Test output</h3><pre class="brief" style="max-height:60vh">${esc(tr.output || '(no output)')}</pre><div class="form"><div class="acts"><button class="btn" data-act="closeModal">Close</button></div></div>`, true); },
   async releaseClaim(el) { await api('POST', `/api/projects/${curProject()}/claims/clear`, { file: el.dataset.file }).catch(fail); await refreshProject(); },
-  async deleteProject() { const pid = curProject(); if (!await confirmBox('Remove this project?', 'Its board is archived in the data folder; your repo is not touched.', 'Remove', true)) return; await api('DELETE', `/api/projects/${pid}`); location.hash = '#/'; poll(); },
+  async deleteProject() {
+    const pid = curProject(), p = projById(pid); if (!p) return;
+    const ask = confirmBox(`Remove ${p.name}?`, `Its ${p.counts.tasks} task${p.counts.tasks === 1 ? '' : 's'}, directives, systems and bugs leave Dandori. The board is archived in the data folder; the repository is not touched.<br><br><label>Type <b>${esc(p.name)}</b> to confirm<br><input id="rmName" autocomplete="off" style="width:100%;margin-top:4px"></label>`, 'Remove project', true);
+    const yes = $('#cYes'), inp = $('#rmName'); yes.disabled = true; inp.addEventListener('input', () => { yes.disabled = inp.value.trim() !== p.name; }); inp.focus();
+    if (!await ask) return; try { await api('DELETE', `/api/projects/${pid}`); delete S.projDraft[pid]; toast(`${p.name} removed`); location.hash = '#/'; poll(); } catch (e) { fail(e); }
+  },
   async clearInbox(el) { await api('DELETE', `/api/sessions/${el.dataset.sid}/inbox`); closeModal(); poll(); },
   interrupt() { api('POST', `/api/runs/${drawerRun}/interrupt`).catch(fail); },
   async stopRun() { if (await confirmBox('Stop this agent?', 'Ends its process. You can resume it by sending another message.', 'Stop', true)) api('POST', `/api/runs/${drawerRun}/stop`).catch(fail); },
@@ -2423,6 +2578,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.name === 'permissionMode' && $('#launchRisk')) $('#launchRisk').hidden = el.value !== 'bypassPermissions';
+  if (el.id === 'setCat') { location.hash = '#/settings/' + el.value; return; }
   if (el.dataset.set) return saveSetting(el.dataset.set, el.type === 'checkbox' ? el.checked : el.dataset.num ? Number(el.value) : el.value);
   if (el.dataset.act === 'taskSystem') { S.taskSystem = el.value; render(true); }
   if (el.dataset.act === 'taskAgent') { S.taskAgent = el.value; render(true); }
@@ -2437,7 +2594,7 @@ document.addEventListener('change', e => {
   }
   if (el.dataset.actChange === 'connectorToggle') {
     el.disabled = true;
-    api('POST', '/api/remote/connector/enable', { on: el.checked }).then(r => { cs = r; toast(r.enabled ? 'Claude connector on' : 'Claude connector off'); render(true); }).catch(e => { fail(e); loadConnector(true); });
+    api('POST', '/api/remote/connector/enable', { on: el.checked }).then(r => { cs = r; toast(r.enabled ? 'Claude connector on' : 'Claude connector off'); connectorHide(); render(true); }).catch(e => { fail(e); loadConnector(true); });
     return;
   }
   if (el.dataset.actChange === 'remoteToggle') {
@@ -2470,14 +2627,14 @@ document.addEventListener('change', e => {
     const run = C.data?.run; if (!run) return;
     const box = el.closest('.strip, .csform') || document;
     const body = { permissionMode: box.querySelector('#cperm').value, readOnly: box.querySelector('#cro').checked };
-    confirmBox('Change permissions?', `This restarts the agent with <b>${esc(body.permissionMode)}${body.readOnly ? ', read-only' : ''}</b>. Its conversation is kept; anything it is doing right now stops.`, 'Restart with these').then(ok => {
+    confirmBox('Change permissions?', permChangeText(body), body.permissionMode === 'bypassPermissions' ? 'Restart without checks' : 'Restart with these', body.permissionMode === 'bypassPermissions').then(ok => {
       if (!ok) { drawChatChrome(); refreshChatSettings(true); return; }
       api('POST', `/api/runs/${run.id}/reconfigure`, body).then(() => { toast('Permissions changed — send a message to continue'); chatFetch(false); }).catch(fail);
     });
   }
   if (el.id === 'dperm' || el.id === 'dro') {
     const body = { permissionMode: $('#dperm').value, readOnly: $('#dro').checked };
-    confirmBox('Change permissions?', `This restarts the agent with <b>${esc(body.permissionMode)}${body.readOnly ? ', read-only' : ''}</b>. Its conversation is kept; anything it is doing right now stops.`, 'Restart with these').then(ok => {
+    confirmBox('Change permissions?', permChangeText(body), body.permissionMode === 'bypassPermissions' ? 'Restart without checks' : 'Restart with these', body.permissionMode === 'bypassPermissions').then(ok => {
       if (!ok) return refreshDrawer();
       api('POST', `/api/runs/${drawerRun}/reconfigure`, body).then(() => { toast('Permissions changed — send a message to continue'); refreshDrawer(); }).catch(fail);
     });
@@ -2514,12 +2671,12 @@ document.addEventListener('submit', async e => {
         break;
       }
       case 'addProject': { const p = await api('POST', '/api/projects', v); closeModal(); discoverCache = null; await poll(); location.hash = `#/p/${p.id}`; toast('Project added'); break; }
-      case 'projectSettings': await api('PATCH', `/api/projects/${pid}`, { ...v, extraRoots: v.extraRoots.split(/\r?\n/).map(s => s.trim()).filter(Boolean) }); toast('Saved'); await loadProject(pid, true); await poll(); render(true); break;
+      case 'projectSettings': await api('PATCH', `/api/projects/${pid}`, { ...v, extraRoots: v.extraRoots.split(/\r?\n/).map(s => s.trim()).filter(Boolean) }); delete S.projDraft[pid]; delete S.projCheck[pid]; toast('Saved'); await loadProject(pid, true); await poll(); render(true); break;
       case 'item': {
         const kind = f.dataset.kind; const id = f.dataset.id;
         if (kind === 'system') v.dependsOn = [...f.querySelector('[name=dependsOn]').selectedOptions].map(o => o.value);
         if (kind === 'task') { v.commits = v.commits.split(/[\s,]+/).filter(Boolean); v.estimate = Number(v.estimate); }
-        for (const k of ['parentId', 'systemId', 'directiveId', 'assignee', 'taskId']) if (k in v && v[k] === '') v[k] = null;
+        for (const k of ['parentId', 'systemId', 'directiveId', 'assignee', 'taskId', 'supersededBy']) if (k in v && v[k] === '') v[k] = null;
         // accepting work that never reached Tested needs a reason (the server refuses it otherwise)
         const was = kind === 'task' && id && S.proj[pid].board.tasks.find(t => t.id === id);
         if (was && v.stage === 'validated' && was.stage !== 'validated' && was.stage !== 'tested') { v.exemption = await askExemption(was); if (!v.exemption) return; }
@@ -2573,7 +2730,7 @@ document.addEventListener('drop', async e => {
 
 $('#addProj').onclick = () => projectModal();
 $('#launchBtn').onclick = () => launchModal({ projectId: curProject() }).catch(fail);
-function afterRender() { if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); const tabs = $('#view .tabs'), onTab = tabs && tabs.querySelector('a.on'); if (onTab) { const r = onTab.getBoundingClientRect(), tr = tabs.getBoundingClientRect(); if (r.right > tr.right || r.left < tr.left) tabs.scrollLeft += r.left - tr.left - 12; } if (isChatView()) openChat(chatSid()); }
+function afterRender() { if (S.route.view === 'settings') filterSettings(); if (typeof recAfter === 'function') recAfter(); if (S.flash) setTimeout(() => S.flash = null, 1700); syncAnimations(); const tabs = $('#view .tabs'), onTab = tabs && tabs.querySelector('a.on'); if (onTab) { const r = onTab.getBoundingClientRect(), tr = tabs.getBoundingClientRect(); if (r.right > tr.right || r.left < tr.left) tabs.scrollLeft += r.left - tr.left - 12; } if (isChatView()) openChat(chatSid()); }
 // The view is rebuilt as timers tick, which would restart every looping animation from zero.
 // Pinning each infinite animation to the shared document clock makes rebuilt elements continue
 // exactly where the old ones were, so loops stay smooth.
