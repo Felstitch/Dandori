@@ -246,3 +246,37 @@ test('rename_agent: a lead renames its own team agent, keeping the call-sign; ot
   assert.match(r.error, /not on your team/);
   assert.match((await lead.tool('rename_agent', { agent: m.name, name: '' }, me)).error, /new name/);
 });
+
+// ---------- T67: the kill switch holds the lead's automation; undelivered notices are kept ----------
+test('while the kill switch is held, the lead tick starts no fresh session and sends the lead nothing', async () => {
+  const f = fakeCtx(); const sent = [];
+  f.ctx.runner.send = async (id, text) => { sent.push([id, text]); return {}; };
+  // a heavy, idle team agent that would be swapped for a fresh session
+  f.runs.push({ id: 'run-m', sessionId: 'sess-m', projectId: 'p1', alive: true, busy: false, name: 'DEMO-01', startedAt: 1, cwd: os.tmpdir() });
+  f.g.leads.p1.team = [{ runId: 'run-m', sessionId: 'sess-m', name: 'DEMO-01', renamed: true, taskId: null, cwd: os.tmpdir(), startedAt: 1, lastState: 'idle' }];
+  f.ctx.liveAgents = () => [{ sessionId: 'sess-m', state: 'idle', health: { suggestFresh: true } }];
+  f.ctx.agents.handoffBrief = () => 'brief';
+  f.g.halt = { at: Date.now(), runs: [], sessions: [] };
+  lead.attach(f.ctx);
+  lead._test.tell('p1', 'An agent has completed it\'s task. (DEMO-01)', true);
+  lead._test.tick(); await new Promise(r => setTimeout(r, 20));
+  assert.strictEqual(f.starts.length, 0, 'no fresh session while held');
+  assert.deepStrictEqual(sent, [], 'nothing sent to the lead while held');
+  // released: the queued notice is delivered and the heavy agent gets its fresh session
+  delete f.g.halt;
+  lead._test.tick(); await new Promise(r => setTimeout(r, 20));
+  assert.deepStrictEqual(sent.map(x => x[1]), ['An agent has completed it\'s task. (DEMO-01)']);
+  assert.strictEqual(f.starts.length, 1);
+});
+
+test('a notice the lead could not be sent is queued again, not lost', async () => {
+  const f = fakeCtx(); let fail = true; const sent = [];
+  f.ctx.runner.send = async (id, text) => { if (fail) throw new Error('host down'); sent.push(text); return {}; };
+  lead.attach(f.ctx);
+  const err = console.error; console.error = () => {};
+  try { lead._test.tell('p1', 'An agent has completed it\'s task. (DEMO-02)', true); await new Promise(r => setTimeout(r, 20)); }
+  finally { console.error = err; }
+  assert.deepStrictEqual(lead._test.queue.p1.lines, ['An agent has completed it\'s task. (DEMO-02)']);
+  fail = false; lead._test.tell('p1', 'An agent has completed it\'s task. (DEMO-03)', true); await new Promise(r => setTimeout(r, 20));
+  assert.deepStrictEqual(sent, ['An agent has completed it\'s task. (DEMO-02)\nAn agent has completed it\'s task. (DEMO-03)']);
+});
