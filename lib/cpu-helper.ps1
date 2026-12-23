@@ -5,7 +5,8 @@
 #   limit <percent>      CPU cap for each agent tree, percent of the whole PC; 0 removes the cap
 #   autokill <seconds>   kill what an agent left running this long after its own process ended; 0 = off
 #   roots <pid,...>      agent processes; they and everything they start are tracked
-#   kill <pid>           kill everything the agent with this root process started (not the root itself), for 10 s
+#   kill <pid>           kill everything the agent with this root process started (not the root itself), for 10 s;
+#                        also after the root has ended (its start time is remembered from when it was tracked)
 #   killall              kill every tracked process and every agent root, for 10 s (the kill switch)
 # Every 2 s it prints one JSON line: {"cpu","procs","jobs","limit","failed","owned","orphans","killed"}.
 #
@@ -44,6 +45,7 @@ public static class DandoriCpu {
   static HashSet<int> roots = new HashSet<int>(); static HashSet<int> protect = new HashSet<int>();
   static Dictionary<int, Own> owned = new Dictionary<int, Own>();
   static Dictionary<string, long> goneAt = new Dictionary<string, long>(); static Dictionary<string, long> killUntil = new Dictionary<string, long>(); static long killAllUntil = 0;
+  static Dictionary<int, long> rootSeen = new Dictionary<int, long>(); // root pid -> start time, kept while it owns processes
   static List<IntPtr> jobs = new List<IntPtr>(); static Dictionary<int, long> done = new Dictionary<int, long>(); static Dictionary<int, long> skip = new Dictionary<int, long>();
   static long lastT = 0, lastCpu = 0, lastSave = 0; static int killed = 0, tickNo = 0; static bool dirty = false;
 
@@ -58,7 +60,7 @@ public static class DandoriCpu {
       else if (cmd == "limit") { int v; if (int.TryParse(arg, out v)) { limit = Math.Max(0, Math.Min(100, v)); ApplyRates(); } }
       else if (cmd == "autokill") { int v; if (int.TryParse(arg, out v)) autokillTicks = Math.Max(0, v) * 10000000L; }
       else if (cmd == "roots") { roots = new HashSet<int>(Pids(arg)); }
-      else if (cmd == "kill") { foreach (var p in Pids(arg)) { long c = RootCreated(p); killUntil[p + ":" + c] = now + 10 * 10000000L; } }
+      else if (cmd == "kill") { foreach (var p in Pids(arg)) { long c = RootCreated(p); long seen; if (rootSeen.TryGetValue(p, out seen) && seen != c) c = seen; if (c != 0) killUntil[p + ":" + c] = now + 10 * 10000000L; } }
       else if (cmd == "killall") { killAllUntil = now + 10 * 10000000L; }
     }
   }
@@ -100,7 +102,7 @@ public static class DandoriCpu {
 
       // walk down from every agent root and from everything already owned (a process keeps its owner after its parent ends)
       var queue = new Queue<int>(); var created = new Dictionary<int, long>(); var owner = new Dictionary<int, Own>();
-      foreach (var r in roots) if (alive.Contains(r)) { long c = RootCreated(r); if (c == 0) continue; created[r] = c; owner[r] = new Own { Created = c, Root = r, RootCreated = c }; queue.Enqueue(r); }
+      foreach (var r in roots) if (alive.Contains(r)) { long c = RootCreated(r); if (c == 0) continue; created[r] = c; rootSeen[r] = c; owner[r] = new Own { Created = c, Root = r, RootCreated = c }; queue.Enqueue(r); }
       foreach (var kv in owned) if (!owner.ContainsKey(kv.Key)) { created[kv.Key] = kv.Value.Created; owner[kv.Key] = kv.Value; queue.Enqueue(kv.Key); }
       var seen = new HashSet<int>();
       while (queue.Count > 0) {
@@ -115,6 +117,9 @@ public static class DandoriCpu {
           owned[c] = no; owner[c] = no; created[c] = cc; dirty = true; queue.Enqueue(c);
         }
       }
+      // a stop can arrive after its root has ended: keep the start time of every root that still owns processes
+      var owning = new HashSet<int>(); foreach (var kv in owned.Values) owning.Add(kv.Root);
+      foreach (var k in new List<int>(rootSeen.Keys)) if (!roots.Contains(k) && !owning.Contains(k)) rootSeen.Remove(k);
       // root processes themselves are tracked through roots, not through owned
       foreach (var r in roots) if (owned.ContainsKey(r) && owned[r].Root == r) owned.Remove(r);
 
