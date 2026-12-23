@@ -23,11 +23,13 @@ function post(p, body, method = 'POST') {
 }
 
 let mcp;
-test('off by default: no listener', async () => { const s = await C.status(); assert.strictEqual(s.enabled, false); assert.strictEqual(s.url, null); await assert.rejects(post('/mcp/x', {})); });
+test('off by default: no listener', async () => { const s = await C.status(); assert.strictEqual(s.enabled, false); assert.strictEqual(s.maskedUrl, null); await assert.rejects(C.reveal()); await assert.rejects(post('/mcp/x', {})); });
 test('enabling makes a secret address on the funnel port', async () => {
-  const s = await C.enable(true);
+  const on = await C.enable(true); const s = await C.reveal();
   assert.match(s.url, /^https:\/\/pc\.example\.ts\.net:10000\/mcp\/[A-Za-z0-9_-]{32}$/);
-  mcp = new URL(s.url).pathname;
+  mcp = new URL(s.url).pathname; const secret = mcp.slice(5);
+  // neither enabling nor the status carries the secret, only the public host and a masked address
+  for (const r of [on, await C.status()]) { assert.ok(!JSON.stringify(r).includes(secret)); assert.strictEqual(r.host, 'pc.example.ts.net:10000'); assert.match(r.maskedUrl, /\/mcp\/•+$/); }
   assert.ok(!JSON.stringify(fs.readdirSync(dir)).includes('state'));
 });
 test('wrong or missing secret: bare 404', async () => {
@@ -66,8 +68,18 @@ test('board tools pass through; every call is logged', async () => {
   assert.strictEqual(r.body.result.isError, false); assert.strictEqual(toolCalls.at(-1).tool, 'create_task');
   const log = (await C.status()).log; assert.ok(log.length >= 4); assert.strictEqual(log[0].tool, 'create_task'); assert.strictEqual(log[0].text, 'Harbour tax');
 });
+test('the call log never stores the address, even when a call contains it', async () => {
+  await post(mcp, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'log', arguments: { project: 'trade', text: `my address is https://pc.example.ts.net:10000${mcp}` } } });
+  assert.ok(!fs.readFileSync(path.join(dir, 'connector-log.json'), 'utf8').includes(mcp.slice(5)));
+  assert.match((await C.status()).log[0].text, /\[hidden\]/);
+});
+test('a rotation that cannot be saved fails and keeps the old address', async () => {
+  const w = fs.writeFileSync; fs.writeFileSync = () => { throw new Error('disk full'); };
+  try { await assert.rejects(C.rotate(), /disk full/); } finally { fs.writeFileSync = w; }
+  assert.strictEqual((await post(mcp, { jsonrpc: '2.0', id: 8, method: 'ping' })).status, 200);
+});
 test('rotating the secret cuts off the old address', async () => {
-  const s = await C.rotate(); const fresh = new URL(s.url).pathname; assert.notStrictEqual(fresh, mcp);
+  const r = await C.rotate(); assert.strictEqual(r.rotated, true); const s = await C.reveal(); assert.ok(!JSON.stringify(r).includes(new URL(s.url).pathname.slice(5))); const fresh = new URL(s.url).pathname; assert.notStrictEqual(fresh, mcp);
   assert.strictEqual((await post(mcp, { jsonrpc: '2.0', id: 8, method: 'ping' })).status, 404);
   assert.strictEqual((await post(fresh, { jsonrpc: '2.0', id: 8, method: 'ping' })).status, 200);
   mcp = fresh;

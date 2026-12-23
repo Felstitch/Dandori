@@ -941,6 +941,7 @@ route('DELETE', '/api/remote/devices/:id', ({ id }) => { remote.revoke(id); retu
 route('GET', '/api/remote/connector', () => connector.status());
 route('POST', '/api/remote/connector/enable', (q, b) => connector.enable(!!b.on));
 route('POST', '/api/remote/connector/rotate', () => connector.rotate());
+route('POST', '/api/remote/connector/reveal', () => connector.reveal()); // the only response that carries the secret address
 
 const MIME = { '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => handleRequest(req, res).catch(e => { console.error('request failed:', e && e.message); try { if (!res.headersSent) res.writeHead(500); res.end(); } catch {} }));
