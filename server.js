@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const PORT = Number(process.env.PORT) || 4317;
 process.env.PORT = String(PORT);
@@ -26,32 +26,13 @@ const connector = require('./lib/connector');
 const cpulimit = require('./lib/cpulimit');
 const halt = require('./lib/halt');
 const updater = require('./lib/update');
+const prods = require('./lib/prods');
 const APP_VERSION = require('./package.json').version;
 const plugins = {}; // feature modules, loaded near the end of this file
 
-// ---------------- app settings (desktop app behaviour, notifications, usage meter) ----------------
-const APP_DEFAULTS = {
-  closeToTray: true, launchAtStartup: false, startHidden: true, ideMode: false, updateCheck: true,
-  notify: { enabled: true, onlyWhenAway: true, needsYou: true, finished: true, problems: true, usage: true, sound: true },
-  usage: { show: true, refreshMin: 5 },
-  agentDefaults: { effort: '', ultracode: false },
-  cpu: { on: true, limit: 50, cleanup: true }, // agent CPU limit (lib/cpulimit.js): share of the whole PC for all agents together
-};
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-function appSettings() {
-  const s = G().appSettings || {};
-  return { ...APP_DEFAULTS, ...s, notify: { ...APP_DEFAULTS.notify, ...(s.notify || {}) }, usage: { ...APP_DEFAULTS.usage, ...(s.usage || {}) }, agentDefaults: { ...APP_DEFAULTS.agentDefaults, ...(s.agentDefaults || {}) }, cpu: { ...APP_DEFAULTS.cpu, ...(s.cpu || {}) }, suggestions: G().suggestions !== false };
-}
-function saveAppSettings(b) {
-  const cur = appSettings(); const pick = (src, def) => Object.fromEntries(Object.keys(def).filter(k => src && src[k] !== undefined).map(k => [k, typeof def[k] === 'number' ? Math.max(1, Math.min(60, Number(src[k]) || def[k])) : !!src[k]]));
-  const next = { ...cur, ...pick(b, { closeToTray: true, launchAtStartup: true, startHidden: true, ideMode: true, updateCheck: true }),
-    notify: { ...cur.notify, ...pick(b.notify, APP_DEFAULTS.notify) }, usage: { ...cur.usage, ...pick(b.usage, APP_DEFAULTS.usage) },
-    agentDefaults: { ...cur.agentDefaults, ...(b.agentDefaults && b.agentDefaults.effort !== undefined ? { effort: EFFORTS.includes(b.agentDefaults.effort) ? b.agentDefaults.effort : '' } : {}), ...(b.agentDefaults && b.agentDefaults.ultracode !== undefined ? { ultracode: !!b.agentDefaults.ultracode } : {}) } };
-  if (b.cpu) next.cpu = { on: b.cpu.on !== undefined ? !!b.cpu.on : cur.cpu.on, limit: b.cpu.limit !== undefined ? cpulimit.clampLimit(b.cpu.limit) : cur.cpu.limit, cleanup: b.cpu.cleanup !== undefined ? !!b.cpu.cleanup : cur.cpu.cleanup !== false };
-  delete next.suggestions; G().appSettings = next;
-  if (b.suggestions !== undefined) G().suggestions = !!b.suggestions;
-  store.saveGlobal(); if (b.cpu) setTimeout(() => cpulimit.sync(), 0); return appSettings();
-}
+// ---------------- app settings (lib/settings.js) ----------------
+const settings = require('./lib/settings'); const { appSettings } = settings;
+const saveAppSettings = b => { const r = settings.saveAppSettings(b, { clampLimit: cpulimit.clampLimit }); if (b.cpu) setTimeout(() => cpulimit.sync(), 0); return r; };
 const usageNow = () => appSettings().usage.show ? usage.get(appSettings().usage.refreshMin * 60000) : null;
 
 const PUBLIC = path.join(__dirname, 'public');
@@ -69,14 +50,19 @@ const G = () => store.global;
 const projMeta = id => G().projects.find(p => p.id === id);
 
 // ---------------- helpers ----------------
-function send(res, code, obj) { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); }
-function body(req) {
-  return new Promise((resolve, reject) => {
-    let d = ''; req.on('data', c => { d += c; if (d.length > 60e6) req.destroy(); });
-    req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch (e) { reject(new Error('Bad JSON')); } });
-  });
-}
+const { send, createRouter, htmlPage, serveVendor, servePublic, LOCAL_ORIGIN } = require('./lib/http');
+// End a process and its children (taskkill /T on Windows; SIGTERM elsewhere). Rejects if it could not.
+const killTree = pid => new Promise((resolve, reject) => {
+  if (process.platform === 'win32') execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, err => err ? reject(err) : resolve());
+  else { try { process.kill(pid, 'SIGTERM'); resolve(); } catch (e) { reject(e); } }
+});
+// the user's names for agents (sessionId -> label) and pinned agents (sessionId -> when pinned)
+const notesWith = key => Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n[key]).map(([sid, n]) => [sid, n[key]]));
+const sessionLabels = () => notesWith('label');
 const liveRuns = () => runner.list();
+const byNewest = (x, y) => (y.startedAt || 0) - (x.startedAt || 0);
+// a session's newest run (a resumed agent has several), or null
+const latestRun = sid => liveRuns().filter(r => r.sessionId === sid).sort(byNewest)[0] || null;
 let agentCache = { at: 0, data: [] };
 // "Working on": the task the board says this agent holds now (active stages first, most recently updated),
 // else the task last recorded for it. Agents move between tasks, so this is derived, never stored in the name.
@@ -103,7 +89,7 @@ function liveAgents() {
 function projectSummary(meta) {
   const p = store.getProject(meta.id); const m = store.metrics(p);
   const snap = gitCache[meta.id];
-  return { ...meta, metrics: { completion: m.completion, remaining: m.remaining, etaDays: m.etaDays, counts: m.counts, openBugs: m.openBugs, openDebt: m.openDebt, criticalBugs: m.criticalBugs, velocityPerDay: m.velocityPerDay,
+  return { ...meta, boardError: store.boardProblem(meta.id), metrics: { completion: m.completion, remaining: m.remaining, etaDays: m.etaDays, counts: m.counts, openBugs: m.openBugs, openDebt: m.openDebt, criticalBugs: m.criticalBugs, velocityPerDay: m.velocityPerDay,
       blocked: p.systems.filter(s => m.systems[s.id].blockedBy.length).map(s => ({ id: s.id, name: s.name, by: m.systems[s.id].blockedBy.map(x => p.systems.find(y => y.id === x)?.name || x) })) },
     counts: { directives: p.directives.length, systems: p.systems.length, tasks: p.tasks.length },
     git: snap && !snap.error ? { at: snap.at, baseConflicts: snap.conflicts.filter(c => c.a === snap.base).length, unchecked: snap.checks.failed.length, conflicts: snap.conflicts.length, overlaps: snap.overlaps.length, worktrees: snap.worktrees.length, base: snap.base } : snap ? { error: snap.error } : null };
@@ -122,7 +108,7 @@ const seenLast = new Map(); let attnCache = { at: 0, data: null };
 function attentionFull() {
   if (attnCache.data && Date.now() - attnCache.at < 1000) return attnCache.data;
   const now = Date.now(); const seen = (G().attnSeen ||= {}); const acked = (G().attnAcked ||= {});
-  const notices = attn.build({ now, live: liveAgents(), isAssistant: isAssistantSession, runs: runList(), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])),
+  const notices = attn.build({ now, live: liveAgents(), isAssistant: isAssistantSession, runs: runList(), labels: sessionLabels(),
     projects: G().projects.map(meta => { const board = store.getProject(meta.id); return { meta, board, metrics: store.metrics(board), snap: gitCache[meta.id], tests: testsOf(meta.id) }; }),
     budgetRows: Object.values(budgetNow()).flatMap(a => a.rows.filter(r => r.paused).map(r => ({ rowId: r.rowId, liftAt: r.liftAt, text: budget.refusal({ ...a, rows: [r], liftAt: r.liftAt }) }))),
     usage: usageNow(), setup: { claude: runner.status() } });
@@ -137,26 +123,8 @@ function attentionFull() {
 // the feed other parts use (the desktop app, the Assistant, notifications): open items, without their members
 const attention = () => attentionFull().items.filter(i => !i.acked).map(({ members, ...i }) => i);
 
-// ---------------- task brief ----------------
-function taskBrief(projectId, taskId) {
-  const meta = projMeta(projectId); const p = store.getProject(projectId);
-  const t = p.tasks.find(x => x.id === taskId); if (!t) throw new Error('No such task');
-  const s = p.systems.find(x => x.id === t.systemId);
-  const d = s && p.directives.find(x => x.id === s.directiveId);
-  const master = d && d.parentId ? p.directives.find(x => x.id === d.parentId) : null;
-  const deps = s ? (s.dependsOn || []).map(id => p.systems.find(x => x.id === id)).filter(Boolean) : [];
-  const m = store.metrics(p);
-  const issues = p.issues.filter(i => i.status === 'open' && (i.taskId === t.id || (s && i.systemId === s.id)));
-  const L = [`# Task ${t.id}: ${t.title}`, '', t.description || '(no description)', ''];
-  if (s) L.push(`## System: ${s.name} (${s.id})`, s.description || '', `Completion ${Math.round(m.systems[s.id].completion * 100)}%.`, '');
-  if (deps.length) L.push('## Depends on', ...deps.map(x => `- ${x.name} (${x.id}) — ${Math.round(m.systems[x.id].completion * 100)}% complete${m.systems[x.id].completion < 0.6 ? ' ⚠ not finished; build against its intended interface' : ''}`), '');
-  if (master) L.push(`## Master directive: ${master.title}`, '');
-  if (d) L.push(`## Directive: ${d.title}`, (d.body || '').slice(0, 2500), '');
-  if (issues.length) L.push('## Open bugs/debt in this area', ...issues.map(i => `- ${i.id} [${i.kind}/${i.severity}] ${i.title}`), '');
-  if (t.notes) L.push('## Notes so far', t.notes, '');
-  L.push('## How to work', `- Commit with "${t.id}: ..." in the message.`, '- Use the dandori tools: update_task as you reach implemented / tested; report_issue for anything broken you notice; claim_files before editing shared files.', '- When done, summarise what changed, how it was tested, and anything left for the user to validate.');
-  return L.join('\n');
-}
+// ---------------- task brief and board tools (lib/board-tools.js) ----------------
+const boardTools = require('./lib/board-tools'); const { taskBrief } = boardTools;
 
 // ---------------- tests ----------------
 const testPids = new Set(); // test runs started from the Pipeline page; under the agent CPU limit too
@@ -227,55 +195,9 @@ async function agentTool({ tool, args = {}, agent, project, cwd }) {
   if (args.project && !pid) return { error: `No project matches "${args.project}". Projects: ${G().projects.map(p => `${p.name} (${p.id})`).join(', ')}` };
   if (tool === 'inbox') { const msgs = store.takeInbox(me).concat(run ? store.takeInbox(run.id) : []); return msgs.length ? msgs.map(m => `- ${m.text}`).join('\n') : 'No messages.'; }
   if (!pid) return { error: `This folder (${cwd}) isn't part of any Dandori project. Ask the user to add it on the dashboard.` };
-  const p = store.getProject(pid); const meta = projMeta(pid); const by = run ? run.name : me.slice(0, 8);
-  const m = store.metrics(p);
-  switch (tool) {
-    case 'overview': {
-      const snap = gitCache[pid];
-      return {
-        project: meta.name, root: meta.root, completion: Math.round(m.completion * 100) + '%', remainingHours: Math.round(m.remaining), tasks: m.counts,
-        directives: p.directives.map(d => ({ id: d.id, title: d.title, parent: d.parentId, status: d.status })),
-        systems: p.systems.map(s => ({ id: s.id, name: s.name, completion: Math.round(m.systems[s.id].completion * 100) + '%', dependsOn: s.dependsOn, blockedBy: m.systems[s.id].blockedBy })),
-        openIssues: p.issues.filter(i => i.status === 'open').map(i => `${i.id} [${i.kind}/${i.severity}] ${i.title}`),
-        mergeConflicts: snap && !snap.error ? snap.conflicts : 'unknown',
-        fileClaims: G().fileClaims[pid] || {},
-      };
-    }
-    case 'list_tasks': return p.tasks.filter(t => (!args.stage || t.stage === args.stage) && (!args.systemId || t.systemId === args.systemId) && (!args.mine || t.assignee === me))
-      .map(t => ({ id: t.id, title: t.title, stage: t.stage, system: t.systemId, assignee: t.assignee, estimate: t.estimate }));
-    case 'get_item': { const f = store.findItem(p, args.id); if (!f) return { error: 'No such item' }; return f.kind === 'task' ? taskBrief(pid, args.id) + '\n\n' + JSON.stringify(f.item, null, 1) : f.item; }
-    case 'claim_task': {
-      const t = p.tasks.find(x => x.id === args.id); if (!t) return { error: 'No such task' };
-      if (t.assignee && t.assignee !== me && liveAgents().some(a => a.sessionId === t.assignee)) return { error: `${t.id} is already assigned to a running agent (${t.assignee}). Pick another task.` };
-      G().sessionNotes[me] = { ...(G().sessionNotes[me] || {}), taskId: t.id }; store.saveGlobal();
-      return store.updateItem(pid, t.id, { assignee: me, stage: t.stage === 'todo' ? 'in_progress' : t.stage }, by);
-    }
-    case 'update_task': {
-      if (args.stage === 'validated') return { error: 'Only the user can mark a task validated.' };
-      return store.updateItem(pid, args.id, { stage: args.stage, appendNote: args.note, addCommits: args.commits, estimate: args.estimate }, by);
-    }
-    case 'create_task': return store.createItem(pid, 'task', { title: args.title, description: args.description, systemId: args.systemId, estimate: args.estimate ?? 2 }, by);
-    case 'report_issue': return store.createItem(pid, 'issue', { kind: args.kind, severity: args.severity || 'medium', title: args.title, body: args.body, systemId: args.systemId, files: args.files || [] }, by);
-    case 'resolve_issue': return store.updateItem(pid, args.id, { status: args.status || 'fixed', appendNote: args.note }, by);
-    case 'add_system': return store.createItem(pid, 'system', { name: args.name, description: args.description, directiveId: args.directiveId, dependsOn: args.dependsOn || [] }, by);
-    case 'add_directive': return store.createItem(pid, 'directive', { title: args.title, body: args.body, parentId: args.parentId || null }, by);
-    case 'claim_files': {
-      const claims = (G().fileClaims[pid] ||= {}); const live = new Set(liveAgents().map(a => a.sessionId)); const taken = [];
-      for (const f of args.files || []) {
-        const key = f.replace(/\\/g, '/'); const c = claims[key];
-        if (c && c.by !== me && live.has(c.by)) taken.push(`${key} (claimed by ${c.name}: ${c.note || 'no note'})`);
-        else claims[key] = { by: me, name: by, at: Date.now(), note: args.note || '' };
-      }
-      store.saveGlobal();
-      return taken.length ? { claimed: (args.files || []).length - taken.length, alreadyClaimed: taken } : 'All files claimed.';
-    }
-    case 'release_files': {
-      const claims = G().fileClaims[pid] || {};
-      for (const [k, c] of Object.entries(claims)) if (c.by === me && (!args.files || args.files.map(f => f.replace(/\\/g, '/')).includes(k))) delete claims[k];
-      store.saveGlobal(); return 'Released.';
-    }
-    case 'log': { const text = String(args.text == null ? '' : args.text).trim(); if (!text) return { error: 'Give the log line some text.' }; store.logEvent(p, 'agent.log', text, by); store.saveProject(p); return 'Logged.'; }
-  }
+  const by = run ? run.name : me.slice(0, 8);
+  const r = boardTools.boardTool(tool, args, { pid, me, by }, { isLive: sid => liveAgents().some(a => a.sessionId === sid), gitSnap: id => gitCache[id] });
+  if (r !== undefined) return r;
   return { error: 'Unknown tool ' + tool };
 }
 
@@ -309,8 +231,7 @@ async function discover() {
 }
 
 // ---------------- router ----------------
-const routes = [];
-const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
+const { route, dispatch } = createRouter();
 
 // /api/state is polled every 2.5 s by every open page (phones included), so it carries what the pages use rather
 // than everything: the open attention items (groups without their members; #/attention loads those) with their
@@ -326,7 +247,7 @@ function stateRuns() {
   const keep = new Set([...all.filter(r => r.alive), ...ended.slice(0, 30), ...ended.filter(r => pins.includes(r.sessionId))]);
   return all.filter(r => keep.has(r)).map(r => r.lastLog && r.lastLog.text && r.lastLog.text.length > 300 ? { ...r, lastLog: { ...r.lastLog, text: r.lastLog.text.slice(0, 300) } } : r);
 }
-route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.label).map(([sid, n]) => [sid, n.label])), pins: Object.fromEntries(Object.entries(G().sessionNotes || {}).filter(([, n]) => n && n.pinned).map(([sid, n]) => [sid, n.pinned])), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, stopAsked: G().stopAsked || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), halt: halt.view(G), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
+route('GET', '/api/state', (q, b, u, req) => ({ version: APP_VERSION, update: updater.status(APP_VERSION, appSettings().updateCheck !== false), labels: sessionLabels(), pins: notesWith('pinned'), client: { remote: !!req.remote, device: req.device ? req.device.name : null }, assistant: Object.keys(assistantList()), settings: { suggestions: G().suggestions !== false }, app: appSettings(), usage: usageNow(), prods: G().prods || {}, stopAsked: G().stopAsked || {}, refill: G().refill || {}, budget: budgetView(), cpu: cpulimit.status(), halt: halt.view(G), projects: G().projects.map(projectSummary), agents: agentList(), runs: stateRuns(), assistantCurrent: assistantStore().current || null, ...stateAttention(), setup: setupStatus(), now: Date.now() }));
 route('GET', '/api/agents', () => ({ agents: agentList(), now: Date.now() }));
 route('GET', '/api/discover', () => discover());
 const FOLDER_OK = ['ok', 'none', 'notgit'];
@@ -503,7 +424,7 @@ route('GET', '/api/efficiency', (q, b, url) => {
   });
   // all time starts at the first board record, which can be older than the first recorded session
   if (sp.get('all') === '1') for (const p of projects) for (const t of p.board.tasks) for (const h of t.history || []) if (h.at && h.at < from) from = dayStart(agents.localDay(h.at));
-  let samples = []; try { samples = fs.readFileSync(HIST_FILE, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+  const samples = usageHistory.samples();
   const inRange = d => dayStart(d.day) >= from && dayStart(d.day) < to;
   const allowance = budget.history(samples, { days: Math.ceil((Date.now() - from) / 86400000) + 1 }).map(r => ({ row: r.row, label: r.label, used: r.days.filter(inRange).reduce((a, d) => a + d.used, 0) }));
   return efficiency.compute({ projects, sessions: agents.history().filter(h => !isAssistantSession(h.sessionId)), from, to, dayStart, allowance, allProjects: !pid });
@@ -511,7 +432,7 @@ route('GET', '/api/efficiency', (q, b, url) => {
 route('POST', '/api/sessions/:sid/project', async ({ sid }, b) => {
   if (b.projectId && !G().projects.some(p => p.id === b.projectId)) throw new Error('No such project');
   // An agent Dandori runs carries its project in its run (board tools, board prompt): move the run too.
-  const run = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
+  const run = latestRun(sid);
   if (run && (run.projectId || null) !== (b.projectId || null)) {
     if (run.alive && run.busy) throw new Error('This agent is working. Wait for it to finish its step, or interrupt it, then move it.');
     const lead = Object.entries(G().leads || {}).find(([, L]) => L && (L.sessionId === sid || (L.team || []).some(m => m.sessionId === sid)));
@@ -550,7 +471,7 @@ async function deliverMessage(sid, b) {
   if (!b.text && !images.length) throw new Error('Empty message');
   // Dashboard-launched agent: send directly, or resume it if its process has ended.
   const runsFor = liveRuns().filter(r => r.sessionId === sid);
-  const run = runsFor.find(r => r.alive) || runsFor.sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
+  const run = runsFor.find(r => r.alive) || runsFor.sort(byNewest)[0];
   if (run) { const r = await runner.send(run.id, b.text || '', images, { bypass: !!b.overBudget }); agentCache.at = 0; return { delivered: run.alive ? 'now' : 'resumed', runId: r.id }; }
   // A conversation that isn't running anywhere (e.g. a Claude app session after the app closed):
   // continue it here, in the agent host, from where it left off.
@@ -585,7 +506,7 @@ route('POST', '/api/sessions/:sid/takeover', async ({ sid }) => {
   if (a.state === 'working') throw new Error('It is working right now. Wait until it is idle, so its current step is not cut off.');
   if (!a.pid || a.pid === process.pid) throw new Error('Could not find its process.');
   const info = agents.sessionInfo(sid); if (!info || !info.cwd || !fs.existsSync(info.cwd)) throw new Error('Its folder or conversation could not be found.');
-  await new Promise(res => process.platform === 'win32' ? require('child_process').execFile('taskkill', ['/pid', String(a.pid), '/T', '/F'], { windowsHide: true }, () => res()) : (() => { try { process.kill(a.pid, 'SIGTERM'); } catch {} res(); })());
+  await killTree(a.pid).catch(e => console.error('Takeover: could not end the app process:', e.message)); // then wait for it to be gone
   for (let i = 0; i < 40; i++) { try { process.kill(a.pid, 0); } catch (e) { if (e.code !== 'EPERM') break; } await new Promise(r => setTimeout(r, 150)); }
   const queued = store.takeInbox(sid); store.saveGlobal();
   const prompt = queued.length ? (queued.length === 1 ? queued[0].text : 'Messages from the user, sent while you were idle:\n' + queued.map(m => '- ' + m.text).join('\n')) : '';
@@ -600,8 +521,7 @@ function retireSession(oldSid, newSid) {
   if (oldRun) return runner.stop(oldRun.id);
   const old = liveAgents().find(a => a.sessionId === oldSid);
   if (old && old.pid && old.pid !== process.pid) {
-    if (process.platform === 'win32') require('child_process').execFile('taskkill', ['/pid', String(old.pid), '/T', '/F'], { windowsHide: true }, () => {});
-    else try { process.kill(old.pid, 'SIGTERM'); } catch {}
+    killTree(old.pid).catch(e => console.error('Could not end the replaced agent:', e.message));
   }
   agentCache.at = 0;
 }
@@ -613,103 +533,61 @@ route('POST', '/api/sessions/:sid/shutdown', ({ sid }) => {
   if (!a || !a.pid) throw new Error('That agent is not running.');
   if (a.pid === process.pid) throw new Error('Refusing to stop the dashboard itself.');
   cpulimit.killOwned(a.pid); // its background jobs too, not only the process tree taskkill sees
-  const { execFile } = require('child_process');
-  return new Promise((resolve, reject) => {
-    const done = err => { agentCache.at = 0; err ? reject(new Error('Could not stop it: ' + err.message)) : resolve({ ok: true }); };
-    if (process.platform === 'win32') execFile('taskkill', ['/pid', String(a.pid), '/T', '/F'], { windowsHide: true }, done);
-    else { try { process.kill(a.pid, 'SIGTERM'); done(); } catch (e) { done(e); } }
-  });
+  return killTree(a.pid).then(() => ({ ok: true }), err => { throw new Error('Could not stop it: ' + err.message); }).finally(() => { agentCache.at = 0; });
 });
 route('GET', '/api/sessions/:sid/chat', ({ sid }, b, url) => {
   const q = url.searchParams;
   const feed = agents.chatItems(sid, { after: q.get('after'), before: q.get('before') });
-  const runsFor = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0));
+  const runsFor = liveRuns().filter(r => r.sessionId === sid).sort(byNewest);
   return { ...feed, file: undefined, agent: liveAgents().find(a => a.sessionId === sid) || null, run: runsFor.find(r => r.alive) || runsFor[0] || null,
     inbox: (G().inbox[sid] || []).length, hookInstalled: setupStatus().hookInstalled };
 });
 // ---------- auto-prod: nudge idle agents to look for work on the board ----------
-const PROD_TEXT = mins => `[Dandori auto-prod] You've been idle for about ${mins} minutes. Check the project board with the dandori tools: your own in-progress tasks first, then tasks in "todo" (list_tasks), and open bugs. If there is work in this project you can do now, claim it and do it, keeping the board updated as you go. If there is nothing suitable for you, reply with one line that starts with NO_WORK: and the reason, then stop.`;
-function prodState(sid) { return (G().prods ||= {})[sid] || null; }
-function boardVersion(pid) { const p = pid && store.getProject(pid); return p ? p.events.length + ':' + (p.events.slice(-1)[0]?.at || 0) : '0'; }
+// The decisions are in lib/prods.js; this sends the note, logs it and saves the state.
+const prodSending = new Set(); // session ids with a prod being delivered (a tick never sends twice)
+const boardVersionOf = pid => prods.boardVersion(pid && store.getProject(pid));
 function prodTick() {
   if (halt.held(G)) return; // the kill switch is on: nothing wakes agents until the user resumes
-  const prods = G().prods || {}; let dirty = false;
-  for (const [sid, pr] of Object.entries(prods)) {
-    if (!pr.enabled) continue;
-    const run = liveRuns().filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0];
-    if (!run) continue; // only dashboard-launched agents can be woken
-    if (plugins.lead && plugins.lead.prodAllowed && plugins.lead.prodAllowed(sid) === false) continue; // a stopped, paused or retired lead
-    const a = liveAgents().find(x => x.sessionId === sid);
-    if (run.alive && run.busy) continue;
-    if (a && a.state === 'waiting') continue; // it asked you something; don't talk over it
-    if (a && a.state === 'background') continue; // its own background task is still running; its notification wakes it
-    // paused after "NO_WORK" until the board changes
-    if (pr.pausedAt && pr.pausedAt === boardVersion(run.projectId)) continue;
-    if (pr.pausedAt) { pr.pausedAt = null; dirty = true; }
-    const idleSince = Math.max(run.statusSince || 0, a?.lastActivity || 0, pr.lastAt || 0);
-    const mins = Math.max(1, Number(pr.minutes) || 30);
-    if (Date.now() - idleSince < mins * 60000) continue;
-    try { runner.send(run.id, (plugins.lead && plugins.lead.prodText && plugins.lead.prodText(sid, mins)) || PROD_TEXT(mins)).catch(() => {}); pr.lastAt = Date.now(); pr.count = (pr.count || 0) + 1; dirty = true;
-      if (run.projectId) { const p = store.getProject(run.projectId); store.logEvent(p, 'agent.prod', `Auto-prodded ${run.name}`, 'dandori'); store.saveProject(p); }
-    } catch {}
-  }
-  // after a prod, look for the agent's NO_WORK reply and pause until the board changes
-  for (const [sid, pr] of Object.entries(prods)) {
-    if (!pr.enabled || !pr.lastAt || pr.pausedAt) continue;
-    const a = liveAgents().find(x => x.sessionId === sid);
-    const run = liveRuns().find(r => r.sessionId === sid);
-    if (a && a.state !== 'working' && a.lastText && /NO_WORK:/i.test(a.lastText) && (a.lastActivity || 0) >= pr.lastAt) {
-      pr.pausedAt = boardVersion(run?.projectId); pr.pausedReason = a.lastText.replace(/^.*NO_WORK:\s*/is, '').slice(0, 200); dirty = true;
+  const all = G().prods || {}; let dirty = false;
+  const agentOf = sid => liveAgents().find(x => x.sessionId === sid) || null;
+  for (const [sid, pr] of Object.entries(all)) {
+    const run = latestRun(sid); const a = agentOf(sid); const version = run ? boardVersionOf(run.projectId) : '0';
+    const leadAllows = !(plugins.lead && plugins.lead.prodAllowed && plugins.lead.prodAllowed(sid) === false); // a stopped, paused or retired lead
+    const d = prods.due(pr, { run, agent: a, version, leadAllows, inFlight: prodSending.has(sid) });
+    if (d.unpause) { pr.pausedAt = null; dirty = true; } // paused after NO_WORK, and the board has changed since
+    if (d.send) {
+      const mins = prods.minutesOf(pr); prodSending.add(sid);
+      pr.lastAt = Date.now(); dirty = true; // counts from now even before delivery, so a slow host cannot cause a second prod
+      Promise.resolve().then(() => runner.send(run.id, (plugins.lead && plugins.lead.prodText && plugins.lead.prodText(sid, mins)) || prods.PROD_TEXT(mins)))
+        .then(() => { prods.sent(pr); if (run.projectId) { const p = store.getProject(run.projectId); store.logEvent(p, 'agent.prod', `Auto-prodded ${run.name}`, 'dandori'); store.saveProject(p); } },
+          e => { prods.failed(pr, e); console.error(`Auto-prod of ${run.name} not delivered:`, e.message); })
+        .catch(e => console.error('Auto-prod bookkeeping failed:', e.message))
+        .finally(() => { prodSending.delete(sid); try { store.saveGlobal(); } catch (e) { console.error('Could not save prod state:', e.message); } });
+      continue;
     }
+    // after a prod, the agent's NO_WORK reply pauses it until the board changes
+    const pause = prods.noWork(pr, a, version);
+    if (pause) { Object.assign(pr, pause); dirty = true; }
   }
   if (dirty) store.saveGlobal();
 }
 setInterval(prodTick, 30000).unref();
 route('POST', '/api/sessions/:sid/prod', ({ sid }, b) => {
-  const prods = (G().prods ||= {});
-  const pr = prods[sid] || (prods[sid] = { enabled: false, minutes: 30 });
-  if (b.enabled !== undefined) { pr.enabled = !!b.enabled; if (pr.enabled) { pr.pausedAt = null; pr.lastAt = Date.now(); } }
+  const P = (G().prods ||= {});
+  const pr = P[sid] || (P[sid] = { enabled: false, minutes: 30 });
+  if (b.enabled !== undefined) { pr.enabled = !!b.enabled; if (pr.enabled) Object.assign(pr, { pausedAt: null, lastAt: Date.now(), failures: 0, error: null }); }
   if (b.minutes !== undefined) { const m = Number(b.minutes); pr.minutes = Math.min(24 * 60, Math.max(1, Math.round(Number.isFinite(m) ? m : 30))); }
   store.saveGlobal(); agentCache.at = 0; return pr;
 });
-// ---------- reply suggestions (clickable answers + Tab autofill), made by a quick Haiku call ----------
-const SUGGEST_DIR = path.join(store.DATA_DIR, 'suggest'); fs.mkdirSync(SUGGEST_DIR, { recursive: true });
-const sugCache = new Map(); const sugRunning = new Map();
-function makeSuggestions(userText, agentText) {
-  const bin = runner.findClaude(); if (!bin) return Promise.resolve({ options: [], next: '' });
-  const prompt = `You suggest replies for a person chatting with an AI coding agent. Reply with ONLY a JSON object: {"options": [...], "next": "..."}.
-- options: if the agent's last message ends by asking the person something (a question or a choice), give 2-3 short replies they would likely click, each under 45 characters, most likely first. Otherwise [].
-- next: the single most likely next message the person would type, under 100 characters, in their voice; "" if unclear.
-
-THE PERSON'S LAST MESSAGE:
-${String(userText).slice(-1500)}
-
-THE AGENT'S LAST MESSAGE:
-${String(agentText).slice(-3500)}`;
-  return new Promise(resolve => {
-    const p = spawn(bin, ['-p', '--model', 'haiku', '--output-format', 'json', '--no-session-persistence', '--tools', '', '--strict-mcp-config'], { cwd: SUGGEST_DIR, windowsHide: true });
-    let out = ''; const timer = setTimeout(() => { try { p.kill(); } catch {} }, 30000);
-    p.stdout.on('data', d => out += d); p.stdin.end(prompt);
-    p.on('close', () => {
-      clearTimeout(timer);
-      try {
-        const r = JSON.parse(out); const m = String(r.result || '').match(/\{[\s\S]*\}/); const j = m ? JSON.parse(m[0]) : {};
-        resolve({ options: (Array.isArray(j.options) ? j.options : []).filter(x => typeof x === 'string' && x.trim()).slice(0, 3).map(x => x.trim().slice(0, 60)),
-          next: typeof j.next === 'string' ? j.next.trim().slice(0, 140) : '', cost: r.total_cost_usd });
-      } catch { resolve({ options: [], next: '' }); }
-    });
-    p.on('error', () => { clearTimeout(timer); resolve({ options: [], next: '' }); });
-  });
-}
+// ---------- reply suggestions (clickable answers + Tab autofill): lib/suggest.js, one Haiku call per agent turn ----------
+const suggestions = require('./lib/suggest').create({ dataDir: store.DATA_DIR, findClaude: () => runner.findClaude(), held: () => halt.held(G) });
 route('GET', '/api/sessions/:sid/suggest', ({ sid }) => {
   if (G().suggestions === false) return { off: true, options: [], next: '' };
   const items = agents.chatItems(sid, {}).items.filter(i => (i.kind === 'user' && i.text) || i.kind === 'assistant');
   const lastA = [...items].reverse().find(i => i.kind === 'assistant'); if (!lastA) return { options: [], next: '' };
   const idx = items.lastIndexOf(lastA); const lastU = items.slice(0, idx).reverse().find(i => i.kind === 'user');
   const key = sid + ':' + lastA.at + ':' + lastA.text.length;
-  if (sugCache.has(key)) return { key, ...sugCache.get(key) };
-  if (!sugRunning.has(key)) sugRunning.set(key, makeSuggestions(lastU ? lastU.text : '', lastA.text).then(r => { sugCache.set(key, r); sugRunning.delete(key); if (sugCache.size > 300) sugCache.delete(sugCache.keys().next().value); return r; }));
-  return sugRunning.get(key).then(r => ({ key, ...r }));
+  return suggestions.get(key, lastU ? lastU.text : '', lastA.text).then(r => ({ key, ...r }));
 });
 route('GET', '/api/app-settings', () => appSettings());
 // ---------- updates (check GitHub releases; install only when the user asks, only from the PC) ----------
@@ -826,9 +704,10 @@ route('POST', '/api/transcribe', async (q, b) => {
 
 // ---------- usage budget (lib/budget.js): pace weekly usage, pause accounts that run ahead ----------
 const budget = require('./lib/budget');
-const HIST_FILE = path.join(store.DATA_DIR, 'usage-history.jsonl');
+const usageHistory = require('./lib/usage-history').open(store.DATA_DIR);
 const budgetCfg = () => budget.settings(G().budget);
-let budgetRows = [], budgetLast = {}, budgetPaused = new Set();
+// budgetLast: the last recorded value of each limit, so a restart doesn't write duplicates
+let budgetRows = [], budgetLast = usageHistory.load(), budgetPaused = new Set();
 const budgetNow = () => budget.evaluate(budgetRows, budgetCfg());
 function budgetView() { const e = budgetNow(); return { settings: budgetCfg(), accounts: e, paused: Object.values(e).filter(a => a.paused).map(a => a.accountId), pausedRows: Object.values(e).flatMap(a => a.rows.filter(r => r.paused).map(r => ({ rowId: r.rowId, label: r.label, liftAt: r.liftAt }))) }; }
 // every launch and message on a paused account is refused (the user can send anyway from the dashboard)
@@ -836,30 +715,28 @@ runner.setGuard(({ accountId, model, bypass }) => {
   if (bypass) return; const why = budget.pausedFor(budgetNow(), accountId || 'claude', model);
   if (why) { const e = new Error(why); e.code = 'BUDGET'; e.status = 409; throw e; }
 });
-async function budgetTick() {
-  try { budgetRows = await usage.accountRows(5 * 60000); } catch { return; }
-  const fresh = budget.sampleRows(budgetRows, budgetLast);
-  if (fresh.length) try { fs.appendFileSync(HIST_FILE, fresh.map(x => JSON.stringify(x)).join('\n') + '\n'); } catch {}
+// One tick at a time (GET /api/budget also runs one), so a lifted pause sends its note once.
+let budgetRunning = null;
+const budgetTick = () => budgetRunning || (budgetRunning = budgetPass().finally(() => { budgetRunning = null; }));
+async function budgetPass() {
+  try { budgetRows = await usage.accountRows(5 * 60000); } catch (e) { console.error('Budget: usage not read:', e.message); return; }
+  usageHistory.append(budget.sampleRows(budgetRows, budgetLast));
   // paused limit groups (row ids: an account, or an account's group such as <id>:gemini)
   const e = budgetNow(); const cfg = budgetCfg(); const now = new Set();
   for (const a of Object.values(e)) for (const r of a.rows) if (r.paused) now.add(r.rowId);
   const groupOf = run => { const a = e[run.accountId || 'claude']; const r = budget.rowFor(a, run.model); return r ? r.rowId : null; };
   for (const id of now) if (!budgetPaused.has(id) && cfg.interrupt)
-    for (const r of liveRuns().filter(r => r.alive && r.busy && groupOf(r) === id)) { try { runner.interrupt(r.id); (G().budgetInterrupted ||= {})[r.sessionId] = id; } catch {} }
+    for (const r of liveRuns().filter(r => r.alive && r.busy && groupOf(r) === id)) { try { runner.interrupt(r.id); (G().budgetInterrupted ||= {})[r.sessionId] = id; } catch (err) { console.error(`Budget: could not interrupt ${r.name}:`, err.message); } }
   for (const id of budgetPaused) if (!now.has(id)) {
-    // lifted: agents interrupted by the budget carry on (others resume through prods, leads and the user)
+    // lifted: agents interrupted by the budget carry on, one note each, delivered or not (others resume through
+    // prods, leads and the user)
     const I = G().budgetInterrupted || {};
-    for (const [sid, grp] of Object.entries(I)) if (grp === id) { try { await deliverMessage(sid, { text: '[Dandori] The usage budget pause has lifted. Continue where you left off.' }); } catch {} delete I[sid]; }
+    for (const [sid, grp] of Object.entries(I)) if (grp === id) { delete I[sid]; try { await deliverMessage(sid, { text: '[Dandori] The usage budget pause has lifted. Continue where you left off.' }); } catch (err) { console.error('Budget: carry-on note not delivered:', err.message); } }
     store.saveGlobal();
   }
   budgetPaused = now; agentCache.at = 0;
 }
-// load the last recorded value of each limit so a restart doesn't write duplicates, and keep 180 days
-try { const lines = fs.readFileSync(HIST_FILE, 'utf8').trim().split('\n'); const cut = Date.now() - 180 * 86400000; const keep = [];
-  for (const l of lines) { try { const x = JSON.parse(l); if (x.at >= cut) { keep.push(l); budgetLast[x.row + '|' + x.key] = x; } } catch {} }
-  if (keep.length < lines.length) fs.writeFileSync(HIST_FILE, keep.join('\n') + (keep.length ? '\n' : ''));
-} catch {}
-setInterval(() => budgetTick().catch(() => {}), 5 * 60000).unref(); setTimeout(() => budgetTick().catch(() => {}), 3000).unref();
+setInterval(() => budgetTick().catch(e => console.error('Budget tick failed:', e.message)), 5 * 60000).unref(); setTimeout(() => budgetTick().catch(e => console.error('Budget tick failed:', e.message)), 3000).unref();
 route('GET', '/api/budget', async () => { await budgetTick(); return budgetView(); });
 route('POST', '/api/budget', (q, b) => {
   const cur = budgetCfg(); const next = { ...cur };
@@ -875,7 +752,7 @@ route('POST', '/api/budget/bypass', (q, b) => {
   G().budget = cfg; store.saveGlobal(); agentCache.at = 0; return budgetView();
 });
 route('GET', '/api/usage/history', (q, b, url) => {
-  let samples = []; try { samples = fs.readFileSync(HIST_FILE, 'utf8').trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
+  const samples = usageHistory.samples();
   const days = Math.max(1, Math.min(180, Number(url.searchParams.get('days')) || 30));
   return { rows: budget.history(samples, { days, tzOffsetMin: Number(url.searchParams.get('tz')) || 0 }), since: samples.length ? samples[0].at : null, settings: budgetCfg() };
 });
@@ -886,59 +763,39 @@ route('GET', '/api/usage/history', (q, b, url) => {
 // reset, then send it one note to carry on. It stays on for the next time.
 const refill = require('./lib/refill');
 const REFILL_NOTE = '[Dandori] Your usage limit has reset. Continue where you left off; if there is nothing left to do, reply with one line and stop.';
-async function refillTick() {
+// One tick at a time (the toggle route also starts one), so a note is never sent twice.
+let refillRunning = null;
+const refillTick = () => refillRunning || (refillRunning = refillPass().finally(() => { refillRunning = null; }));
+async function refillPass() {
   if (halt.held(G)) return;
   const R = G().refill || {}; const sids = Object.keys(R).filter(k => R[k] && R[k].on); if (!sids.length) return;
-  let rows = []; try { rows = await usage.accountRows(2 * 60000); } catch { return; }
-  const runs = liveRuns(); let dirty = false;
+  let rows = []; try { rows = await usage.accountRows(2 * 60000); } catch (e) { console.error('Resume after limit: usage not read:', e.message); return; }
+  let dirty = false;
   for (const sid of sids) {
-    const st = R[sid]; const run = runs.filter(r => r.sessionId === sid).sort((x, y) => (y.startedAt || 0) - (x.startedAt || 0))[0] || null;
-    const d = refill.decide(st, run, rows);
+    const st = R[sid]; const d = refill.decide(st, latestRun(sid), rows);
     if (d.limitedAt !== (st.limitedAt || null)) { st.limitedAt = d.limitedAt; dirty = true; }
     if (!d.resume) continue;
-    try { await deliverMessage(sid, { text: REFILL_NOTE }); st.resumedAt = Date.now(); st.limitedAt = null; st.error = null; }
-    catch (e) { st.error = e.message; }
+    try { await deliverMessage(sid, { text: REFILL_NOTE }); refill.resumed(st); }
+    catch (e) { refill.failed(st, e); console.error('Resume after limit: note not delivered:', e.message); }
     dirty = true;
   }
   if (dirty) { store.saveGlobal(); agentCache.at = 0; }
 }
-setInterval(() => refillTick().catch(() => {}), 60000).unref();
+setInterval(() => refillTick().catch(e => console.error('Resume after limit failed:', e.message)), 60000).unref();
 route('POST', '/api/sessions/:sid/refill', ({ sid }, b) => {
   const R = (G().refill ||= {});
   if (b && b.on) R[sid] = { on: true, since: Date.now(), limitedAt: null, resumedAt: null }; else delete R[sid];
   store.saveGlobal(); refillTick().catch(() => {}); return R[sid] || { on: false };
 });
 route('POST', '/api/host/restart', async () => runner.restartHost());
-// Restart when idle: wait until no Dandori agent is mid-step or waiting on an approval (two checks in a row),
-// then stop them, restart the agent host, and send each a short note so it carries on where it left off.
-var hostRestart = { armed: false, since: null, timer: null, calm: 0, waiting: [], phase: null, error: null, last: null };
-const HR_NOTE = '[Dandori] The agent host was restarted to update it. Continue where you left off; if you have nothing to do, reply with one line and stop.';
-async function hostRestartTick() {
-  if (!hostRestart.armed || hostRestart.phase || halt.held(G)) return;
-  if (Date.now() - hostRestart.since > 2 * 3600000) { Object.assign(hostRestart, { armed: false, error: 'Gave up after 2 hours: agents never were all idle at once.' }); clearInterval(hostRestart.timer); return; }
-  await runner.refresh().catch(() => {});
-  const alive = liveRuns().filter(r => r.alive);
-  agentCache.at = 0; const working = new Set(liveAgents().filter(a => a.state === 'working' || a.state === 'waiting' && (a.permRequests || []).length).map(a => a.sessionId));
-  const busy = alive.filter(r => r.busy || (r.pending || []).length || working.has(r.sessionId));
-  hostRestart.waiting = busy.map(r => (G().sessionNotes[r.sessionId] || {}).label || r.name);
-  if (busy.length) { hostRestart.calm = 0; return; }
-  if (++hostRestart.calm < 2) return;
-  hostRestart.phase = 'restarting';
-  try {
-    const resume = alive.map(r => r.id);
-    for (const id of resume) await runner.stop(id);
-    for (let i = 0; i < 80 && liveRuns().some(r => r.alive); i++) { await new Promise(r => setTimeout(r, 250)); await runner.refresh().catch(() => {}); }
-    const host = await runner.restartHost();
-    let resumed = 0; for (const id of resume) { try { await runner.send(id, HR_NOTE); resumed++; } catch {} }
-    Object.assign(hostRestart, { armed: false, phase: null, waiting: [], last: { at: Date.now(), version: host && host.version, resumed, of: resume.length } });
-  } catch (e) { Object.assign(hostRestart, { armed: false, phase: null, error: e.message }); }
-  clearInterval(hostRestart.timer); agentCache.at = 0;
-}
-function hostRestartView() { if (!hostRestart) return null; return { armed: hostRestart.armed, since: hostRestart.since, waiting: hostRestart.waiting, phase: hostRestart.phase, error: hostRestart.error, last: hostRestart.last }; }
+// Restart when idle (lib/host-restart.js): when no agent is mid-step, stop them, restart the host, send each a carry-on note.
+const hostRestart = require('./lib/host-restart').create({ runner, liveRuns, liveAgents, held: () => halt.held(G),
+  labelOf: r => (G().sessionNotes[r.sessionId] || {}).label || r.name, invalidate: () => { agentCache.at = 0; } });
+const hostRestartView = () => hostRestart.view();
 // ---------- kill switch (lib/halt.js): stop every agent and everything they started; hold until the user resumes ----------
 route('POST', '/api/kill-switch', async () => {
-  const at = Date.now(); const { execFile } = require('child_process');
-  Object.assign(hostRestart, { armed: false, waiting: [], calm: 0 }); clearInterval(hostRestart.timer);
+  const at = Date.now();
+  hostRestart.disarm();
   const prev = G().halt || { runs: [], sessions: [] };
   const runs = liveRuns().filter(r => r.alive); const runSids = new Set(runs.map(r => r.sessionId).filter(Boolean));
   // Agents this Dandori didn't launch (e.g. Claude app sessions) are ended directly, but only by the main Dandori: a sandbox
@@ -948,8 +805,8 @@ route('POST', '/api/kill-switch', async () => {
   // hold first, so nothing restarts an agent while they are being stopped
   G().halt = { at, runs: [...new Set([...(prev.runs || []), ...runs.map(r => r.id)])], sessions: [...new Set([...(prev.sessions || []), ...others.map(a => a.sessionId)])] }; store.saveGlobal();
   cpulimit.killAll(); // every tracked process and agent root, for 10 s, so respawning loops die too
-  await Promise.all(runs.map(r => runner.stop(r.id).catch(() => {})));
-  for (const a of others) { if (process.platform === 'win32') execFile('taskkill', ['/pid', String(a.pid), '/T', '/F'], { windowsHide: true }, () => {}); else try { process.kill(a.pid, 'SIGTERM'); } catch {} }
+  await Promise.all(runs.map(r => runner.stop(r.id).catch(e => console.error(`Kill switch: could not stop ${r.name}:`, e.message))));
+  for (const a of others) killTree(a.pid).catch(e => console.error(`Kill switch: could not end ${a.name}:`, e.message));
   agentCache.at = 0;
   return { stopped: runs.length + others.length, runs: runs.length, others: others.length, contained: cpulimit.status().running, halt: halt.view(G) };
 });
@@ -963,14 +820,8 @@ route('POST', '/api/kill-switch/resume', async (q, b) => {
 });
 route('GET', '/api/host/restart-when-idle', () => hostRestartView());
 route('POST', '/api/host/restart-when-idle', async (q, b) => {
-  clearInterval(hostRestart.timer);
-  if (b && b.on === false) { Object.assign(hostRestart, { armed: false, waiting: [], calm: 0 }); return hostRestartView(); }
-  Object.assign(hostRestart, { armed: true, since: Date.now(), calm: 0, error: null, phase: null });
-  hostRestart.timer = setInterval(() => hostRestartTick().catch(() => {}), 5000); hostRestartTick().catch(() => {});
-  return hostRestartView();
+  return b && b.on === false ? hostRestart.disarm() : hostRestart.arm();
 });
-// Model and effort for a running (or stopped) agent, for every provider. Checked against the
-// provider's catalog and the Grok guard; the reply echoes what was applied ({ model, effort, applied, appliesOn }).
 route('POST', '/api/runs/:id/flags', async ({ id }, b) => {
   const run = liveRuns().find(r => r.id === id); if (!run) throw new Error('No such agent');
   const flags = { effort: b.effort, ultracode: b.ultracode };
@@ -1046,14 +897,6 @@ route('POST', '/api/tool', async (q, b) => { const r = await agentTool(b); retur
 route('GET', '/api/setup', () => setupStatus());
 
 // ---------- remote access: pairing page and PC-only management ----------
-function htmlPage(res, code, title, body, extra = '') {
-  res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><meta name="theme-color" content="#0d0f14">
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0f14;color:#e6e8ee;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}main{width:min(420px,90vw);text-align:center}
-h1{font-size:22px;margin:14px 0 6px}p{color:#9aa3b5}input{width:100%;box-sizing:border-box;font:600 22px/1 ui-monospace,monospace;letter-spacing:4px;text-align:center;text-transform:uppercase;padding:14px;border-radius:12px;border:1px solid #333a4b;background:#151821;color:#fff;margin:14px 0}
-button{width:100%;padding:14px;border:0;border-radius:12px;background:#d97757;color:#1a0f0a;font:650 16px system-ui}.err{color:#e5736b}.logo{width:56px;height:56px;border-radius:14px}</style></head>
-<body><main><img class="logo" src="/icons/icon-192.png" alt=""><h1>${title}</h1>${body}${extra}</main></body></html>`);
-}
 async function pairPage(req, res) {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const form = (code = '', err = '') => `<p>Enter the code shown on your PC under <b>Settings → Phone and remote access</b>.</p>${err ? `<p class="err">${esc(err)}</p>` : ''}
@@ -1087,7 +930,6 @@ route('POST', '/api/remote/connector/enable', (q, b) => connector.enable(!!b.on)
 route('POST', '/api/remote/connector/rotate', () => connector.rotate());
 route('POST', '/api/remote/connector/reveal', () => connector.reveal()); // the only response that carries the secret address
 
-const MIME = { '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => handleRequest(req, res).catch(e => { console.error('request failed:', e && e.message); try { if (!res.headersSent) res.writeHead(500); res.end(); } catch {} }));
 async function handleRequest(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -1095,7 +937,7 @@ async function handleRequest(req, res) {
   if (cls.local) {
     // From this PC: only accept this machine's own pages (blocks other websites from driving your agents).
     const origin = req.headers.origin;
-    if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) { res.writeHead(403); return res.end(); }
+    if (origin && !LOCAL_ORIGIN.test(origin)) { res.writeHead(403); return res.end(); }
   } else {
     // Through Tailscale: a Tailscale address, remote access on, and a paired device (or the pairing page).
     req.remote = true;
@@ -1109,40 +951,9 @@ async function handleRequest(req, res) {
       if (url.pathname.startsWith('/api/remote')) return send(res, 403, { error: 'Remote access can only be managed from the PC.' });
     }
   }
-  if (url.pathname.startsWith('/api/')) {
-    for (const r of routes) {
-      if (r.method !== req.method) continue;
-      const m = r.re.exec(url.pathname); if (!m) continue;
-      try {
-        const b = ['POST', 'PATCH', 'PUT'].includes(req.method) ? await body(req) : {};
-        const params = Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
-        const out = await r.fn(params, b, url, req);
-        return send(res, 200, out ?? { ok: true });
-      } catch (e) { return send(res, e.status || 400, { error: e.message }); }
-    }
-    return send(res, 404, { error: 'Not found' });
-  }
-  // bundled third-party front-end libraries (fonts, editor, terminal), served read-only from node_modules
-  const vend = /^\/vendor\/(fontsource|monaco|xterm|xterm-fit)\/(.+)$/.exec(url.pathname);
-  if (vend) {
-    const base = { fontsource: '@fontsource', monaco: 'monaco-editor/min', xterm: '@xterm/xterm', 'xterm-fit': '@xterm/addon-fit' }[vend[1]];
-    const root = path.join(path.dirname(require.resolve('qrcode/package.json')), '..', ...base.split('/'));
-    let rel; try { rel = decodeURIComponent(vend[2]); } catch { res.writeHead(400); return res.end(); }
-    const vf = path.normalize(path.join(root, rel));
-    if (!vf.startsWith(root + path.sep) || !fs.existsSync(vf) || fs.statSync(vf).isDirectory()) { res.writeHead(404); return res.end(); }
-    // file names aren't versioned, so revalidate (cheap: 304 when unchanged after an update)
-    const mtime = fs.statSync(vf).mtime.toUTCString();
-    if (req.headers['if-modified-since'] === mtime) { res.writeHead(304); return res.end(); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(vf)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'Last-Modified': mtime });
-    return fs.createReadStream(vf).pipe(res);
-  }
-  let f = path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname));
-  if (!f.startsWith(PUBLIC) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) {
-    if (path.extname(url.pathname)) { res.writeHead(404); return res.end(); } // a missing asset is a 404, not the app page
-    f = path.join(PUBLIC, 'index.html');
-  }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-  fs.createReadStream(f).pipe(res);
+  if (url.pathname.startsWith('/api/')) return dispatch(req, res, url);
+  if (serveVendor(req, res, url)) return;
+  servePublic(res, url, PUBLIC);
 }
 // Started directly (node server.js) or loaded by the desktop app (electron/main.js), which waits on `ready`.
 // ---------- feature modules (lib/ide.js: IDE workspace; lib/lead.js: project Lead agents) ----------
@@ -1150,7 +961,7 @@ async function handleRequest(req, res) {
 // (call ctx.authorizeUpgrade(req) first). A module that fails to load is reported and skipped.
 function authorizeUpgrade(req) {
   const cls = remote.classify(req);
-  if (cls.local) { const o = req.headers.origin; return !o || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o) ? { ok: true, remote: false } : { ok: false }; }
+  if (cls.local) { const o = req.headers.origin; return !o || LOCAL_ORIGIN.test(o) ? { ok: true, remote: false } : { ok: false }; }
   const ok = remote.remoteAllowed(req, cls); if (!ok.ok) return { ok: false };
   const device = remote.deviceFor(req); return device ? { ok: true, remote: true, device } : { ok: false };
 }
