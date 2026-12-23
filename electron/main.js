@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { createSeen, processFeed } = require('./feed');
+const { writeJsonAtomic } = require('../lib/persist');
 
 const PORT = Number(process.env.PORT) || 4317;
 const URL_BASE = `http://localhost:${PORT}`;
@@ -53,7 +54,7 @@ async function startServer() {
 
 // ---------------- window ----------------
 function loadState() { try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { return {}; } }
-function saveState(patch) { try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(STATE_FILE, JSON.stringify({ ...loadState(), ...patch })); } catch {} }
+function saveState(patch) { try { fs.mkdirSync(DATA_DIR, { recursive: true }); writeJsonAtomic(STATE_FILE, { ...loadState(), ...patch }, { indent: 0 }); } catch {} }
 const saveBounds = () => { if (win && !win.isDestroyed()) saveState({ ...win.getNormalBounds(), maximized: win.isMaximized() }); };
 const isOurs = u => { try { const x = new URL(u); return (x.hostname === 'localhost' || x.hostname === '127.0.0.1') && Number(x.port) === PORT; } catch { return false; } };
 
