@@ -715,6 +715,41 @@ Each agent in the monitoring grid. Panels sit in `.mongrid` (1px dividers). The 
 
 `.kcol.drop` while dragging over; `.dropmark` shows the insertion line; `.task.dragging` dims the dragged card; `.task.flash` and `.task.aflash` briefly mark a moved or agent-updated card. `.board-compact` hides tags and actions.
 
+Lanes scroll on their own (`.kcards`), so one long lane never hides the others. `.kanban.one` shows a single stage as a grid of cards. `.swim` wraps one kanban per group under a `.dischd` header. Lanes show at most 40 cards (6 in a swimlane) and then a "Show more" button.
+
+### Operations views (`public/ops.js`, `public/ops.css`)
+
+Overview, Attention Centre (`#/attention`), validation queue (`#/validation/<project>/<task>`), project overview, board, bugs, pipelines and worktrees.
+
+| Component | Use |
+|---|---|
+| `a.kpi` | A metric that opens the list behind it. Give it a `title` that says exactly what is counted |
+| `.fchips` | Filter chips with counts. The chosen one is `.btn.on` with `aria-pressed`; empty categories are left out |
+| `.disc`, `.dischd`, `.discbd` | Disclosure. Its open state is kept across re-renders |
+| `.attn.attnl` | Attention items: severity word, text, reason, category, project, age, actions. `.l-high`, `.l-med`, `.l-low`, `.ackd` |
+| `.mk`, `.dstep` | Labelled state mark: `.ok` check, `.wait` clock, `.bad` cross, `.run` loader, `.info` arrow, `.na` hollow circle. The words always say what the state is |
+| `.vlist`, `.vrow`, `.vdet`, `.vact` | Validation queue, review pane and its sticky actions |
+| `.rdy` | A readiness row: label with explanation, bar, figure, scope |
+| `.nexts` | The one next step for a project, coloured by `--c` |
+| `.reach` | How many tasks ever reached each stage. Never mixed with how many are there now |
+| `.cbox`, `.cbox.bad` | A group of conflicts; `.bad` when a base branch is involved |
+| `.mrw`, `.kv`, `.dfp` | Compact record row; term and value list; diff text |
+
+```html
+<span class="mk ok"><i>${ic('check', 10)}</i>Passed · 4m ago</span>
+<span class="mk na"><i></i>No test command</span>
+```
+
+**Counting.** A *record* is one underlying fact (one conflicting pair, one tested task). An *item* is what is listed, and may group many records of one kind in one project. The sidebar number is urgent items not acknowledged. Agents waiting for an answer and tasks to validate are always counted apart. Counts come from `lib/attention.js`; do not count again in the page.
+
+**Acknowledge and dismiss.** Acknowledging stops an item counting and keeps it listed until the problem is gone. Dismissing hides it. Neither may be worded as solving it. Waiting agents and tasks to validate cannot be dismissed.
+
+**Evidence.** "Passed" appears only for a test run Dandori made on the current commit. A stage set by an agent is "reported". "No test command", "not run" and "could not run" are separate states and never look like a pass.
+
+**Validation.** One task at a time, from the review pane, on the version that was shown. There is no bulk approval. Validating a task that never reached Tested needs a written reason, which is recorded.
+
+**Scrolling areas** inside a view carry `data-keep="<key>"` so they keep their position when the view is rebuilt.
+
 ### Execution panels (tool calls)
 
 ```html
