@@ -458,7 +458,7 @@ function renderNav() {
   const q = ($('#navFilter').value || '').trim().toLowerCase(), hit = t => !q || String(t || '').toLowerCase().includes(q); const nest = navNested();
   const grpBtn = (key, label, n, dflt) => `<button type="button" class="navgrp" data-act="navGroup" data-key="${esc(key)}" data-open="${q || navOpen(key, dflt) ? 1 : 0}" aria-expanded="${!!(q || navOpen(key, dflt))}">${ic('chevron-down', 12, 'chev')}<span class="nm">${esc(label)}</span><span class="cnt">${n}</span></button>`;
   const projRow = p => `<a href="#/p/${p.id}" class="proj ${S.route.view === 'project' && S.route.id === p.id ? 'on' : ''}" style="--c:${p.color}" title="${esc(p.name)} · ${pct(p.metrics.completion)} complete"><i class="sq"></i><span class="nm">${esc(p.name)}</span><span class="pinb ${p.pinned ? 'on' : ''}" role="button" tabindex="0" data-act="pinProject" data-id="${p.id}" title="${p.pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${p.pinned ? 'Unpin' : 'Pin to the top'} ${esc(p.name)}">${ic('pin', 12)}</span><span class="pc">${pct(p.metrics.completion)}</span><span class="pbar"><i style="width:${Math.round(p.metrics.completion * 100)}%"></i></span></a>`;
-  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, work: a.work, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role, bypass: isBypass(a) }));
+  const live = st.agents.map(a => ({ sid: a.sessionId, name: a.name, work: a.work, state: a.state, at: Math.max(a.lastActivity || 0, a.statusSince || 0), perm: (a.permRequests || []).length, pc: a.projectId, role: a.role, leadOf: a.leadOf, bypass: isBypass(a) }));
   const seen = new Set(live.map(x => x.sid));
   const stopped = (st.runs || []).filter(r => !r.alive && r.sessionId && !seen.has(r.sessionId) && (seen.add(r.sessionId) || true))
     .map(r => ({ sid: r.sessionId, name: (st.labels || {})[r.sessionId] || r.name, state: 'stopped', at: r.endedAt || r.startedAt || 0, pc: r.projectId }));
@@ -469,18 +469,29 @@ function renderNav() {
   const list = live.concat(stopped).sort((x, y) => (pins[x.sid] ? 0 : 1) - (pins[y.sid] ? 0 : 1) || (pins[x.sid] && pins[y.sid] ? pins[x.sid] - pins[y.sid] : rank(x) - rank(y) || y.at - x.at));
   const agentRow = x => `<a href="#/chat/${x.sid}" class="${S.route.view === 'chat' && S.route.sid === x.sid ? 'on' : ''} st-${x.perm ? 'waiting' : x.state}" title="${esc(x.name)}: ${x.perm ? 'awaiting approval' : (STATE[x.state] || STATE.idle)[0].toLowerCase()}${x.pc ? ' · ' + esc(projById(x.pc)?.name || '') : ''}${x.work ? ' · working on ' + esc(x.work.taskId + ' ' + x.work.title) : ''}">
       <i class="led" style="--c:${x.perm ? 'var(--status-attention)' : (STATE[x.state] || STATE.idle)[1]}"></i><span class="nm">${esc(x.name)}</span><span class="pinb ${pins[x.sid] ? 'on' : ''}" role="button" tabindex="0" data-act="pinAgent" data-sid="${x.sid}" title="${pins[x.sid] ? 'Unpin' : 'Pin to the top'}" aria-label="${pins[x.sid] ? 'Unpin' : 'Pin to the top'} ${esc(x.name)}">${ic('pin', 12)}</span>${x.bypass ? `<span class="navrisk" role="img" title="No permission checks: runs every action without asking" aria-label="No permission checks">${ic('shield-alert', 13)}</span>` : ''}${x.role === 'lead' ? '<span class="flag" style="color:var(--status-info)" title="Project lead">LEAD</span>' : ''}${x.perm ? '<span class="flag">APPROVE</span>' : x.state === 'waiting' ? '<span class="flag">INPUT</span>' : `<span class="pc">${ago(x.at)}</span>`}</a>`;
+  // A lead's team sits under the lead (in the lead's own order: needs you, working, then the rest), wherever the lead is
+  // listed. Pinned team agents stay with the pins; team agents whose lead isn't in the same list stay where they are.
+  const teamTree = l => {
+    const leads = new Set(l.filter(x => x.role === 'lead' && x.leadOf).map(x => x.leadOf));
+    const under = x => x.role === 'team' && x.leadOf && leads.has(x.leadOf) && !pins[x.sid];
+    const row = x => { const team = x.role === 'lead' && x.leadOf ? l.filter(m => under(m) && m.leadOf === x.leadOf) : [];
+      return agentRow(x) + (team.length ? `<div class="navteam" role="group" aria-label="${esc(x.name)}: team of ${team.length}">${team.map(agentRow).join('')}</div>` : ''); };
+    return { under, row };
+  };
   // pinned, then everything that is running, then two groups that start closed: asleep and stopped
   const pname = x => projById(x.pc)?.name || '';
   const agentList = (l, empty) => {
-    const pin = l.filter(x => pins[x.sid]), rest = l.filter(x => !pins[x.sid]); const quiet = x => !x.perm && (x.state === 'asleep' || x.state === 'stopped');
-    const grp = (k, label) => { const g = rest.filter(x => quiet(x) && x.state === k); return g.length ? grpBtn(k, label, g.length, false) + (q || navOpen(k, false) ? g.map(agentRow).join('') : '') : ''; };
-    const main = rest.filter(x => !quiet(x)).map(agentRow).join('') + grp('asleep', 'Asleep') + grp('stopped', 'Stopped');
-    return (pin.map(agentRow).join('') + (pin.length && main ? '<div class="navsep" role="separator"></div>' : '') + main) || `<div class="navempty">${empty}</div>`;
+    const { under, row } = teamTree(l);
+    const pin = l.filter(x => pins[x.sid]), rest = l.filter(x => !pins[x.sid] && !under(x)); const quiet = x => !x.perm && (x.state === 'asleep' || x.state === 'stopped');
+    const grp = (k, label) => { const g = rest.filter(x => quiet(x) && x.state === k); return g.length ? grpBtn(k, label, g.length, false) + (q || navOpen(k, false) ? g.map(row).join('') : '') : ''; };
+    const main = rest.filter(x => !quiet(x)).map(row).join('') + grp('asleep', 'Asleep') + grp('stopped', 'Stopped');
+    return (pin.map(row).join('') + (pin.length && main ? '<div class="navsep" role="separator"></div>' : '') + main) || `<div class="navempty">${empty}</div>`;
   };
+  const treeRows = l => { const { under, row } = teamTree(l); return l.filter(x => !under(x)).map(row).join(''); };
   const shown = list.filter(x => hit(x.name) || hit(pname(x)));
   const nested = x => nest && x.pc && projById(x.pc) && !pins[x.sid] && x.state !== 'stopped';
   const kids = p => shown.filter(x => nested(x) && x.pc === p.id);
-  const projBlock = p => { const k = kids(p); return projRow(p) + (k.length ? grpBtn('p:' + p.id, 'Agents', k.length, true) + (q || navOpen('p:' + p.id, true) ? `<div class="navnest">${k.map(agentRow).join('')}</div>` : '') : ''); };
+  const projBlock = p => { const k = kids(p); return projRow(p) + (k.length ? grpBtn('p:' + p.id, 'Agents', k.length, true) + (q || navOpen('p:' + p.id, true) ? `<div class="navnest">${treeRows(k)}</div>` : '') : ''); };
   const ps = st.projects.filter(p => hit(p.name) || hit(p.group) || kids(p).length);
   const pinnedP = ps.filter(p => p.pinned).sort((x, y) => x.pinned - y.pinned), restP = ps.filter(p => !p.pinned);
   const groups = [...new Set(restP.map(p => p.group).filter(Boolean))].sort((x, y) => x.localeCompare(y)), loose = restP.filter(p => !p.group);
@@ -491,7 +502,7 @@ function renderNav() {
   const ah = agentList(shown.filter(x => !nested(x)), q ? 'No agents match' : nest && list.length ? 'All agents are under their projects' : 'No agents');
   setHtml($('#agentNav'), ah);
   const nb = $('#nestBtn'); nb.setAttribute('aria-pressed', nest); nb.title = nest ? 'List agents separately' : 'Show agents under their projects'; nb.setAttribute('aria-label', nb.title); const ni = ic(nest ? 'rows-3' : 'workflow', 14); setHtml(nb, ni);
-  renderPeek(nest || q ? list.map(agentRow).join('') || '<div class="navempty">No agents</div>' : ah, list);
+  renderPeek(nest || q ? treeRows(list) || '<div class="navempty">No agents</div>' : ah, list);
   document.title = (busy ? `(${busy}) ` : '') + 'Dandori';
 }
 

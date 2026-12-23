@@ -374,6 +374,10 @@ The rows above keep the values that applied when each decision was made; the tab
 
 ---
 
+### Sidebar: a lead's team
+
+A project lead's team agents (`role: team` with the lead's `leadOf`) are listed under the lead in the sidebar and the agents peek panel (`.navteam`: indented, with a 1px `--border-default` rule, like `.navnest`; a smaller indent inside a project's nested list). They keep the lead's order (needs you, working, then the rest). Pinned team agents stay with the pins, and a team agent whose lead isn't in the same list stays in its normal place.
+
 ### Kill switch and the held state
 
 - **Stop everything** (`.killbtn`, `#killBtn` in the top bar, `#mKill` in the phone bar, also in the command palette) is the one control that ends every agent and everything they run. It uses the error colour as an outline with `--status-error-text` text and the `octagon-x` icon, always with its label on desktop. It always asks first, through the danger confirmation, and says what will happen and that conversations are kept.

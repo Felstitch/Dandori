@@ -115,7 +115,9 @@ const agents = agentsPlan.map((a, i) => {
   const name = a.lead ? `Lead · ${a.projectName}` : `${call} · ${pick(['Frontend', 'Importer', 'Tests', 'Docs', 'Perf', 'Netcode', 'UI'])}`;
   const startedAt = NOW - int(1, 30) * H; const last = state === 'asleep' ? NOW - 30 * H : state === 'idle' ? NOW - int(3, 50) * 60000 : NOW - int(5, 90) * 1000;
   const taskId = a.lead ? null : `T${int(1, 40)}`;
-  global.sessionNotes[sid] = { label: name, ...(a.lead ? { role: 'lead' } : {}), ...(taskId ? { taskId } : {}) };
+  // projects with a lead: the lead and its team are tagged the way lib/lead.js tags them (role lead/team, leadOf)
+  const led = agentsPlan.some(x => x.lead && x.project === a.project);
+  global.sessionNotes[sid] = { label: name, ...(a.lead ? { role: 'lead', leadOf: a.project } : led ? { role: 'team', leadOf: a.project } : {}), ...(taskId ? { taskId } : {}) };
   global.sessionProject[sid] = a.project;
   // transcript
   const lines = []; let t = startedAt; const L = o => lines.push(JSON.stringify({ sessionId: sid, cwd: a.cwd, timestamp: new Date(t).toISOString(), version: '2.1.355', ...o }));
