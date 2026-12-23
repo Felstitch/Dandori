@@ -800,7 +800,8 @@ async function hostRestartTick() {
   if (Date.now() - hostRestart.since > 2 * 3600000) { Object.assign(hostRestart, { armed: false, error: 'Gave up after 2 hours: agents never were all idle at once.' }); clearInterval(hostRestart.timer); return; }
   await runner.refresh().catch(() => {});
   const alive = liveRuns().filter(r => r.alive);
-  const busy = alive.filter(r => r.busy || (r.pending || []).length);
+  agentCache.at = 0; const working = new Set(liveAgents().filter(a => a.state === 'working' || a.state === 'waiting' && (a.permRequests || []).length).map(a => a.sessionId));
+  const busy = alive.filter(r => r.busy || (r.pending || []).length || working.has(r.sessionId));
   hostRestart.waiting = busy.map(r => (G().sessionNotes[r.sessionId] || {}).label || r.name);
   if (busy.length) { hostRestart.calm = 0; return; }
   if (++hostRestart.calm < 2) return;

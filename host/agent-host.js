@@ -15,7 +15,7 @@ const codexDriver = require(path.join(__dirname, 'codex-driver.js'));
 // Antigravity agents (agy acp); also copied next to this file.
 const agyDriver = require(path.join(__dirname, 'agy-driver.js'));
 
-const VERSION = 12;
+const VERSION = 13;
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // ~/.dandori, or the older ~/.dandori if that's where an existing install keeps its data
 const DATA_DIR = (process.env.DANDORI_DIR || process.env.DEVBOARD_DIR || (fs.existsSync(path.join(os.homedir(), '.devboard')) && !fs.existsSync(path.join(os.homedir(), '.dandori')) ? path.join(os.homedir(), '.devboard') : path.join(os.homedir(), '.dandori')));
@@ -152,11 +152,13 @@ function onEvent(run, ev) {
     // learn the effort/ultracode the session actually runs with (ultracode needs a model that supports it)
     if (!run.applied) control(run, { subtype: 'get_settings' }).then(s => { if (s.applied) { run.applied = { effort: s.applied.effort || null, ultracode: !!s.applied.ultracode, ultracodeAvailable: s.applied.ultracodeAvailable !== false, model: s.applied.model || null }; persist(); } }).catch(() => {});
   } else if (ev.type === 'assistant') {
+    if (!run.busy) { run.busy = true; run.statusSince = Date.now(); } // a turn the dashboard didn't start (resume, queued message, background task)
     for (const b of ev.message?.content || []) {
       if (b.type === 'text' && b.text.trim()) push(run, { kind: 'text', text: b.text });
       if (b.type === 'tool_use') push(run, { kind: 'tool', text: `${b.name} ${JSON.stringify(b.input).slice(0, 300)}` });
     }
   } else if (ev.type === 'user') {
+    if (!run.busy && (ev.message?.content || []).some(b => b.type === 'tool_result')) { run.busy = true; run.statusSince = Date.now(); }
     for (const b of ev.message?.content || []) if (b.type === 'tool_result' && b.is_error) push(run, { kind: 'tool-error', text: String(typeof b.content === 'string' ? b.content : JSON.stringify(b.content)).slice(0, 400) });
   } else if (ev.type === 'result') {
     run.pending = []; run.busy = false; run.statusSince = Date.now(); run.cost = ev.total_cost_usd ?? run.cost;
