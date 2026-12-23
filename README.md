@@ -131,7 +131,7 @@ The app (`electron/main.js`) runs the same server inside its own window. Both ve
 - **Launch when Windows starts**, optionally straight to the tray.
 - Only one copy of the app runs at a time. Opening it again brings the existing window to the front.
 - Links to other sites open in your normal browser. **File → Open in Browser** opens the dashboard in a browser tab.
-- Helper scripts (agent host, MCP server, message hook) run on your installed Node if there is one. Otherwise they run on the app's own executable in Node mode, and the Setup page shows the matching commands.
+- Helper scripts (agent host, MCP server, message hook) run on your installed Node if there is one. Otherwise they run on the app's own executable in Node mode, and the Integrations page shows the matching commands.
 
 Board data is kept in **`~/.dandori`**, so it survives restarts and isn't tied to where the app's files are.
 

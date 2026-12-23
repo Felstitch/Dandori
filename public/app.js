@@ -1267,7 +1267,7 @@ function drawChatChrome() {
 function chatSettingsForm() {
   const d = C.data; if (!d) return '';
   const a = d.agent, run = d.run, managed = !!run, isAs = S.route.view === 'assistant';
-  const PERM = { acceptEdits: 'Edit files: asks before commands', auto: 'Auto: approves safe actions', plan: 'Plan only: no changes', bypassPermissions: 'Bypass all checks' };
+  const PERM = { acceptEdits: 'Edit files: asks before commands', auto: 'Auto: approves safe actions', plan: 'Plan only: no changes', bypassPermissions: 'No permission checks: runs everything' };
   const f = (label, control, help = '') => `<div class="ff"><span class="fl">${label}</span>${control}${help ? `<span class="fh">${help}</span>` : ''}</div>`;
   const tg = (label, control, help) => `<label class="ft">${control}<span><b>${label}</b>${help ? `<span class="fh">${help}</span>` : ''}</span></label>`;
   const cwd = a?.cwd || run?.cwd || '';
@@ -2592,11 +2592,13 @@ async function launchModal(opts = {}) {
     <label>${opts.handoffFrom ? 'Extra instructions' : 'Instructions'}<textarea name="prompt" placeholder="${opts.handoffFrom || opts.taskId ? 'Optional' : 'What should it do?'}"></textarea></label>
     ${accountPicker()}<div data-hostnote></div>
     <div class="two"><label>Model<select name="model"><option value="">Default</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="fable">Fable</option></select></label>
-    <label>Permissions<select name="permissionMode"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">Bypass all checks (risky)</option></select></label></div>
+    <label>Permissions<select name="permissionMode"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">No permission checks (risky)</option></select></label></div>
+    <div class="note" id="launchRisk" style="--c:var(--status-error);border-left-color:var(--status-error)" role="status" hidden><b>${ic('shield-alert', 13)} No permission checks.</b> This agent will run every command and edit without asking you. It is marked everywhere in Dandori while it runs.</div>
     <div class="two"><label>Effort<select name="effort">${effortOpts(agentDefaults().effort)}</select></label>
     <label class="chk" style="align-self:end;padding-bottom:8px" title="${esc(ULTRA_HINT)}"><input type="checkbox" name="ultracode" ${agentDefaults().ultracode ? 'checked' : ''}> Ultracode <span class="hint">multi-agent workflows on big tasks; uses much more usage</span></label></div>
     <label class="chk"><input type="checkbox" name="readOnly"> Read-only: can read the repo and use the board tools, but can't change files</label>
     <div class="acts"><button type="button" class="btn" data-act="closeModal">Cancel</button><button class="btn pri">Launch</button></div></form>`, true);
+  setTimeout(() => { const n = $('#launchRisk'), s = $('#modal select[name=permissionMode]'); if (n && s) n.hidden = s.value !== 'bypassPermissions'; }, 0);
   $('#modal select[name=permissionMode]').value = ['auto', 'acceptEdits', 'plan', 'bypassPermissions'].includes(opts.permissionMode) ? opts.permissionMode : 'auto';
   launchModelSync();
 }
@@ -2630,7 +2632,7 @@ function importModal() {
 let drawerRun = null, drawerTimer = null;
 async function openDrawer(id) {
   drawerRun = id; $('#drawer').hidden = false;
-  $('#drawer').innerHTML = `<div class="dh"><span class="t">Agent</span><select id="dperm" title="Permissions — changing them restarts the agent; the conversation is kept"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">Bypass all checks (risky)</option></select>
+  $('#drawer').innerHTML = `<div class="dh"><span class="t">Agent</span><select id="dperm" title="Permissions — changing them restarts the agent; the conversation is kept"><option value="auto">Auto (approves safe actions, like the Claude app)</option><option value="acceptEdits">Edit files; asks you for other actions</option><option value="plan">Plan only (no board tools, no edits)</option><option value="bypassPermissions">No permission checks (risky)</option></select>
     <label class="chk small" title="Can't change files"><input type="checkbox" id="dro"> read-only</label><button class="btn sm" data-act="interrupt">Interrupt</button><button class="btn sm danger" data-act="stopRun">Stop</button><button class="btn sm ghost" data-act="closeDrawer" title="Close" aria-label="Close">${ic('x', 14)}</button></div>
     <div class="log" id="dlog"></div><form class="send" data-form="runMsg"><textarea name="text" placeholder="Reply…"></textarea><button class="btn pri">Send</button></form>`;
   clearInterval(drawerTimer); await refreshDrawer(); drawerTimer = setInterval(refreshDrawer, 1500);
@@ -2872,6 +2874,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.name === 'permissionMode' && $('#launchRisk')) $('#launchRisk').hidden = el.value !== 'bypassPermissions';
   if (el.id === 'setCat') { location.hash = '#/settings/' + el.value; return; }
   if (el.dataset.set) return saveSetting(el.dataset.set, el.type === 'checkbox' ? el.checked : el.dataset.num ? Number(el.value) : el.value);
   if (el.dataset.act === 'taskSystem') { S.taskSystem = el.value; render(true); }

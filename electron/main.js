@@ -62,7 +62,7 @@ function createWindow(show) {
     width: b.width || 1440, height: b.height || 900, x: b.x, y: b.y, minWidth: 900, minHeight: 600,
     title: 'Dandori', backgroundColor: '#101110', show: false, autoHideMenuBar: true, icon: ICON,
     // the page draws its own top bar; native window controls sit at its right edge in matching colours
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#161816', symbolColor: '#8A9088', height: 36 },
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#191C18', symbolColor: '#B4BAAE', height: 36 },
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, preload: path.join(__dirname, 'preload.js') },
   });
   if (b.maximized) win.maximize();

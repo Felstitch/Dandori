@@ -474,7 +474,7 @@ In rail profiles the bottom tabs become a vertical rail on the right edge (`--ra
 ### Phone shell (below 840px)
 
 - **Top bar** `#mbar` (52px plus safe area): Back (`#mBack`, hidden on the five top-level pages), the title (the wordmark on top-level pages, otherwise the page, project or agent name), an offline marker `#mConn` when the server can't be reached, Assistant, and New agent.
-- **Bottom tabs** `#tabbar` (58px plus safe area): Overview, Agents, Projects, History, More. Each tab remembers where it was left (page and scroll); tapping the current tab goes to its top level, or scrolls to the top if already there. Badges: attention count on Overview, agents awaiting you on Agents, `!` on More when Setup needs attention. The selected tab has a 2px vermilion top rule and primary text.
+- **Bottom tabs** `#tabbar` (58px plus safe area): Overview, Agents, Projects, History, More. Each tab remembers where it was left (page and scroll); tapping the current tab goes to its top level, or scrolls to the top if already there. Badges: attention count on Overview, agents awaiting you on Agents, `!` on More when Integrations needs attention. The selected tab has a 2px vermilion top rule and primary text.
 - **Back** goes up within the current tab (each tab keeps its own trail); the system back gesture follows browser history.
 - **Full-screen tasks** (a conversation, the IDE) set `body.immersive`, which hides the tabs.
 - The sidebar is not used; **More** (`#/more`) lists what it offered: Assistant, Pipeline, Workspace (IDE mode only), plan usage, Settings, Setup. **Projects** (`#/projects`) lists projects.
