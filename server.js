@@ -668,44 +668,15 @@ route('POST', '/api/sessions/:sid/prod', ({ sid }, b) => {
   if (b.minutes !== undefined) { const m = Number(b.minutes); pr.minutes = Math.min(24 * 60, Math.max(1, Math.round(Number.isFinite(m) ? m : 30))); }
   store.saveGlobal(); agentCache.at = 0; return pr;
 });
-// ---------- reply suggestions (clickable answers + Tab autofill), made by a quick Haiku call ----------
-const SUGGEST_DIR = path.join(store.DATA_DIR, 'suggest'); fs.mkdirSync(SUGGEST_DIR, { recursive: true });
-const sugCache = new Map(); const sugRunning = new Map();
-function makeSuggestions(userText, agentText) {
-  const bin = runner.findClaude(); if (!bin) return Promise.resolve({ options: [], next: '' });
-  const prompt = `You suggest replies for a person chatting with an AI coding agent. Reply with ONLY a JSON object: {"options": [...], "next": "..."}.
-- options: if the agent's last message ends by asking the person something (a question or a choice), give 2-3 short replies they would likely click, each under 45 characters, most likely first. Otherwise [].
-- next: the single most likely next message the person would type, under 100 characters, in their voice; "" if unclear.
-
-THE PERSON'S LAST MESSAGE:
-${String(userText).slice(-1500)}
-
-THE AGENT'S LAST MESSAGE:
-${String(agentText).slice(-3500)}`;
-  return new Promise(resolve => {
-    const p = spawn(bin, ['-p', '--model', 'haiku', '--output-format', 'json', '--no-session-persistence', '--tools', '', '--strict-mcp-config'], { cwd: SUGGEST_DIR, windowsHide: true });
-    let out = ''; const timer = setTimeout(() => { try { p.kill(); } catch {} }, 30000);
-    p.stdout.on('data', d => out += d); p.stdin.end(prompt);
-    p.on('close', () => {
-      clearTimeout(timer);
-      try {
-        const r = JSON.parse(out); const m = String(r.result || '').match(/\{[\s\S]*\}/); const j = m ? JSON.parse(m[0]) : {};
-        resolve({ options: (Array.isArray(j.options) ? j.options : []).filter(x => typeof x === 'string' && x.trim()).slice(0, 3).map(x => x.trim().slice(0, 60)),
-          next: typeof j.next === 'string' ? j.next.trim().slice(0, 140) : '', cost: r.total_cost_usd });
-      } catch { resolve({ options: [], next: '' }); }
-    });
-    p.on('error', () => { clearTimeout(timer); resolve({ options: [], next: '' }); });
-  });
-}
+// ---------- reply suggestions (clickable answers + Tab autofill): lib/suggest.js, one Haiku call per agent turn ----------
+const suggestions = require('./lib/suggest').create({ dataDir: store.DATA_DIR, findClaude: () => runner.findClaude(), held: () => halt.held(G) });
 route('GET', '/api/sessions/:sid/suggest', ({ sid }) => {
   if (G().suggestions === false) return { off: true, options: [], next: '' };
   const items = agents.chatItems(sid, {}).items.filter(i => (i.kind === 'user' && i.text) || i.kind === 'assistant');
   const lastA = [...items].reverse().find(i => i.kind === 'assistant'); if (!lastA) return { options: [], next: '' };
   const idx = items.lastIndexOf(lastA); const lastU = items.slice(0, idx).reverse().find(i => i.kind === 'user');
   const key = sid + ':' + lastA.at + ':' + lastA.text.length;
-  if (sugCache.has(key)) return { key, ...sugCache.get(key) };
-  if (!sugRunning.has(key)) sugRunning.set(key, makeSuggestions(lastU ? lastU.text : '', lastA.text).then(r => { sugCache.set(key, r); sugRunning.delete(key); if (sugCache.size > 300) sugCache.delete(sugCache.keys().next().value); return r; }));
-  return sugRunning.get(key).then(r => ({ key, ...r }));
+  return suggestions.get(key, lastU ? lastU.text : '', lastA.text).then(r => ({ key, ...r }));
 });
 route('GET', '/api/app-settings', () => appSettings());
 // ---------- updates (check GitHub releases; install only when the user asks, only from the PC) ----------
@@ -1115,7 +1086,12 @@ async function handleRequest(req, res) {
         const params = Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
         const out = await r.fn(params, b, url, req);
         return send(res, 200, out ?? { ok: true });
-      } catch (e) { return send(res, e.status || 400, { error: e.message }); }
+      } catch (e) {
+        // errors meant for the user carry a status or are plain Errors; a TypeError and the like is a bug: log it
+        // (method, path and stack only; never the request body, which can hold keys or messages)
+        if (!e.status && e instanceof Error && e.constructor !== Error) console.error(`${req.method} ${url.pathname} failed:`, e.stack || e.message);
+        return send(res, e.status || 400, { error: e.message });
+      }
     }
     return send(res, 404, { error: 'Not found' });
   }
