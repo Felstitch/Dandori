@@ -23,12 +23,18 @@ Ports: dashboard `PORT` (4317 live), agent host `DEVBOARD_HOST_PORT` (4319 live)
 Layers, top to bottom. A module may require modules in its own layer or below, never above.
 
 1. **Shells**: `electron/main.js` (window, tray, startup, notifications; owns no data except `<data>/window.json`), `public/` (single-page UI; owns only view state and per-device preferences in `localStorage`).
-2. **HTTP and orchestration**: `server.js` routes every API, builds `/api/state`, and runs the periodic work (git refresh, prod, budget, refill, host restart, update check). Feature modules attach through `attach(ctx)`: `lib/ide.js` (IDE mode) and `lib/lead.js` (project Leads). They get a context object (`route`, `server`, `G`, `liveAgents`, `authorizeUpgrade`, ...) and never require `server.js`.
+2. **HTTP and orchestration**: `server.js` decides who may call what, routes every API, builds `/api/state`, and runs the periodic work (git refresh, prod, budget, refill, update check). `lib/http.js` holds its plumbing (JSON replies and bodies, the `/api` router, static files and bundled front-end libraries) with no access policy of its own. Feature modules attach through `attach(ctx)`: `lib/ide.js` (IDE mode) and `lib/lead.js` (project Leads). They get a context object (`route`, `server`, `G`, `liveAgents`, `authorizeUpgrade`, ...) and never require `server.js`.
 3. **Domain modules** (they own a subsystem's rules and state):
 
 | Module | Owns |
 |---|---|
-| `lib/store.js` | board files and the global file: projects, directives, systems, tasks, issues, events, inbox, file claims, settings. Atomic writes (tmp + rename). |
+| `lib/store.js` | board files and the global file: projects, directives, systems, tasks, issues, events, inbox, file claims. Writes through `lib/persist.js`. |
+| `lib/settings.js` | app settings (`appSettings` in the global file): defaults on read, only known keys and valid values on save |
+| `lib/board-tools.js` | the board tools agents call through the MCP server, and the task brief an agent starts with (`server.js` decides who is calling and which project) |
+| `lib/prods.js` | auto-prod decisions (pure; `server.js` sends the note and saves the state) |
+| `lib/host-restart.js` | restarting the agent host when idle, then sending each agent its carry-on note |
+| `lib/suggest.js` | reply suggestions (one quick model call per finished turn, cached by turn in `<data>/suggest`) |
+| `lib/usage-history.js` | `<data>/usage-history.jsonl`, the only reader and writer; samples past `KEEP_DAYS` move to the archive file at start |
 | `lib/agents.js` | the live session registry (from `~/.claude/sessions`), transcript index, health, history |
 | `lib/runner.js` | the agent host's lifecycle and the client for it; board side effects of runs |
 | `lib/accounts.js`, `lib/lead-accounts.js`, `lib/providers.js`, `lib/usage.js`, `lib/budget.js`, `lib/refill.js` | accounts and keys, providers, plan usage, budget pacing, resume after limits |
@@ -41,13 +47,13 @@ Layers, top to bottom. A module may require modules in its own layer or below, n
 | `lib/ide.js` | IDE routes: files, search (worker thread), read-only git, presence, terminals |
 
 4. **Pure view logic** (no I/O; the caller passes data in, so the rules are tested): `lib/attention.js` (attention feed, grouping, counts), `lib/review.js` (validation queue, stage rules), `lib/efficiency.js` (output against effort), `lib/directives.js` (directive versions; reads copies from disk), `lib/commits.js` (commit log and diffs through `lib/git.js`), `electron/feed.js` (which desktop notifications a feed calls for).
-5. **Utilities**: `lib/secret.js` (DPAPI), `lib/node-runtime.js` (which Node runs helper scripts), `lib/download.js` (download with hash, back-pressure, stall timeout).
+5. **Utilities**: `lib/persist.js` (atomic JSON writes with fsync; reads where only a missing file means empty and an unreadable one is kept and reported; append-only JSONL archives), `lib/secret.js` (DPAPI), `lib/node-runtime.js` (which Node runs helper scripts), `lib/download.js` (download with hash, back-pressure, stall timeout).
 
-Dependency edges outside the layering, checked: `review → attention` (stageSince), `commits → git`, `remote → store`, `voice → download`, `accounts → secret`, `runner → node-runtime`, `providers → host/provider-guard` (shared file, standalone by design). `electron/main.js → server.js` (loads it in-process). There are no circular requires among these modules.
+Dependency edges between modules, checked: `store, suggest, usage-history, voice → persist`; `settings, board-tools, remote, accounts, agents, runner, usage → store`; `review → attention` (stageSince), `commits → git`, `voice → download`, `accounts → secret`, `runner → node-runtime`, `providers → host/provider-guard` (shared file, standalone by design). `electron/main.js → server.js` (loads it in-process) and `→ lib/persist.js` (window placement). There are no circular requires among these modules.
 
 ## Data flows
 
-- **Board change**: an agent's MCP tool call → `mcp/board-mcp.js` → HTTP `/api/...` → `server.js` → `lib/store.js` (atomic write) → next `/api/state` poll → UI.
+- **Board change**: an agent's MCP tool call → `mcp/board-mcp.js` → HTTP `/api/...` → `server.js` (caller and project) → `lib/board-tools.js` → `lib/store.js` → `lib/persist.js` (atomic write, fsync) → next `/api/state` poll → UI.
 - **UI state**: `public/app.js` polls `/api/state` every 2.5 s (plus `/api/projects/<id>` for an open project). `/api/state` is assembled per request from in-memory state: store, agents, runner, git cache, usage, attention.
 - **Agents**: `lib/agents.js` reads `~/.claude/sessions` and transcripts incrementally. Dashboard-launched agents run in the host, and the server polls it (`lib/runner.js`, every 1 s).
 - **Git**: `server.js` refreshes each project's snapshot every 20 s (`lib/git.js`, cached by sha). The mock measures about 115 git processes a minute idle and about 233 a minute with a page open (scripts/_qa/perf.js).
@@ -65,14 +71,17 @@ Dependency edges outside the layering, checked: `review → attention` (stageSin
 | Dashboard-launched runs | the agent host (`<data>/host-runs.json` is its own record) | `lib/runner.js` cache |
 | Accounts and keys | `<data>/accounts.json` (keys encrypted with DPAPI on Windows) | |
 | Git state | the repositories | `gitCache` in `server.js` (20 s), `lib/commits.js` log cache (15 s), `lib/ide.js` repo-top cache (30 s) |
-| Voice set-up | `<data>/whisper/` and its `settings.json` | |
+| App settings | `appSettings` in `<data>/global.json` via `lib/settings.js` | `/api/state.app`, the desktop app's copy from `/api/notify-feed` |
+| Usage history | `<data>/usage-history.jsonl` (+ `.archive.jsonl`) via `lib/usage-history.js` | |
+| Reply suggestions | `<data>/suggest` via `lib/suggest.js` (a cache; safe to lose) | |
+| Voice set-up | `<data>/whisper/` and its `settings.json` (via `lib/persist.js`) | |
 | Window placement | `<data>/window.json` | |
 
 ## Lifecycles
 
 | Resource | Created | Released |
 |---|---|---|
-| Agent host | `lib/runner.js` when it is missing or outdated (detached) | stays up across server restarts by design; replaced on update (`hostRestart` in `server.js`) |
+| Agent host | `lib/runner.js` when it is missing or outdated (detached) | stays up across server restarts by design; replaced on update when idle (`lib/host-restart.js`, one timer, disarmed by the kill switch) |
 | Periodic work in the server | module load (`setInterval(...).unref()`) | process exit. One set per process: `server.js` is loaded once (`require` cache), and the desktop app does not load it when another server already answers on the port. |
 | Desktop feed poll | `app.whenReady` | chained `setTimeout`, ends with the process |
 | Terminal (pty) | WebSocket `open` message (max 12 per socket) | `kill` message, socket close or error (`pty.kill()` closes the pseudoconsole and every process attached to it), or the shell's own exit. On Windows, the conhost ConPTY leaves after a self-exit is matched at spawn (batched by creation time) and ended. On server exit the OS closes the pseudoconsoles, which ends what runs in them (`test/ide-term.test.js`). |
