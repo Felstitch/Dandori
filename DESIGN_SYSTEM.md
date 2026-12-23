@@ -910,7 +910,7 @@ The History page (`viewHistory()` in `app.js`, section "History and analytics" i
 
 ### Other components in `style.css`
 
-`.tiles`/`.tile` (overview agent mini-panels), `.attn` (Needs attention feed, levels `.lv.high/.med/.low`), `.plist`/`.prow` (project list), `.sbar` and `.legend` (stage distribution), `.prog`, `.dtree`/`.dir` (directives), `.sysrow`, `.stations`/`.station`/`.pipe` (pipeline), `.dprow`/`.dstep` (delivery pipeline), `.tl` (activity timeline), `.heat` and `.lanes` (former history charts, no longer used), `#drawer`, `#toast` (`.on`, `.err`), `.setup .step`, `.pairbox` (phone pairing QR), `.about`, `.assist`/`.acompose`/`.chip` (Assistant), `.av` (agent avatar chip), `kbd`.
+`.tiles`/`.tile` (overview agent mini-panels), `.attn` (Needs attention feed, levels `.lv.high/.med/.low`), `.plist`/`.prow` (project list), `.sbar` and `.legend` (stage distribution), `.prog`, `.dtree`/`.dir` (directives), `.sysrow`, `.stations`/`.station`/`.pipe` (pipeline), `.dprow`/`.dstep` (delivery pipeline), `.tl` (activity timeline), `#drawer`, `#toast` (`.on`, `.err`), `.setup .step`, `.pairbox` (phone pairing QR), `.about`, `.assist`/`.acompose`/`.chip` (Assistant), `.av` (agent avatar chip), `kbd`.
 
 ---
 
@@ -971,6 +971,16 @@ The History page (`viewHistory()` in `app.js`, section "History and analytics" i
 10. **Contrast.** Any new text/background pair meets §9. Add it to the contrast table if it is new.
 11. **Optional features.** If the screen belongs to IDE mode or Lead agents, gate every entry point on the setting and verify that nothing shows when it is off.
 12. **Update this document** in the same change: the token tables, the catalogue entry with an example, and any new rule.
+
+### Rendering rules (front-end performance)
+
+Views are HTML strings that `render()` writes into `#view` when the string changes. It runs after every `/api/state` poll (2.5 s) and on a once-a-second clock tick. To keep that cheap and keep focus, hover and tooltips stable:
+
+- **Relative times go through `ago()` or `resetIn()`** (`public/time.js`). They note in `CLOCK.next` when their text next changes, and the clock tick redraws only once that moment has passed (seconds-level labels still update every second). A view that computes its own relative text from `Date.now()` will not update between polls; add a helper to `time.js` that calls `clockAt()` instead.
+- **Write shell and partial markup with `setHtml(el, html)`**, never `if (el.innerHTML !== html) el.innerHTML = html`. The browser serialises differently from our escaped source, so that comparison is always unequal and rebuilt the element every render (the sidebar lost keyboard focus every second). Pass `force` when the write must reset form controls the user changed.
+- **Nothing draws while the page is hidden** (`document.hidden`); it is drawn again on `visibilitychange`. Polling and notifications continue.
+- **A project's data is not parsed again when its body is unchanged** (`loadProject` keeps the raw text). Do not edit `S.proj[id]` in place; replace it.
+- Timings and request counts: `npx electron scripts/_qa/render-perf.js <out.json> <port> [seconds]` against the mock sandbox (`scripts/_qa/mock/run.js`).
 
 ---
 
