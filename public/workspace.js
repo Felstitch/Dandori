@@ -1207,7 +1207,7 @@
     };
     q.addEventListener('input', draw); document.querySelector('#modal [data-wtclose]').onclick = () => closeModal();
     box.addEventListener('click', e => { if (e.target.closest('a')) { closeModal(); return; } const b = e.target.closest('[data-wtgo]'); if (!b || W !== mine) return; closeModal(); reveal(b.dataset.wtgo + '/x').catch(fail); if (W.mode === 'cmp') setPane('files'); });
-    try { const d = await api('GET', `/api/projects/${mine.pid}`); if (d.git && !d.git.error) list = d.git.worktrees; else err = d.git && d.git.error ? 'Git could not be read: ' + d.git.error : 'Git is still being read. Try again in a moment.'; } catch (e) { err = e.message; }
+    try { const d = await api('GET', `/api/projects/${mine.pid}`); if (d.git && !d.git.error) { list = d.git.worktrees; mine.wts = list; mine.wtsAt = Date.now(); } else err = d.git && d.git.error ? 'Git could not be read: ' + d.git.error : 'Git is still being read. Try again in a moment.'; } catch (e) { err = e.message; }
     draw();
   }
   function renderBanner(g) {
@@ -1338,9 +1338,18 @@
   const liveAgents = () => ((typeof S !== 'undefined' && S.state && S.state.agents) || []).filter(a => W && a.projectId === W.pid && a.state !== 'asleep' && !a.replacedBy);
 
   // ---------------- agents panel ----------------
+  // the open project's worktrees, from the board data when the page has it, otherwise read once a minute
+  function wtList() {
+    const d = typeof S !== 'undefined' && S.proj && S.proj[W.pid]; if (d && d.git && d.git.worktrees) return d.git.worktrees;
+    if (W.pid && (!W.wtsAt || Date.now() - W.wtsAt > 60000)) { const mine = W; mine.wtsAt = Date.now(); api('GET', `/api/projects/${mine.pid}`).then(r => { if (r.git && r.git.worktrees) mine.wts = r.git.worktrees; }).catch(() => {}); }
+    return W.wts || [];
+  }
   function relOf(abs) {
     if (!W.info || !abs) return null; const root = W.info.root.replace(/\\/g, '/').toLowerCase(); let f = abs.replace(/\\/g, '/');
-    const wt = /\/\.claude\/worktrees\/[^/]+\/(.+)$/.exec(f); if (wt) return wt[1];
+    // the project's worktree list is authoritative: worktrees may live in .claude/worktrees or elsewhere (B30)
+    const fl = slash(f), wt = wtList().map(w => slash(w.path)).filter(p => p && p !== root && fl.startsWith(p + '/')).sort((a, b) => b.length - a.length)[0];
+    if (wt) return f.slice(wt.length + 1);
+    const old = /\/\.claude\/worktrees\/[^/]+\/(.+)$/.exec(f); if (old) return old[1]; // until the list has loaded
     if (f.toLowerCase().startsWith(root + '/')) return f.slice(root.length + 1); return null;
   }
   function renderAgents() {
