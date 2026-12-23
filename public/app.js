@@ -1348,7 +1348,7 @@ const HS = { range: ['7', '30', '90', 'all'].includes(localStorage.db_histRange)
   sort: ['spend', 'activity', 'commits', 'sessions'].includes(localStorage.db_histSort) ? localStorage.db_histSort : 'activity',
   measure: 'turns', ssort: 'recent', q: '', group: localStorage.db_histGroup !== '0', table: false, open: new Set(), sel: null, day: null, limit: 40 };
 const H_RANGES = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['all', 'All time']];
-const H_SORTS = [['activity', 'Activity'], ['spend', 'Spend'], ['commits', 'Commits'], ['sessions', 'Sessions']];
+const H_SORTS = [['activity', 'Activity'], ['spend', 'Est. cost'], ['commits', 'Commits'], ['sessions', 'Sessions']];
 const H_MEASURES = { turns: ['Prompts', 'prompt', 'prompts'], tools: ['Tool calls', 'tool call', 'tool calls'], commits: ['Commits', 'commit', 'commits'] };
 const hFmt = {};
 const hDay = t => { const tz = histCache?.tz || ''; let f = hFmt[tz]; if (!f) { const o = { year: 'numeric', month: '2-digit', day: '2-digit' }; try { f = new Intl.DateTimeFormat('en-CA', { ...o, ...(tz ? { timeZone: tz } : {}) }); } catch { f = new Intl.DateTimeFormat('en-CA', o); } hFmt[tz] = f; }
@@ -1449,12 +1449,12 @@ function histCoverage(h, m) {
 // ---- output against effort (GET /api/efficiency): every value says how it was obtained ----
 const HE = { key: '', at: 0, data: null, err: null };
 function histEff(m) {
-  const title = '<h2 id="histeff">Output and effort <span class="note2">from the board, git and session records</span></h2>';
+  const title = `<h2 id="histeff">Output and effort <span class="note2">from the board, git and session records${HS.range === 'all' && HE.data ? `, since ${fmtDay(HE.data.from)}` : ''}</span></h2>`;
   if (m.pf === '-') return title + '<div class="empty small"><b>Not available outside projects</b>Validated tasks belong to a project. Choose a project or all projects.</div>';
-  const key = [hKey(m.start), hKey(m.today), m.pf || ''].join('|');
+  const key = [hKey(m.start), hKey(m.today), m.pf || '', HS.range].join('|');
   if (HE.key !== key || Date.now() - HE.at > 5 * 60000) {
     if (HE.key !== key) { HE.data = null; HE.err = null; } HE.key = key; HE.at = Date.now();
-    api('GET', `/api/efficiency?from=${hKey(m.start)}&to=${hKey(m.today)}&project=${encodeURIComponent(m.pf || '')}`).then(d => { if (HE.key !== key) return; HE.data = d; HE.err = null; render(true); }).catch(e => { if (HE.key !== key) return; HE.err = e.message || String(e); if (!HE.data) render(true); });
+    api('GET', `/api/efficiency?from=${hKey(m.start)}&to=${hKey(m.today)}&project=${encodeURIComponent(m.pf || '')}${HS.range === 'all' ? '&all=1' : ''}`).then(d => { if (HE.key !== key) return; HE.data = d; HE.err = null; render(true); }).catch(e => { if (HE.key !== key) return; HE.err = e.message || String(e); if (!HE.data) render(true); });
   }
   if (HE.err && !HE.data) return title + `<div class="empty small"><b>Couldn't work this out</b>${esc(HE.err)}</div>`;
   if (!HE.data) return title + '<div class="empty small"><b>Working it out</b></div>';
@@ -1642,11 +1642,11 @@ function histProjects(m) {
     const meta = projById(p.pid);
     return `<div class="hprow ${open ? 'open' : ''}"><button type="button" class="hph" data-hopen="p:${esc(p.pid)}" aria-expanded="${open}">
       <span class="sq" style="--c:${hPcolor(p.pid)}"></span><span class="hpn">${esc(hPname(p.pid))}</span>
-      ${cell('activity', 'Prompts', hNum(p.turns))}${cell('sessions', 'Sessions', hNum(p.sessions))}${cell('commits', 'Commits', hNum(p.commits))}${cell('spend', 'Spend', p.costN ? hMoney(p.cost) : '—')}
+      ${cell('activity', 'Prompts', hNum(p.turns))}${cell('sessions', 'Sessions', hNum(p.sessions))}${cell('commits', 'Commits', hNum(p.commits))}${cell('spend', 'Est. cost', p.costN ? hMoney(p.cost) : '—')}
       ${ic('chevron-down', 16)}</button>
       ${open ? `<div class="hpd"><dl class="hdl">
         <div><dt>Sessions</dt><dd>${hNum(p.sessions)}</dd></div><div><dt>Prompts</dt><dd>${hNum(p.turns)}</dd></div><div><dt>Tool calls</dt><dd>${hNum(p.tools)}</dd></div>
-        <div><dt>Commits</dt><dd>${hNum(p.commits)}</dd></div><div><dt>Recorded spend</dt><dd>${p.costN ? hMoney(p.cost) : '—'}</dd></div><div><dt>Cost records</dt><dd>${p.costN} of ${p.sessions}</dd></div>
+        <div><dt>Commits</dt><dd>${hNum(p.commits)}</dd></div><div><dt>Estimated cost</dt><dd>${p.costN ? hMoney(p.cost) : '—'}</dd></div><div><dt>Cost records</dt><dd>${p.costN} of ${p.sessions}</dd></div>
         <div><dt>Last active</dt><dd>${p.lastAt ? fmtDate(p.lastAt) : '—'}</dd></div></dl>
         ${names.length ? `<div class="hpnames"><span class="faint">Most used session names</span> ${names.map(([n, c]) => `<span class="tag">${esc(n)}${c > 1 ? ` <span class="num">×${c}</span>` : ''}</span>`).join(' ')}</div>` : ''}
         <div class="hpacts">${meta ? `<a class="btn sm" href="#/p/${esc(p.pid)}">${ic('folder-open', 14)}Open project</a>` : ''}<button type="button" class="btn sm ghost" data-hfocus="${esc(p.pid)}">${ic('filter', 14)}Show only this</button></div></div>` : ''}</div>`;
@@ -1673,7 +1673,7 @@ function histSessions(m) {
   const sub = s => `${s.cwd ? `<span class="mono">${esc(s.cwd.split(/[\\/]/).filter(Boolean).pop())}</span> · ` : ''}${fmtDate(s.firstAt)} – ${fmtDate(s.lastAt)}`;
   const one = (s, inner) => `<a class="hsr ${inner ? 'in' : ''}" href="#/chat/${esc(s.sessionId)}">
       <span class="hst">${inner ? '' : `<span class="sq" style="--c:${hPcolor(s.pid)}"></span>`}<b>${esc(s.title || clipTxt(s.firstPrompt, 70) || s.sessionId.slice(0, 8))}</b></span>
-      <span class="hsv"><span>${hUnit('turns', s.rTurns)}</span><span class="hcost" ${s.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(s.cost)}</span></span>
+      <span class="hsv"><span>${hUnit('turns', s.rTurns)}</span><span class="hcost" ${s.cost == null ? 'title="No cost record"' : ''}><span class="hcl">est. </span>${hMoney(s.cost)}</span></span>
       <span class="hss">${inner ? '' : `${esc(hPname(s.pid))} · `}${sub(s)}</span>
       ${s.title && s.firstPrompt && !inner ? `<span class="hsp">${esc(clipTxt(s.firstPrompt, 160))}</span>` : ''}</a>`;
   return shown.map(r => {
@@ -1685,7 +1685,7 @@ function histSessions(m) {
     const s0 = r.items[0]; const open = HS.open.has('s:' + r.key);
     return `${day}<div class="hsg ${open ? 'open' : ''}"><button type="button" class="hsr" data-hopen="s:${esc(r.key)}" aria-expanded="${open}">
       <span class="hst"><span class="sq" style="--c:${hPcolor(s0.pid)}"></span><b>${esc(s0.title)}</b><span class="tag">${r.items.length} sessions</span></span>
-      <span class="hsv"><span>${hUnit('turns', r.turns)}</span><span class="hcost" ${r.cost == null ? 'title="No cost record"' : ''}><span class="hcl">spend </span>${hMoney(r.cost)}</span>${ic('chevron-down', 16)}</span>
+      <span class="hsv"><span>${hUnit('turns', r.turns)}</span><span class="hcost" ${r.cost == null ? 'title="No cost record"' : ''}><span class="hcl">est. </span>${hMoney(r.cost)}</span>${ic('chevron-down', 16)}</span>
       <span class="hss">${esc(hPname(s0.pid))} · ${fmtDate(r.firstAt)} – ${fmtDate(r.lastAt)}${r.cost != null && r.costN < r.items.length ? ` · cost recorded for ${r.costN} of ${r.items.length}` : ''}</span></button>
       ${open ? `<div class="hsgi">${r.items.map(s => one(s, true)).join('')}</div>` : ''}</div>`;
   }).join('') + (rows.length > shown.length ? `<div class="hsmore"><button type="button" class="btn" data-hmore>Show ${Math.min(40, rows.length - shown.length)} more <span class="faint">of ${rows.length - shown.length}</span></button></div>` : '');

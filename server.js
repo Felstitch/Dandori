@@ -415,7 +415,7 @@ route('GET', '/api/efficiency', (q, b, url) => {
   const sp = url.searchParams; const pid = sp.get('project') || ''; const ok = k => /^\d{4}-\d\d-\d\d$/.test(k || '');
   if (!ok(sp.get('from')) || !ok(sp.get('to'))) throw new Error('from and to must be dates.');
   const end = new Date(dayStart(sp.get('to'))); end.setDate(end.getDate() + 1);
-  const from = dayStart(sp.get('from')), to = end.getTime();
+  let from = dayStart(sp.get('from')); const to = end.getTime();
   const metas = G().projects.filter(p => !pid || p.id === pid); if (!metas.length) throw new Error('No such project');
   const projects = metas.map(p => {
     const s = gitCache[p.id]; const L = (G().leads || {})[p.id]; const known = s && !s.error;
@@ -424,6 +424,8 @@ route('GET', '/api/efficiency', (q, b, url) => {
     return { id: p.id, name: p.name, board: store.getProject(p.id), git: known ? { branches: branches.length, conflicted: branches.filter(x => hit.has(x)).length } : null,
       lead: L ? { lead: L.sessionId, team: (L.team || []).map(m => m.sessionId).filter(Boolean) } : null };
   });
+  // all time starts at the first board record, which can be older than the first recorded session
+  if (sp.get('all') === '1') for (const p of projects) for (const t of p.board.tasks) for (const h of t.history || []) if (h.at && h.at < from) from = dayStart(agents.localDay(h.at));
   let samples = []; try { samples = fs.readFileSync(HIST_FILE, 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch {}
   const inRange = d => dayStart(d.day) >= from && dayStart(d.day) < to;
   const allowance = budget.history(samples, { days: Math.ceil((Date.now() - from) / 86400000) + 1 }).map(r => ({ row: r.row, label: r.label, used: r.days.filter(inRange).reduce((a, d) => a + d.used, 0) }));
