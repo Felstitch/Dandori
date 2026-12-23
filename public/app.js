@@ -233,7 +233,11 @@ function render(force) {
   const v = S.route.view;
   if (v === 'workspace') return renderWorkspace();
   if (wsMounted) unmountWorkspace();
-  const html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : v === 'projects' ? viewProjects() : v === 'more' ? viewMore() : v === 'attention' ? viewAttention() : v === 'validation' ? viewValidation() : v === 'device' ? (window.DEVICE ? DEVICE.view() : '<div class="muted">Loading…</div>') : viewOverview();
+  // A page that fails to draw shows the error in place; it must not look like a lost connection (the poll loop's
+  // catch treats anything thrown as the server being unreachable) or take the rest of Dandori down with it.
+  let html; try {
+    html = v === 'chat' ? viewChat() : v === 'run' ? viewRun() : v === 'pipeline' ? viewPipeline() : v === 'agents' ? viewAgents() : v === 'project' ? viewProject() : v === 'history' ? viewHistory() : v === 'setup' ? viewSetup() : v === 'settings' ? viewSettings() : v === 'assistant' ? viewAssistant() : v === 'projects' ? viewProjects() : v === 'more' ? viewMore() : v === 'attention' ? viewAttention() : v === 'validation' ? viewValidation() : v === 'device' ? (window.DEVICE ? DEVICE.view() : '<div class="muted">Loading…</div>') : viewOverview();
+  } catch (e) { console.error(e); html = `<div class="empty" role="alert"><b>This page could not be shown</b>${esc(e && e.message || String(e))}<div class="faint small" style="margin-top:6px">The server is fine and agents keep running; other pages still work.</div></div>`; }
   if (html !== lastHtml || force) { const vw = $('#view'); const y = vw.scrollTop; const back = opsKeep(vw); vw.innerHTML = html; lastHtml = html; if (!force) vw.scrollTop = y; back(); afterRender(); }
 }
 // IDE mode: the workspace owns #view while its route is active (public/workspace.js).

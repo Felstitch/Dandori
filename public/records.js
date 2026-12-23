@@ -376,6 +376,8 @@ const ACAT = { milestone: ['Milestone', 'check', 'var(--status-success)'], decis
 const ASEV = { error: ['Error', 'var(--status-error-text)'], warn: ['Warning', 'var(--status-attention)'] };
 // One recorded event as a title, a category and the full record. The title only rephrases what was recorded.
 function actEvent(b, e, i) {
+  // old or hand-made records can lack text (an agent once logged an empty line) or carry a non-string; never let one break the page
+  if (typeof e.text !== 'string') e = { ...e, text: e.text == null ? '' : String(e.text) };
   const k = e.kind, you = e.by === 'you'; const body = e.text.replace(new RegExp(`^${e.ref || '\u0000'}\\s+`), ''); const arrow = body.lastIndexOf(' → '); const name = arrow >= 0 ? body.slice(0, arrow) : body, val = arrow >= 0 ? body.slice(arrow + 3) : '';
   const o = { i, e, at: e.at, by: e.by, ref: e.ref, cat: 'board', sev: '', title: e.text, sub: '' };
   if (k === 'task.stage') {
@@ -389,11 +391,13 @@ function actEvent(b, e, i) {
   else if (/\.deleted$/.test(k)) { o.title = `${e.ref} deleted`; o.sub = body; o.sev = 'warn'; } else if (/\.created$/.test(k)) { o.title = `New ${k.split('.')[0]} ${e.ref}`; o.sub = body; }
   else if (k === 'tests') { o.cat = 'test'; if (/FAILED/.test(e.text)) o.sev = 'error'; } else if (k === 'agent.started') { o.cat = 'agent'; o.title = e.ref ? `Agent dispatched on ${e.ref}` : 'Agent started'; o.sub = e.text; }
   else if (/^agent/.test(k) || k === 'lead') { o.cat = k === 'lead' ? 'lead' : 'agent'; const t = e.text.replace(/\s+/g, ' ').trim(); if (k === 'agent.log' || t.length > 110) { const s = /^(.{20,110}?[.!?:;])\s/.exec(t); o.title = s ? s[1].replace(/[:;]$/, '') : clipTxt(t, 110); o.full = o.title.length < t.length; } o.report = k === 'agent.log'; }
+  if (!o.title) o.title = 'Log entry with no text';
   return o;
 }
 function actList(d, meta) {
   const L = commitLoad(meta.id), ev = d.board.events, key = [meta.id, ev.length, ev.length && ev[ev.length - 1].at, (L.commits || []).length].join(); if (RA.memo && RA.memo.key === key) return RA.memo.list;
-  const list = ev.map((e, i) => actEvent(d.board, e, i)); const first = ev.length ? ev[0].at : 0;
+  // a record without a valid time cannot be placed on the timeline
+  const list = ev.map((e, i) => actEvent(d.board, e, i)).filter(o => Number.isFinite(o.at)); const first = ev.length ? ev[0].at : 0;
   // merges come from git, not from the event log
   for (const c of L.commits || []) if (c.merge && Date.parse(c.committed || c.at) >= first) list.push({ i: 'g' + c.hash, at: Date.parse(c.committed || c.at), by: c.author, ref: c.tasks[0] || null, cat: 'milestone', sev: '', title: c.tasks.length ? `${c.tasks.join(', ')} merged` : 'Branches merged', sub: c.subject, git: c, e: { at: Date.parse(c.at), kind: 'git merge', text: `${c.hash} ${c.subject}`, by: c.author, ref: c.tasks[0] || null } });
   list.sort((x, y) => y.at - x.at); RA.memo = { key, list }; return list;

@@ -274,7 +274,7 @@ async function agentTool({ tool, args = {}, agent, project, cwd }) {
       for (const [k, c] of Object.entries(claims)) if (c.by === me && (!args.files || args.files.map(f => f.replace(/\\/g, '/')).includes(k))) delete claims[k];
       store.saveGlobal(); return 'Released.';
     }
-    case 'log': store.logEvent(p, 'agent.log', args.text, by); store.saveProject(p); return 'Logged.';
+    case 'log': { const text = String(args.text == null ? '' : args.text).trim(); if (!text) return { error: 'Give the log line some text.' }; store.logEvent(p, 'agent.log', text, by); store.saveProject(p); return 'Logged.'; }
   }
   return { error: 'Unknown tool ' + tool };
 }
